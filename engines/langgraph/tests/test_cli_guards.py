@@ -64,6 +64,17 @@ morning_check.py as a separate process, and prints one FLAG line for each case. 
 - checkpoint-in-repo (#267): `run`, `resume` and `state` with a --checkpoints path that resolves inside the repository (also
   one that reaches it through `..`) print one `stopped` line that says the file lives outside the repository, exit 1, run no
   step and make no file; a path outside it still runs.
+- in-repo-before-token (#123, C98.1): a path inside the repository with a Lite token that the shape rule refuses gives the
+  repository's line, not the token's; the same token with a path outside the repository gives the token's line.
+- in-repo-symlink-loop (#123, C92.2): a --checkpoints path through a symlink loop is not a traceback (inside_repo answers
+  False, and `state`, `run` and `resume` print one `stopped` line and no traceback). The line depends on the Python: where
+  resolve() raises for a loop (3.10 to 3.12, and Windows 3.13) it says "cannot be resolved" with the error type, and where it
+  raises nothing (3.13 on POSIX) it is SQLite's "Checkpoint file not opened: OperationalError". The case tries resolve() itself
+  and wants the line of the branch it took. SKIP, and a pass, where no symlink can be made.
+- resolve-oserror (#123, C92.2): with Path.resolve made to raise OSError, inside_repo answers False and checkpoint_file raises
+  CheckpointRefused whose line says "cannot be resolved (OSError)".
+- checkpoint-folder-root (#123, C6.1): run as root, a root-owned folder that others can write (1777) is refused by its mode
+  and the line does not say "set the folder to 0700".
 - json-file-limits: a file of exactly 65536 bytes (LISTEN_BODY_MAX) is read, one byte more is refused, and UTF-8 with a
   byte order mark is read.
 - answer-cap: Lite's answer of exactly LITE_ANSWER_MAX_BYTES bytes is read, and one byte more, or twice the cap, is an
@@ -812,7 +823,9 @@ def posix_folder(d):
                 wide = bool(mode & 0o022)
                 say = ("its mode" in str(e) if wide else "another account owns it" in str(e))
                 has_step = "set the folder to 0700" in str(e)
-                say = say and has_step == (wide and not owner)
+                # #123 (C6.1): not under uid 0, which is the uid that stat reads on Windows (no owner there) and that root has:
+                # a folder of uid 0 never gets the step. posix_folder_root checks the step for a user that is not uid 0.
+                say = say and has_step == (wide and not owner and PosixOs().own_uid() != 0)
                 return (isinstance(e, mc.CheckpointRefused) and "your own profile" in str(e) and "\n" not in str(e)
                         and say)
             if refused:
@@ -1689,6 +1702,176 @@ def checkpoint_in_repo(d, port):
             link.unlink()
     ok = not bad and outside_ok
     print(f"FLAG checkpoint-in-repo {'PASS' if ok else 'FAIL'}: outside_path_still_runs={outside_ok} failed={json.dumps(bad)[:600]}")
+    return ok
+
+
+def in_repo_before_token(d):
+    """#123 (C98.1): a --checkpoints path inside the repository is refused before the Lite token is checked. A path inside
+    the repository with a token that the shape rule refuses gives the line of the repository, not the line of the token, and
+    the same token with a path outside the repository gives the line of the token (so the token check is on, and the repository
+    line is not the token line under another name). main runs in this process, with os.environ holding the token for the call."""
+    sys.path.insert(0, str(t.ENGINE))
+    import contextlib
+    import io
+    import morning_check as mc
+    token = "two words"  # a space is outside the shape rule
+    bad = []
+    saved = os.environ.get("LITE_MCP_TOKEN")
+    os.environ["LITE_MCP_TOKEN"] = token
+    try:
+        for label, path in (("inside", t.ENGINE / "in-repo-token-order.sqlite"), ("outside", d / "token-order.sqlite")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = mc.main(["state", "--checkpoints", str(path), "--thread", "tk", "--lite-url", "http://127.0.0.1:9/mcp"],
+                             None, None, None)
+            lines = out.getvalue().strip().splitlines()
+            stopped = json.loads(lines[-1]).get("stopped", "") if lines else ""
+            want = mc.IN_REPO_STOP if label == "inside" else mc.LITE_TOKEN_REFUSED
+            if rc != 1 or len(lines) != 1 or stopped != want or Path(str(path) + "-wal").exists() or path.exists():
+                bad.append(f"{label}: rc={rc} lines={len(lines)} stopped={stopped[:70]!r}")
+    finally:
+        if saved is None:
+            os.environ.pop("LITE_MCP_TOKEN", None)
+        else:
+            os.environ["LITE_MCP_TOKEN"] = saved
+    print(f"FLAG in-repo-before-token {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:400]}")
+    return not bad
+
+
+def resolve_oserror(d):
+    """#123 (C92.2): Path.resolve() raising OSError (a loop on Windows 3.13, a path that cannot be read) is handled in both places
+    that resolve a --checkpoints path. inside_repo answers False and does not raise, and checkpoint_file raises CheckpointRefused
+    whose one line says the path cannot be resolved and names the error type. Path.resolve is replaced for the two calls only and
+    put back in the finally (a file that imports unittest is failed by tools/ci_select.py, so unittest.mock is not used)."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    path = d / "never-made" / "c.sqlite"
+    saved = Path.resolve
+    bad = []
+
+    def refuses(self, *args, **kw):
+        raise OSError(errno.ELOOP, "fake resolve failure")
+    Path.resolve = refuses
+    try:
+        try:
+            got = mc.inside_repo(path)
+        except Exception as e:
+            got = f"raised {type(e).__name__}"
+        if got is not False:
+            bad.append(f"inside_repo: {got}")
+        for command in ("state", "run", "resume"):
+            try:
+                mc.checkpoint_file(path, command).close()
+                got = "opened"
+            except mc.CheckpointRefused as e:
+                got = str(e)
+            except Exception as e:
+                got = f"raised {type(e).__name__}"
+            if "cannot be resolved" not in got or "(OSError)" not in got:
+                bad.append(f"checkpoint_file {command}: {got[:120]!r}")
+    finally:
+        Path.resolve = saved
+    print(f"FLAG resolve-oserror {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:500]}")
+    return not bad
+
+
+def in_repo_symlink_loop(d, port):
+    """#123 (C92.2): a --checkpoints path through a symlink loop is not a traceback. inside_repo answers False for it (the
+    path does not resolve to a place in the repository), and `state` through the engine prints no traceback. Where no symlink
+    can be made (a Windows runner without the right) the case prints a SKIP line and passes."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    one, two = d / "loop-one", d / "loop-two"
+    try:
+        os.symlink(two, one)
+        os.symlink(one, two)
+    except (OSError, NotImplementedError, AttributeError) as e:
+        print(f"SKIP in-repo-symlink-loop: no symlink here ({type(e).__name__})")
+        return True
+    bad = []
+    try:
+        path = one / "c.sqlite"
+        try:
+            got = mc.inside_repo(path)
+        except Exception as e:
+            got = f"raised {type(e).__name__}"
+        if got is not False:
+            bad.append(f"inside_repo: {got}")
+        # Which line is right depends on the Python: 3.10 to 3.12 resolve() raises RuntimeError for a loop, 3.13 on POSIX raises
+        # nothing and hands back a path, which SQLite then cannot open, and Windows 3.13 raises OSError. So ask resolve() here, in
+        # the same interpreter the engine runs under, and want the line of the branch it takes. The type name must be in it.
+        try:
+            path.expanduser().resolve()
+            raised = None
+        except (OSError, RuntimeError) as e:
+            raised = type(e).__name__
+        for command in ("state", "run", "resume"):
+            rc, st, out, err = engine(d, port, command, "--thread", "cpa", checkpoints=path,
+                                      lite=None if command == "state" else "cpd")
+            line = st.get("stopped", "")
+            if raised:
+                right = "cannot be resolved" in line and f"({raised})" in line
+            else:
+                right = line.startswith("Checkpoint file not opened: ") and "cannot be resolved" not in line and "Error" in line
+            if "Traceback" in err or rc != 1 or not right or len(out.strip().splitlines()) != 1:
+                bad.append(f"{command}: raised={raised} rc={rc} stopped={line[:90]!r} err={err[-120:]!r}")
+    finally:
+        for link in (one, two):
+            if link.is_symlink():
+                link.unlink()
+    print(f"FLAG in-repo-symlink-loop {'PASS' if not bad else 'FAIL'}: failed={json.dumps(bad)[:500]}")
+    return not bad
+
+
+class RootOs(PosixOs):
+    """PosixOs for a process that runs as root: geteuid is 0, and so is the owner of a folder that no case gives an owner."""
+
+    def own_uid(self):
+        return 0
+
+
+class UserOs(PosixOs):
+    """PosixOs for a user that is not root, on every system (uid 1000, which owns the folder too)."""
+
+    def own_uid(self):
+        return 1000
+
+
+def posix_folder_root(d):
+    """#123 (C6.1): run as root, a folder that root owns and that others can write (a /tmp, 1777) is refused by its mode, and the
+    line does not say "set the folder to 0700": the owner is uid 0, which is the user's uid under root, but not a folder to
+    chmod. Its line is one line that names the mode and a folder under your own profile."""
+    sys.path.insert(0, str(t.ENGINE))
+    import morning_check as mc
+    sub = d / "pf-root"
+    sub.mkdir()
+    path = sub / "c.sqlite"
+    real_os = mc.os
+    mc.os = RootOs(0o1777)
+    try:
+        try:
+            mc.checkpoint_file(path, "run").close()
+            got = None
+        except mc.CheckpointRefused as e:
+            got = e
+    finally:
+        mc.os = real_os
+    ok = (isinstance(got, mc.CheckpointRefused) and "its mode" in str(got) and "your own profile" in str(got)
+          and "set the folder to 0700" not in str(got) and "\n" not in str(got) and not path.exists())
+    # The control: the same folder (mode 0775) owned by a user that is not root keeps the step, on every system.
+    sub = d / "pf-user"
+    sub.mkdir()
+    mc.os = UserOs(0o775)
+    try:
+        try:
+            mc.checkpoint_file(sub / "c.sqlite", "run").close()
+            kept = None
+        except mc.CheckpointRefused as e:
+            kept = e
+    finally:
+        mc.os = real_os
+    ok = ok and isinstance(kept, mc.CheckpointRefused) and "set the folder to 0700" in str(kept)
+    print(f"FLAG checkpoint-folder-root {'PASS' if ok else 'FAIL'}: got={str(got)[:200]!r} user={str(kept)[-60:]!r}")
     return ok
 
 
@@ -2626,12 +2809,16 @@ def main():
         case("approval-file-refused", lambda: approval_file_refused(d, port))
         case("request-file-refused", lambda: request_file_refused(d, port))
         case("checkpoint-in-repo", lambda: checkpoint_in_repo(d, port))
+        case("in-repo-before-token", lambda: in_repo_before_token(d))
+        case("in-repo-symlink-loop", lambda: in_repo_symlink_loop(d, port))
+        case("resolve-oserror", lambda: resolve_oserror(d))
+        case("checkpoint-folder-root", lambda: posix_folder_root(d))
         case("json-file-limits", lambda: json_file_limits(d))
         case("answer-cap", answer_cap)
     finally:
         runner.terminate()
         runner.wait(timeout=15)
-    return 0 if all(results.values()) and len(results) == 18 else 1
+    return 0 if all(results.values()) and len(results) == 22 else 1
 
 
 if __name__ == "__main__":
