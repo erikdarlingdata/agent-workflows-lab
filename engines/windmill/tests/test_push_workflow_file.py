@@ -97,7 +97,8 @@ class HostNamedLikeAResult(unittest.TestCase):
         module(static, "gate")["value"]["input_transforms"]["step"].update(value=HOST)
         self.assertEqual(len(credential_problems(static)), 1, credential_problems(static))
         for case, before in (("a single quote", "'"), ("a double quote", '"'), ("a backtick", "`"), ("a slash", "/"), ("a dot", "."),
-                             ("a hyphen", "-"), ("a word character", "x")):
+                             ("a hyphen", "-"), ("a word character", "x"),
+                             ("a digit", "7"), ("an underscore", "_"), ("a letter outside ASCII", chr(0xe9))):
             with self.subTest(case=case):
                 quoted = self.built()
                 set_expr(quoted, "list", "arguments", "({ url: [" + before + HOST + "] })")

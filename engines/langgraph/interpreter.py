@@ -11,7 +11,7 @@ Run it from the root of the repository, with the command line of morning_check.p
 
     python engines/langgraph/interpreter.py --workflow workflows/morning-check.json run --checkpoints <file> --thread <id> ...
 
-The run follows #148 (sections 2 to 5 and the rulings GW1 to GW19):
+The run follows #148 (sections 2 to 5 and the rulings GW1 to GW37):
 - a stop (`continue` false and `on_false` stop) ends its list. In `parts` before the ledger's start_run it ends the run; after
   it, the run goes to `report`, and a stop in `report` goes to finish_run. A stop in an item ends only that item. The run's
   stop is its first failure, else its first clean stop (GW23): a failure replaces a clean stop, and nothing replaces a failure.

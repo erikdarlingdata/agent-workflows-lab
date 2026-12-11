@@ -39,7 +39,7 @@ import json
 import re
 from pathlib import Path
 
-NAME =r"[A-Za-z_][A-Za-z0-9_]*"
+NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 ROOTS = rf"(?:results\.{NAME}|flow_input\.iter\.value|flow_input\.(?!iter(?![A-Za-z0-9_])){NAME}|resume)"
 PATH = rf"{ROOTS}(?:\?\.{NAME})*"
 CONSTANT = r'(?:true|false|null|-?[0-9]+(?:\.[0-9]+)?|"(?:[^"\\]|\\.)*")'

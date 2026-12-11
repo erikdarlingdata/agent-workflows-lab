@@ -42,7 +42,6 @@ sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
 sys.path.insert(0, str(ROOT / "engines" / "step-runner"))
 import oc_common as oc  # noqa: E402
 import ledger_step  # noqa: E402  (engines/morning-check, which oc_common puts on the path)
-import step_records  # noqa: E402  (the same folder: failed_log is the text of a failed log read, #192, #210)
 import claude_cli  # noqa: E402
 import lite_replay  # noqa: E402
 import step_runner  # noqa: E402
@@ -287,19 +286,6 @@ def lite_call(env, name, arguments):
 
 def clean_stop(out):
     return out is not None and out.get("status") in ("ok", "empty") and out.get("continue") is False
-
-
-def log_entry(answer, bare=False):
-    """What an entry of `collection_logs` holds for one log read, from the whole answer of the runner: the collection_log of its
-    output when that is given (a non-empty one: an empty object, list or text is none, as step_records.collection_logs_of reads it),
-    else the text of #192, step_records.failed_log. The driver does not write it any more (it sends the keyed `logs`, GW32 on
-    #148). It stays for the morning check's n8n test, which compares the n8n export with it over many answers (#218). `bare` is
-    the plant: the sentence with no stop line, as the flow wrote it before #210."""
-    log = answer.get("output") if isinstance(answer, dict) else None
-    given = log.get("collection_log") if isinstance(log, dict) else None
-    if bare:
-        return given or {"status": "error", "message": step_records.NO_LOG}
-    return given or step_records.failed_log(answer)
 
 
 def run_flow(env, ledger, execution_id, plants=()):

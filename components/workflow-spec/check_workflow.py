@@ -789,7 +789,7 @@ def trim_where_problems(found, here, names, scope, ctx):
     else:
         unread = resolve_path(equals, scope, ctx, here, TRIM_RULE)
         problems += unread
-        # A loop id reads a list of records, not one value: each server would compare its own field with a list and keep nothing (#276)
+        # A loop id reads a list of records, not one value. At run time equals resolves to None, so the trim keeps nothing, on every server (#276)
         if not unread and scope.get(equals.split(".")[0]) == "for_each":
             problems.append(reason(TRIM_RULE, here, f"where equals {shown(equals)} starts with {equals.split('.')[0]}, which is the id of a loop, not one value"))
     return problems
