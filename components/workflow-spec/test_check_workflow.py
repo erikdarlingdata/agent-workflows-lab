@@ -204,9 +204,9 @@ FIXTURES = {
         "path-in: report[1] (report_keyed) in.records: each.x reads a field of each, which is a loop"]),
     # #325: the same field of a loop's value, as the list of a for_each and as a key
     "path-for-each--loop-field": ("path-for-each", [
-        "path-for-each: parts[4] (over_field) for_each: each.x reads a field of each, which is a loop"]),
+        "path-for-each: parts[3] (over_field) for_each: each.x reads a field of each, which is a loop"]),
     "path-key--loop-field": ("path-key", [
-        "path-key: parts[4] (keyed) key: each.x reads a field of each, which is a loop"]),
+        "path-key: parts[3] (keyed) key: each.x reads a field of each, which is a loop"]),
     "path-in--empty-key": ("path-in", ["path-in: parts[1] (a): in has an empty key"]),
     "path-in--newline": ("path-in", ["path-in: parts[1] (a) in: 'window.output\\n' is not a path"]),
     "path-when--not-id": ("path-when", ["path-when: parts[1] (a): when must be an id, got 5", "path-when: parts[2] (b): when must be an id, got 'window\\n'"]),
