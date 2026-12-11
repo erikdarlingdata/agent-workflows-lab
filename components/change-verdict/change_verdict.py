@@ -76,7 +76,8 @@ def parse_utc(value, where, problems, row_time=False):
 
 
 def utc_text(moment):
-    text = moment.strftime("%Y-%m-%dT%H:%M:%S")
+    # strftime("%Y") gives a year below 1000 with no padding on Linux, so the year is padded here (300-L1, as change-note after PR 307)
+    text = f"{moment.year:04d}" + moment.strftime("-%m-%dT%H:%M:%S")
     if moment.microsecond:
         text += f".{moment.microsecond:06d}".rstrip("0")
     return text + "Z"

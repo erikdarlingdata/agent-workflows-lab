@@ -397,6 +397,23 @@ def scenario_already_noted(plants=()):
     return problems
 
 
+def scenario_a_lone_file_is_written_again(plants=()):
+    """C51.2 of #123 (L7 of the review of PR 195): a run that was stopped between the two moves of the note leaves one file, in a new run
+    with a new ledger row. The run is noted and the folder holds one pair, for a lone .md and for a lone .json."""
+    problems = []
+    for gone in ("md", "json"):
+        with tempfile.TemporaryDirectory() as reports:
+            first = d.play(NOTED, plants, reports=reports)
+            key = change_key_of(first)
+            (Path(reports) / "notes" / "lab-f" / f"{key}.{gone}").unlink()
+            row = d.play(NOTED, plants, reports=reports)
+        expect(problems, (row["outcome"], row["run_status"]) == ("noted", "succeeded"), f"lone .{'json' if gone == 'md' else 'md'}: "
+                                                                                        f"end {row['outcome']} {row['run_status']}")
+        expect(problems, sorted(row["notes"]) == [f"lab-f/{key}.json", f"lab-f/{key}.md"], f"notes {sorted(row['notes'])}")
+        expect(problems, ledger_calls(row) == ["start_run", "begin_step", "finish_step", "finish_run"], f"ledger {ledger_calls(row)}")
+    return problems
+
+
 def scenario_already_reviewed(plants=()):
     ledger = d.LedgerStub()
     d.play(NOTED, plants, ledger)
@@ -421,6 +438,24 @@ def scenario_finish_step_refused(plants=()):
     written = answers_of(row, "change-review-write-note")
     expect(problems, [(w or {}).get("outcome") for w in written] == ["ledger_failed"]
            and "finish_step" in " ".join(written[0].get("reasons") or []), f"the note step answered {written}")
+    return problems
+
+
+def scenario_finish_step_refused_at_a_set_goes_on_to_the_next(plants=()):
+    """C37.1 (1) of #123 (L1 of the review of PR 195): on a night of two sets a finish_step that the ledger refuses ends its set alone
+    (ledger_failed, the key left started), and the second set is claimed and written, as a held claim does. The `noted` night has one
+    set, so a loop that ended at the first refusal passed there."""
+    ledger = d.LedgerStub()
+    ledger.failing = {"finish_step"}
+    row = d.play(CANNOT_PLACE, plants, ledger)
+    problems = []
+    expect(problems, ledger_calls(row) == ["start_run", "begin_step", "finish_step", "begin_step", "finish_step", "finish_run"],
+           f"ledger {ledger_calls(row)}")
+    written = [(w or {}).get("outcome") for w in answers_of(row, "change-review-write-note")]
+    expect(problems, written == ["ledger_failed", "ledger_failed"], f"the note steps answered {written}")
+    expect(problems, (row["outcome"], row["run_status"]) == ("ledger_failed", "failed"), f"end {row['outcome']} {row['run_status']}")
+    expect(problems, sorted(s["status"] for s in ledger.steps.values()) == ["started", "started"], f"steps {ledger.steps}")
+    expect(problems, len(row["notes"]) == 4, f"notes {sorted(row['notes'])}")
     return problems
 
 
@@ -884,8 +919,19 @@ class TheEnds(unittest.TestCase):
     def test_a_ready_set_is_noted_in_the_order_of_the_table_and_the_ledger_wraps_the_note(self):
         self.check(scenario_noted)
 
+    def test_a_finish_step_that_the_ledger_refuses_at_one_set_of_two_ends_that_set_and_the_next_is_worked(self):
+        self.check(scenario_finish_step_refused_at_a_set_goes_on_to_the_next)
+
+    def test_a_loop_that_ends_at_the_first_refused_finish_step_is_caught_on_a_night_of_two_sets(self):
+        # The `noted` night has one set, so scenario_finish_step_refused cannot tell a loop that ends at the first stop (C37.1 (1) of #123).
+        self.assertNotEqual(scenario_finish_step_refused_at_a_set_goes_on_to_the_next({"stop_ends_the_loop"}), [])
+        self.assertEqual(scenario_finish_step_refused({"stop_ends_the_loop"}), [])
+
     def test_a_note_that_is_already_there_after_a_takeover_is_already_noted(self):
         self.check(scenario_already_noted)
+
+    def test_a_run_that_finds_one_file_of_the_note_writes_the_pair_again_and_is_noted(self):
+        self.check(scenario_a_lone_file_is_written_again)
 
     def test_the_gate_of_step_8_that_fails_still_writes_a_could_not_check_note(self):
         self.check(scenario_gate_of_step_8_fails)
