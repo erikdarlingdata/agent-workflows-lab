@@ -10,7 +10,9 @@ Where each control field comes from (Lite's own answers, no new per-minute read)
     activity_in_window, longest_quiet_minutes, newest_kept
                     the successful runs of the collector of the category, in the collection log that read_collection_log
                     already paged for the gate. A run in the window that is not a success (skipped, failed, no
-                    permission, abandoned) is a gap: it goes in `error` and the category is not_collected.
+                    permission, abandoned) is a gap: it goes in `error` and the category is not_collected. The log is read
+                    through its summary (log_summary): lite_to_gate computes it for each server and gives it as
+                    `log_controls`, and build_findings reads that when it has no logs (#276).
     oldest_kept     the `effective_start` of the read: at the top level of a read with rows, in `hints` of an empty read.
     reachable, can_read
                     the status word of the read: unavailable is not reachable, precondition cannot read.
@@ -136,12 +138,89 @@ def collector_runs(entry, collector, window):
     return sorted(successes), not_success
 
 
-def longest_quiet_minutes(times, window):
+def longest_quiet_microseconds(times, window):
     """The longest stretch with no run, from the window start to the first run, between runs, and from the last run to the
-    window end."""
+    window end, in whole microseconds. A whole number, so that it crosses any engine's JSON as it is (#276)."""
     start, end = window
     points = [start] + times + [end]
-    return round(max((b - a).total_seconds() for a, b in zip(points, points[1:])) / 60, 2)
+    return max((b - a) // timedelta(microseconds=1) for a, b in zip(points, points[1:]))
+
+
+def quiet_minutes(microseconds):
+    """The stretch of longest_quiet_microseconds in minutes, as the control gives it: the same float whichever side of the
+    summary computed it."""
+    return round(timedelta(microseconds=microseconds).total_seconds() / 60, 2)
+
+
+def log_summary(entry, collector, window):
+    """The summary of one collector's collection log for the server of the entry and the window, from
+    entry["collection_logs"] (#276). Only whole numbers and text, so a round trip through any engine's JSON cannot change it:
+        problem          null, or {word, text} where collector_runs raises (the log is missing, is not a list of runs, is for
+                         another server, or has a run with no readable time): `word` is the status word of the category and
+                         `text` the line of its reason
+        not_success      the runs in the window that are not a success
+        successes        the successful runs in the window
+        newest_success   the newest of them as 2026-01-15T05:59:00Z (newest_kept), or null
+        longest_quiet_us the longest stretch with no successful run, in whole microseconds
+    lite_to_gate computes it for each server, and build_findings reads it from there when it has no logs."""
+    try:
+        times, not_success = collector_runs(entry, collector, window)
+    except ControlProblem as problem:
+        return {"problem": {"word": problem.word, "text": problem.text}}
+    return {"problem": None, "not_success": not_success, "successes": len(times), "newest_success": newest_kept(times),
+            "longest_quiet_us": longest_quiet_microseconds(times, window)}
+
+
+def log_controls(entry, window):
+    """What lite_to_gate gives as `log_controls`: the window and the summary of every collector in the entry's collection
+    logs, not only the ones that the config names, so that a collector the logs lack reads as missing whatever the config says."""
+    logs = entry.get("collection_logs")
+    return {"window": {"start": mc.iso_z(window[0]), "end": mc.iso_z(window[1])},
+            "collectors": {name: log_summary(entry, name, window) for name in (logs if isinstance(logs, dict) else {})}}
+
+
+def whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def usable_summary(summary):
+    """True for a summary in the form of log_summary, with every field of its kind."""
+    if not isinstance(summary, dict):
+        return False
+    problem = summary.get("problem")
+    if problem is not None:
+        return isinstance(problem, dict) and isinstance(problem.get("text"), str) and isinstance(problem.get("word"), str)
+    return (whole(summary.get("not_success")) and whole(summary.get("successes")) and whole(summary.get("longest_quiet_us"))
+            and (summary.get("newest_success") is None or isinstance(summary["newest_success"], str)))
+
+
+def stored_summary(stored, collector, window):
+    """The summary of one collector from the `log_controls` that lite_to_gate gave. A ControlProblem when there is none, when
+    it was computed for another window, or when the collector has none (the same line as a log that was never given)."""
+    missing = ControlProblem("precondition", f"no get_collection_log answer was given for the {collector} collector")
+    if not isinstance(stored, dict) or not isinstance(stored.get("collectors"), dict) or collector not in stored["collectors"]:
+        raise missing
+    if stored.get("window") != {"start": mc.iso_z(window[0]), "end": mc.iso_z(window[1])}:
+        raise ControlProblem("precondition", f"the log summary of the {collector} collector was computed for another window "
+                             "than the window of the reads")
+    summary = stored["collectors"][collector]
+    if not usable_summary(summary):
+        raise ControlProblem("error", f"the log summary of the {collector} collector is not usable")
+    return summary
+
+
+def summary_of(entry, collector, window):
+    """The usable summary of one collector's log: computed from the entry's collection_logs, else read from its `log_controls`
+    (step_records.entry_of puts it there when build_findings has no logs). A ControlProblem where the log has a problem."""
+    if "collection_logs" in entry or "log_controls" not in entry:
+        summary = log_summary(entry, collector, window)
+    else:
+        summary = stored_summary(entry["log_controls"], collector, window)
+    problem = summary["problem"]
+    if problem is not None:
+        word = problem["word"]
+        raise ControlProblem(word if word in mc.WORST_FIRST else "error", problem["text"])
+    return summary
 
 
 def now():
@@ -322,15 +401,16 @@ def build(kind, tool, word, raw_read, window, entry, config, as_of=None, token="
         if isinstance(max_lag, bool) or not isinstance(max_lag, (int, float)):
             raise ControlProblem("precondition", f"max_lag_minutes of the config has no number for {kind}")
         control["oldest_kept"] = effective_start(raw_read)
-        times, not_success = collector_runs(entry, collector, window)
+        summary = summary_of(entry, collector, window)
+        not_success = summary["not_success"]
         if not_success:
             # A run that is not a success is a stretch in which nothing was collected. The window was not fully seen.
             raise ControlProblem("not_collected", f"{not_success} run(s) of the {collector} collector in the window did not succeed, "
                                  "so the window was not fully collected", gap=True)
-        control["activity_in_window"] = len(times)
-        control["newest_kept"] = newest_kept(times)
-        control["longest_quiet_minutes"] = longest_quiet_minutes(times, window)
-        control["collecting"] = is_collecting(kind, bool(times), entry, window, max_lag, config, as_of, token)
+        control["activity_in_window"] = summary["successes"]
+        control["newest_kept"] = summary["newest_success"]
+        control["longest_quiet_minutes"] = quiet_minutes(summary["longest_quiet_us"])
+        control["collecting"] = is_collecting(kind, summary["successes"] > 0, entry, window, max_lag, config, as_of, token)
     except ControlProblem as problem:
         control["error"] = problem.text
         return control, problem.word, problem.gap

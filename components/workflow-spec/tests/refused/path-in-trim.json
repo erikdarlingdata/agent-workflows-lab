@@ -1,0 +1,31 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "list", "tool": "list_servers"},
+  {"id": "servers", "for_each": "list.output.servers", "as": "srv", "do": [
+   {"id": "gate", "step": "collection-health-gate", "in": "srv.server"}
+  ]},
+  {"id": "keyed", "for_each": "list.output.servers", "as": "k", "key": "k.server", "do": [
+   {"id": "kgate", "step": "collection-health-gate", "in": "k.server"}
+  ]},
+  {"id": "collected", "for_each": "list.output.servers", "as": "c", "collect": "cgate", "do": [
+   {"id": "cgate", "step": "collection-health-gate", "in": "c.server"}
+  ]},
+  {"id": "use", "step": "morning-check-build-findings", "in": {
+   "ok": {"path": "servers", "keep": ["srv"]},
+   "step": {"path": "window", "keep": ["srv"]},
+   "tool": {"path": "list", "keep": ["srv"]},
+   "keyed": {"path": "keyed", "keep": ["k"]},
+   "collected": {"path": "collected", "keep": ["c"]},
+   "as_name": {"path": "srv", "keep": ["srv"]},
+   "dotted": {"path": "servers.output", "keep": ["srv"]},
+   "unknown": {"path": "nothing", "keep": ["srv"]},
+   "number": {"path": 5, "keep": ["srv"]},
+   "dollar": {"path": "$now", "keep": ["srv"]}}}
+ ],
+ "report": []
+}

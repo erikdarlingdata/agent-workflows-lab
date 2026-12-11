@@ -221,9 +221,14 @@ def case_build_findings_file_shape():
         problems.append("the premise: a record of the file's shape holds logs")
     if not today["nothing_found"]:
         problems.append("the premise: the night holds no clean read, so the logs decide nothing")
-    unread = build_findings.run({"servers": records(), "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG)
+    # With no `logs` at all, build reads the summary of each record's to_gate answer (#276), so the logs are unread only when the
+    # records have no to_gate answer either.
+    no_summary = [{k: v for k, v in r.items() if k != "to_gate"} for r in records()]
+    unread = build_findings.run({"servers": no_summary, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG)
     if unread == today:
         problems.append("the premise: the build does not read collection logs")
+    problems += differences("the summaries of to_gate in place of the logs", today, build_findings.run(
+        {"servers": records(), "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG))
     problems += differences("the file's shape", today, build_findings.run(run_doc(records()), CONFIG))
     problems += differences("records that each carry the logs", today, build_findings.run(
         {"servers": nested, "window_end": WINDOW_END, "window_hours": HOURS}, CONFIG))
