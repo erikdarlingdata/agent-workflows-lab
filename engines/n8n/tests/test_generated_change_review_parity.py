@@ -23,7 +23,7 @@ KNOWN_DIFFERENCES lists a row that differs, with the reason. It is empty.
 Also here, run on the export: the static rules of n8n_cases.static_problems (adapted to the generated trigger names Run by webhook and
 Schedule) with the webhook path and key, the switched off hourly schedule, the Lite credential, the name and the inactive flag (Static);
 the CR5 start at the schedule trigger, which sends the trigger `schedule` and the start of the hour to the run window and start_run
-(the walk gives the run window the replay's window_end, as a schedule start has no body); the attempts of a takeover that the note step
+(a schedule start has no body, so the walk gives the run window the replay's window_end and the gate input step the configured collectors); the attempts of a takeover that the note step
 sends to finish_step; and a claim that answers bad_input. The export has one start_run node, so the three cases of SCHEDULED reach it
 by different stops, where the hand export had three. The refusals of the ledger are not cases here: they are rows of parity.json (#147), so every engine runs them.
 
@@ -195,8 +195,10 @@ def run_end(offline, ends, window):
 
 SEEN = []  # the `trigger` of each run window body that the export sent, in order (play empties it)
 # A schedule start has no body, so the run would end its window at the clock, and the replay holds a night of March. The walk gives the
-# run window step the same window_end that the webhook hands over. The schedule start sends no change_log_collectors either: the step
-# that takes them reads its configured list, and the compare leaves the field out of the fixture's body (schedule_problem).
+# run window step the same window_end that the webhook hands over. It sends no change_log_collectors either, so the gate input step
+# (morning-check-lite-to-gate) would get none and use its own default list, which expects other gaps than the configured list does
+# (max_gap_seconds 900 for 7500 in the first collector's row). The walk hands that step the configured list so that the rest of the
+# schedule run is compared with the fixture's row. The difference itself is not tested here: see the pull request of #147.
 
 
 def run_flow(export, env, ledger, execution_id, order, start=START):
@@ -221,6 +223,8 @@ def run_flow(export, env, ledger, execution_id, order, start=START):
             SEEN.append(body.get("trigger"))
             if start != START and not body.get("window_end"):
                 body = {**body, "window_end": d.lite_replay_as_of()}
+        if name == "morning-check-lite-to-gate" and start != START and "collectors" not in body:
+            body = {**body, "collectors": list(d.GATE_COLLECTORS)}
         sent = body
         edit = env["case"].body_edit
         if edit and edit[0] == name:
@@ -326,19 +330,9 @@ def as_manual(row):
     return row
 
 
-def without_collectors(row):
-    """The fixture's row without the collectors of the gate input: the webhook hands them over and the schedule start does not."""
-    row = copy.deepcopy(row)
-    for call in row["calls"]:
-        if call["step"] == "morning-check-lite-to-gate":
-            call["body"].pop("collectors", None)
-    return row
-
-
 def schedule_problem(name, export=None):
     """CR5: a run that the schedule trigger started. The run window answers scheduled_for as the start of the hour and started_by
-    schedule, the start_run body carries both, and the rest is the fixture's row (the case read as a manual run, without the
-    collectors that only the webhook hands over)."""
+    schedule, the start_run body carries both, and the rest is the fixture's row (the case read as a manual run)."""
     want, drift = reference_row(name)
     if drift:
         return drift
@@ -356,7 +350,7 @@ def schedule_problem(name, export=None):
     wanted = window.get("scheduled_for")
     if len(starts) != 1 or starts[0].get("started_by") != "schedule" or starts[0].get("scheduled_for") != wanted:
         problem = problem or f"{name}: the start_run body needs started_by schedule and scheduled_for {wanted}: {starts}"
-    return problem or first_difference(for_file(without_collectors(want)), for_file(as_manual(got))) or order_problem(order)
+    return problem or first_difference(for_file(want), for_file(as_manual(got))) or order_problem(order)
 
 
 def takeover_problem(export=None):
