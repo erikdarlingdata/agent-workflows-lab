@@ -564,23 +564,30 @@ def start_run_decision(module):
 
 
 def effect_picked_up(module):
-    """A stop at an around entry or at the claim is picked up from the claim: begin_step is sent again."""
-    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    """A stop at an around entry, at the claim's own node (a refused finish_step) or at the claim is picked up from the claim:
+    begin_step is sent again (#123 C83.3: the stop at the effect's node is the second shape)."""
     doc = effect_doc()
-    steps = EffectSteps(answer_of("ok", True, decision="go", attempts=1), None,
-                        {"step-w": answer_of("ok", True, key="k1", request="r1"), SUB: answer_of("error", False, outcome="x")})
-    run(module, doc, steps, conn=conn)
-    later = EffectSteps(answer_of("ok", True, decision="go", attempts=2), None, {})
-    graph = module.build_from(doc, "sha-1", 1000)(later, lambda tool, args: {}, "t1").compile(checkpointer=SqliteSaver(conn))
-    config = {"configurable": {"thread_id": "t1"}}
-    module.pick_up_of(doc)(graph, config, types.SimpleNamespace(resume_url=mc.RESUME_BASE, thread="t1"))
-    try:
-        graph.invoke(None, config)
-        line = None
-    except mc.StepStopped as e:
-        line = str(e)
+    first_runs = [("a stop at the around entry", None, {SUB: answer_of("error", False, outcome="x")}),
+                  ("a refused finish_step", answer_of("error", False, outcome="x"), {})]
     want = [f"{LEDGER}:start_run", f"{LEDGER}:begin_step", SUB, f"{LEDGER}:finish_step", "step-after", f"{LEDGER}:finish_run"]
-    return later.names() == want and line is None, f"calls {later.names()}, stopped {line}"
+    bad = []
+    for name, finish, answers in first_runs:
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        steps = EffectSteps(answer_of("ok", True, decision="go", attempts=1), finish,
+                            {"step-w": answer_of("ok", True, key="k1", request="r1"), **answers})
+        run(module, doc, steps, conn=conn)
+        later = EffectSteps(answer_of("ok", True, decision="go", attempts=2), None, {})
+        graph = module.build_from(doc, "sha-1", 1000)(later, lambda tool, args: {}, "t1").compile(checkpointer=SqliteSaver(conn))
+        config = {"configurable": {"thread_id": "t1"}}
+        module.pick_up_of(doc)(graph, config, types.SimpleNamespace(resume_url=mc.RESUME_BASE, thread="t1"))
+        try:
+            graph.invoke(None, config)
+            line = None
+        except mc.StepStopped as e:
+            line = str(e)
+        if later.names() != want or line is not None:
+            bad.append((name, later.names(), line))
+    return not bad, f"calls {bad[:2]}"
 
 
 def pick_up(module, doc, conn):
@@ -622,6 +629,14 @@ def first_failure_kept(module):
         if (steps.names() != calls or sent[-1:] != [{"step": stop_step, "status": "error", "outcome": None}]
                 or stopped is None or later.names() != again or sent_again != [None] or line is not None):
             bad.append((name, steps.names(), sent, stopped, later.names(), sent_again, line))
+    # #123 C83.3: a begin_step that stops the claim does not replace the failure of an earlier entry (the first failure is kept)
+    answers = {"step-w": answer_of("ok", True, key="k1", request="r1"), "step-x": ERROR}
+    steps = EffectSteps(answer_of("ok", False, decision="in_progress"), None, answers)
+    after_failure = {**effect_doc(), "parts": [step_entry("w"), step_entry("x")]}
+    _, _, stopped = run(module, after_failure, steps)
+    sent = [c[1].get("stop") for c in steps.calls if c[0] == LEDGER and c[1].get("call") == "finish_run"]
+    if sent[-1:] != [{"step": "x", "status": "error", "outcome": None}]:
+        bad.append(("a failure, then a begin_step stop", steps.names(), sent, stopped))
     return not bad, f"wrong: {bad[:2]}"
 
 
