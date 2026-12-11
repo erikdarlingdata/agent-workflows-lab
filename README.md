@@ -14,7 +14,7 @@ First get the repository: run `git clone https://github.com/erikdarlingdata/agen
 - n8n: `engines/n8n/README.md`. Start at "Install", then "First run", which needs no Lite and no SQL Server. n8n runs in Docker.
 - Windmill: `engines/windmill/README.md`. Start at "Set up a lab instance".
 
-Known gap: a regressed query with parameters gets no fix request (#347). It stays a gap until the PerformanceMonitor release that carries its fix.
+A regressed query with parameters gets a fix request when Lite's regression read carries its compiled values, which PerformanceMonitor 3.15.0 and later do (#2). With an older Lite it gets no request, and the reason says that the data holds no compiled values.
 
 ## What the lab builds
 
