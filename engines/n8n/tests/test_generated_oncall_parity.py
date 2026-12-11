@@ -42,7 +42,6 @@ EXPORT = generate.generate(DOC)
 START = "Run by webhook"
 ENGINE = "n8n"
 REFERENCE_ENGINE = lg.REFERENCE_ENGINE
-TIMED_OUT = n8n_cases.TIMED_OUT
 CONFIG = d.oc.load_config()
 PRE_START_STOPS = ("pick, stop", "claim, stop")
 
@@ -74,9 +73,10 @@ def outcome_of(offline, finished, started):
     return None
 
 
-def make_run_flow(seen_order, overrides=None, start=START):
-    """flow_driver.run_flow's place: one run of the generated export. `overrides` gives the whole answer of a step by name (a runner
-    timeout). seen_order gets the order of the last run: each step and each ledger call by name, as test_oncall_parity's order check reads."""
+def make_run_flow(seen_order, timed_out=(), start=START):
+    """flow_driver.run_flow's place: one run of the generated export. A step named in `timed_out` is held until the step runner kills it at
+    its limit, and the export gets the runner's own 504 answer (#123 C39.1), as test_oncall_parity does for the LangGraph flow. seen_order
+    gets the order of the last run: each step and each ledger call by name, as test_oncall_parity's order check reads."""
     def run_flow(env, ledger, execution_id, plants=()):
         run = {"calls": [], "outcome": None, "run_status": None, "run_key": f"{ENGINE}:{execution_id}"}
         order, ends = [], {"started": None, "finished": None}
@@ -93,16 +93,20 @@ def make_run_flow(seen_order, overrides=None, start=START):
                     if answer["output"]["status"] == "ok":
                         run["run_status"] = ledger.calls[-1]["answer"]["run_status"]
                 return answer
-            if overrides and name in overrides:
-                doc = overrides[name]
-            else:
-                if name == "investigation-step":
-                    model = env["case"].model or d.model_text(67300)
-                    env["models"].mkdir(parents=True, exist_ok=True)
-                    (env["models"] / f"{body['finding']['id']}.json").write_text(json.dumps(model(body["finding"])), encoding="utf-8")
-                # a status other than 200 is no stop of the run: the HTTP Request node has Never Error and reads the body as the answer
-                http_status, doc = d.step_runner.run_step(env["steps"][name], name, json.dumps(body).encode("utf-8"), d.ROOT,
-                                                          config_path=env["step_configs"].get(name, env["runner_config"]))
+            if name == "investigation-step":
+                model = env["case"].model or d.model_text(67300)
+                env["models"].mkdir(parents=True, exist_ok=True)
+                (env["models"] / f"{body['finding']['id']}.json").write_text(json.dumps(model(body["finding"])), encoding="utf-8")
+            step_def = env["steps"][name]
+            if name in timed_out:
+                step_def = {**step_def, "command": ["python", "-c", "import threading; threading.Event().wait()"], "timeout_seconds": 1}
+            # a status other than 200 is no stop of the run: the HTTP Request node has Never Error and reads the body as the answer
+            http_status, doc = d.step_runner.run_step(step_def, name, json.dumps(body).encode("utf-8"), d.ROOT,
+                                                      config_path=env["step_configs"].get(name, env["runner_config"]))
+            if name in timed_out and http_status != 504:
+                raise RuntimeError(f"step {name} gave {http_status}, not the runner's 504")
+            if http_status != 200:  # the runner's HTTP layer adds the status word and continue to the answer of a status other than 200
+                doc = {"status": "error", "continue": False, **doc}
             order.append(name)
             run["calls"].append({"step": name, "body": copy.deepcopy(body), "answer": doc["output"], "continue": doc.get("continue")})
             if name == "investigation-request-pick" and env["case"].preclaim and doc["output"].get("continue"):
@@ -126,12 +130,12 @@ def make_run_flow(seen_order, overrides=None, start=START):
     return run_flow
 
 
-def play(case, ledger=None, overrides=None, start=START, **options):
+def play(case, ledger=None, timed_out=(), start=START, **options):
     """One run of the case through the driver's play() with the export in place of run_flow (play() and second_run_setup() call the
     module's run_flow, so the export takes its place for this run only)."""
     seen = []
     reference = d.run_flow
-    d.run_flow = make_run_flow(seen, overrides, start)
+    d.run_flow = make_run_flow(seen, timed_out, start)
     try:
         return d.play(case, ledger=ledger, **options), seen
     finally:
@@ -238,9 +242,10 @@ class Rows(Folder):
 
     def test_a_submit_that_the_runner_timed_out_stops_with_the_runner_made_stop_and_keeps_the_key_begun(self):
         """The runner's 504 (output null): n8n reads its body as the answer, so the run sends finish_run failed with the runner-made stop
-        and no finish_step. The reference driver raises on it (the same end)."""
+        and no finish_step. The reference driver raises on it (the same end). The 504 is the runner's own, from a step it kills at its
+        limit, so a hook in run_flow that raises on an answer other than 200 fails this case (#123 C39.1)."""
         ledger = d.LedgerStub()
-        got, seen = play(lg.case_named("submitted-report"), ledger=ledger, overrides={"oncall-submit": TIMED_OUT})
+        got, seen = play(lg.case_named("submitted-report"), ledger=ledger, timed_out={"oncall-submit"})
         self.assertEqual([c["call"]["call"] for c in got["ledger"]], ["start_run", "begin_step", "finish_run"])
         self.assertEqual(got["ledger"][-1]["call"]["stop"], {"step": "oncall-submit", "status": "error", "outcome": None})
         self.assertEqual((got["outcome"], got["run_status"], got["submit_file"]), (None, "failed", None))
