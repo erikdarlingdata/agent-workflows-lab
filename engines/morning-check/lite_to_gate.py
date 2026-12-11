@@ -21,7 +21,16 @@ Input (JSON object):
                      and key, and a kept record with no schedule is a precondition. logs and collection_logs together are a
                      precondition.
 
-Output: status, continue, server, gate_input (the body for the gate), messages.
+    display_name     optional, display_name of list_servers: Lite names the server by it in a collection log that has one, so
+                     the summary below accepts a log for either name (as build_findings does).
+
+Output: status, continue, server, gate_input (the body for the gate), log_controls, messages.
+    log_controls  {window: {start, end}, collectors: {collector: summary}} (#276): the window it was computed for and the
+                  summary of every collector in the server's logs, not only the ones in `collectors`. A summary is
+                  {problem: null or {word, text}, not_success, successes, newest_success, longest_quiet_us}: the runs in the
+                  window that did not succeed, the ones that did, the newest of those as a time or null, and the longest
+                  stretch without one in whole microseconds (controls.log_summary). build_findings reads it, when it has no
+                  `logs`, in the place of the whole logs, so that the loop of logs need not go into its input.
     ok            gate_input is ready and no read failed.
     the worst word of the read errors (precondition, error, unavailable or not_collected)
                   gate_input is ready and continue is still true, so the workflow calls the gate, which turns the
@@ -214,8 +223,14 @@ def run(doc, config, token_reader=None):
     messages.extend(token_messages)
     # The status is the worst word of the read errors, and ok only when there are none. continue stays true so that the
     # workflow still calls the gate, which turns the read errors into `unavailable` for the sources they name.
+    # The summary of every collector's log, for build_findings to read in the place of the whole logs (#276). It is computed by
+    # controls.log_controls, the function that build_findings uses on the logs, with the server name and display name of the
+    # entry that build_findings makes, and the window of its reads.
+    entry = {"server": server, "collection_logs": logs}
+    if "display_name" in doc:
+        entry["display_name"] = doc["display_name"]
     return {"status": mc.worst(words) or "ok", "continue": True, "server": server,
-            "gate_input": gate_input, "messages": messages}
+            "gate_input": gate_input, "log_controls": controls.log_controls(entry, (start, end)), "messages": messages}
 
 
 def runner_token():
