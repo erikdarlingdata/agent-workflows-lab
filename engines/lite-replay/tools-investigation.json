@@ -41,7 +41,11 @@
      "evidence": {"type": "string", "description": "JSON array of {tool, arguments, key_numbers, basis}; basis is verified or inferred and is required on each item."},
      "summary": {"type": "string", "description": "At most 4,000 characters."},
      "proposed_note": {"type": "string", "description": "Optional note for a person to approve, at most 2,000 characters."},
-     "action_proposals": {"type": "string", "description": "Refused at Level 1. Omit."}
+     "action_proposals": {"type": "string", "description": "Refused at Level 1. Omit."},
+     "links": {"type": "string", "description": "Optional JSON array of at most 10 {kind, url, key}; https only. See the guide."},
+     "family_of": {"type": "string", "description": "Optional. The request_id of an earlier request on this store; it need not have a report yet."},
+     "queries_run": {"type": "string", "description": "Optional JSON array of statements you ran, at most 20 statement strings, each at most 2,000 characters."},
+     "follow_up_at": {"type": "string", "description": "Optional. When to open a follow-up request: an ISO 8601 time after now and at most 30 days ahead; at most 20 pending follow-ups per route."}
     },
     "required": ["request_id", "claim_id", "report_format", "verdict", "root_cause", "evidence", "summary"]
    }
