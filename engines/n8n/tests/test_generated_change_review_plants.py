@@ -17,7 +17,7 @@ true gets before start_run (GW37, PR 292): the copy dropped (a clean stop at pla
 (a failure at plan sends the run report too). generate.py is read as text, changed in memory, run as a module of its own, and applied to
 the file as it is. The named rows must fail through that export.
 
-The export of the file as it is passes each row that a plant names (the control). That it passes all 31 rows is the check of
+The export of the file as it is passes each row that a plant names (the control). That it passes every row of parity.json is the check of
 test_generated_change_review_parity.py, which runs the same harness: it is not run twice here. A plant whose text no longer occurs
 once in its source fails the test.
 """
