@@ -329,6 +329,48 @@ def scenario_gate_of_step_8_fails(plants=()):
     return problems
 
 
+def with_a_calm_night_and_no_query_store(night_dir):
+    """A night whose waits do not regress and whose Query Store was not collected (C37.1, PR 195 review L2). The change night
+    regresses on CXPACKET, and rule 4 (regression) comes before rule 5 (undecided), so the metric that was not judged is hidden
+    there. Here the CXPACKET trend takes the points of the quiet SOS_SCHEDULER_YIELD trend, so no wait moves, and the Query Store
+    read is Lite's `not_collected` answer. The night has no change.json, whose agreement checks allow the recordings of the change
+    night only."""
+    d.without_marker(night_dir)
+
+    def calm(doc):
+        quiet = doc["lab-f/SOS_SCHEDULER_YIELD"]["trend"]
+        loud = doc["lab-f/CXPACKET"]["trend"]
+        assert len(quiet) == len(loud), "the two trends no longer have the same points"
+        for point, same in zip(loud, quiet):
+            point["wait_time_ms_per_second"] = same["wait_time_ms_per_second"]
+    d.edit_json(night_dir / "get_wait_trend.json", calm)
+    d.edit_json(night_dir / "get_query_store_duration_trend.json", lambda doc: doc.update(
+        {"lab-f": {"status": "not_collected", "message": "Query Store is not collected for this server.",
+                   "hints": {"collector": "query_store"}}}))
+
+
+NOT_JUDGED = d.Case("a-metric-not-judged", mutate=with_a_calm_night_and_no_query_store)
+
+
+def scenario_a_metric_not_judged(plants=()):
+    """No wait regresses and the Query Store metric was not judged: the verdict is `could not check` by rule 5, the metric is listed
+    as not judged and the note says so. A regression would hide it (rule 4), and the change night has one."""
+    row = d.play(NOT_JUDGED, plants)
+    problems = []
+    try:
+        verdict = answers_of(row, "change-verdict")[0]
+        expect(problems, (verdict["verdict"], verdict["rule"]) == ("could not check", "undecided"), f"verdict {verdict['verdict']} {verdict['rule']}")
+        expect(problems, not any(m["decision"] == "regression" for m in verdict["per_metric"]), "a metric still regresses")
+        expect(problems, verdict["listed"]["not_judged"] == ["query_store_elapsed_ms_per_second"], f"listed {verdict['listed']}")
+        expect(problems, any("could not be judged (not_collected)" in r for r in verdict["reasons"]), f"reasons {verdict['reasons']}")
+    except (IndexError, KeyError, TypeError) as e:
+        problems.append(f"missing {e!r}")
+    note = "".join(str(text) for text in row["notes"].values())
+    expect(problems, "Not judged: query_store_elapsed_ms_per_second." in note, "the note does not say that the metric was not judged")
+    expect(problems, (row["outcome"], row["run_status"]) == ("noted", "succeeded"), f"end {row['outcome']} {row['run_status']}")
+    return problems
+
+
 def takeover(plants=()):
     """A note step that dies after it placed the files, a run at once, and a run after the stale limit, on one ledger and one folder."""
     ledger = d.LedgerStub()
@@ -935,6 +977,9 @@ class TheEnds(unittest.TestCase):
 
     def test_the_gate_of_step_8_that_fails_still_writes_a_could_not_check_note(self):
         self.check(scenario_gate_of_step_8_fails)
+
+    def test_a_metric_that_was_not_judged_makes_could_not_check_when_no_wait_regresses_and_the_note_lists_it(self):
+        self.check(scenario_a_metric_not_judged)
 
     def test_a_finish_step_that_the_ledger_refuses_ends_ledger_failed_and_sends_finish_run_failed(self):
         self.check(scenario_finish_step_refused)

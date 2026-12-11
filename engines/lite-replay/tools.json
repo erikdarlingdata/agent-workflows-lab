@@ -232,14 +232,6 @@
      "server_name": {
       "type": "string",
       "description": "The server name, as list_servers gives it."
-     },
-     "hours_back": {
-      "type": "integer",
-      "description": "How many hours back from as_of."
-     },
-     "as_of": {
-      "type": "string",
-      "description": "The end of the window, an ISO 8601 time."
      }
     },
     "required": []
