@@ -517,7 +517,7 @@ class Judge(unittest.TestCase):
 
 # Planted defects for the rules above. Each replaces one function of controls.py and names the test that must fail.
 ORIGINAL = {name: getattr(controls, name) for name in (
-    "reach_flags", "collector_runs", "longest_quiet_minutes", "blocking_threshold", "states_match", "snapshot_is_fresh",
+    "reach_flags", "collector_runs", "longest_quiet_microseconds", "blocking_threshold", "states_match", "snapshot_is_fresh",
     "any_database_records", "same_server", "read_too_late", "threshold_read_at", "state_read_at", "is_collecting")}
 
 
@@ -671,7 +671,7 @@ def lag_by_index(kind, config):
 
 
 def quiet_between_runs_only(times, window):
-    return round(max([(b - a).total_seconds() for a, b in zip(times, times[1:])] or [0]) / 60, 2)
+    return max([(b - a) // timedelta(microseconds=1) for a, b in zip(times, times[1:])] or [0])
 
 
 def reads_the_configured_value(entry_, token=""):
@@ -697,7 +697,7 @@ PLANTS = [
      "test_a_run_that_is_not_a_success_in_the_window_is_a_gap_whatever_its_status"),
     ("runs outside the window count", "collector_runs", counts_outside_the_window,
      "test_activity_newest_and_quiet_come_from_the_successful_runs_in_the_window_only"),
-    ("the quiet stretch leaves out the ends of the window", "longest_quiet_minutes", quiet_between_runs_only,
+    ("the quiet stretch leaves out the ends of the window", "longest_quiet_microseconds", quiet_between_runs_only,
      "test_the_quiet_stretch_counts_the_start_of_the_window_and_its_end"),
     ("the configured threshold is read, not the one in use", "blocking_threshold", reads_the_configured_value,
      "test_the_threshold_in_use_is_read_not_the_configured_value"),

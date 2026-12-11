@@ -120,8 +120,8 @@ class Scope:
 
 
 class Builder:
-    def __init__(self, doc, limits, max_body_bytes=MAX_BODY_BYTES):
-        self.doc, self.limits, self.max_body_bytes = doc, limits, max_body_bytes
+    def __init__(self, doc, limits, max_body_bytes=MAX_BODY_BYTES, config=None):
+        self.doc, self.limits, self.max_body_bytes, self.config = doc, limits, max_body_bytes, config or {}
         self.guards = {}  # call node -> (its `body fits?` If, its `body too large` Set)
         self.name = doc["workflow"]
         self.nodes, self.connections, self.names = [], {}, set()
@@ -285,8 +285,33 @@ class Builder:
             if given.split(".")[0] in self.go_on:
                 return self.path(given, scope) + " ?? {}"
             return self.path(given, scope)
-        rows = [f"{js(key)}: " + (js(value["value"]) if isinstance(value, dict) else self.path(value, scope)) for key, value in given.items()]
+        rows = []
+        for key, value in given.items():
+            if isinstance(value, dict) and "path" in value:
+                rows.append(f"{js(key)}: " + self.trimmed(self.path(value["path"], scope), value.get("keep"), value.get("drop")))
+            elif isinstance(value, dict):
+                rows.append(f"{js(key)}: " + js(value["value"]))
+            else:
+                rows.append(f"{js(key)}: " + self.path(value, scope))
         return "{ " + ", ".join(rows) + " }"
+
+    def trimmed(self, read, keep, drop):
+        """The records of a loop that `read` gives, cut by the rules of components/workflow-spec/project_records.py (#276): what is not a list
+        as it is, a record that is not an object as it is, `keep` filters the record's keys in the record's own order and adds none, each
+        path of `drop` removes its last part from a copy of each object on the way and changes nothing where a part is missing or is not
+        an object, and the order of the records is kept. Nothing is deleted in place, so the stored records stay whole. A key is looked
+        up with Object.keys and not Object.prototype.hasOwnProperty, since n8n's expression sandbox refuses a `.prototype` access."""
+        plain = "(v) => v !== null && typeof v === 'object' && !Array.isArray(v)"
+        without = ("(v, p) => { if (!plain(v) || !Object.keys(v).includes(p[0])) return v; "
+                   "if (p.length === 1) return Object.fromEntries(Object.entries(v).filter(([k]) => k !== p[0])); "
+                   "const inner = without(v[p[0]], p.slice(1)); "
+                   "return inner === v[p[0]] ? v : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === p[0] ? inner : x])); }")
+        cut = ("(r) => { if (!plain(r)) return r; "
+               "const kept = keep === null ? r : Object.fromEntries(Object.entries(r).filter(([k]) => keep.includes(k))); "
+               "return drop.reduce((o, p) => without(o, p), kept); }")
+        parts = [path.split(".") for path in drop or ()]
+        return (f"((records, keep, drop) => {{ if (!Array.isArray(records)) return records; const plain = {plain}; const without = {without}; "
+                f"return records.map({cut}); }})({read}, {js(keep)}, {js(parts)})")
 
     def continued(self, text, scope):
         return f"{self.read(text, scope)}?.output?.continue === true"
@@ -625,7 +650,14 @@ class Builder:
             rule = {"field": "minutes", "minutesInterval": trigger["poll_minutes"]}
         # the schedule is saved switched off and the workflow is not active, as the hand export is (the README)
         schedule = self.add("Schedule", "n8n-nodes-base.scheduleTrigger", 1.2, {"rule": {"interval": [rule]}}, disabled=True)
-        outputs.append((self.set_node("Trigger, schedule", [("trigger", "schedule", "string")]), schedule))
+        # GW39 (#148): a schedule or poll run has no body, so each input that config.json names (the value LangGraph and Windmill read from
+        # that file) is sent as the run's body. `trigger` is the node's own word and `window_end` is the clock's (the run window step ends
+        # the window at the start of the hour), so neither is read from the file. A key that config.json lacks stays absent.
+        values = {key: self.config[key] for key in self.doc.get("input", []) if key not in ("trigger", "window_end") and key in self.config}
+        rows = [("trigger", "schedule", "string")]
+        if values:
+            rows.append(("body", expression(js(values)), "object"))
+        outputs.append((self.set_node("Trigger, schedule", rows), schedule))
         if trigger.get("manual"):
             hook = self.add("Run by webhook", "n8n-nodes-base.webhook", 2,
                             {"httpMethod": "POST", "path": self.name + "-generated", "authentication": "headerAuth", "responseMode": "onReceived", "options": {}},
@@ -795,8 +827,16 @@ def load_limits(steps_file=None):
     return {s["name"]: s["timeout_seconds"] for s in json.loads(Path(path).read_text(encoding="utf-8"))["steps"]}
 
 
-def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES):
-    """The n8n export of a workflow file. Raises ValueError, with the reasons of the checker, for a file it refuses."""
+def load_config(workflow):
+    """engines/<workflow>/config.json, the file that the LangGraph drivers and the Windmill schedule read their run inputs from (GW39,
+    #148), or {} for a workflow that has none."""
+    path = ROOT / "engines" / workflow / "config.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES, config=None):
+    """The n8n export of a workflow file. Raises ValueError, with the reasons of the checker, for a file it refuses. `config` is the
+    config.json of the workflow (read from engines/<workflow>/ when it is None): see Builder.triggers."""
     steps, tools = check_workflow.load_names()
     reasons = check_workflow.evaluate(doc, steps, tools)
     if reasons:
@@ -804,7 +844,7 @@ def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES):
     if doc["workflow"].startswith("="):
         # the name is the webhook path, and n8n reads a parameter that starts with "=" as an expression
         raise ValueError(f"the workflow name {doc['workflow']!r} starts with '=', which n8n reads as an expression in the webhook path")
-    return Builder(doc, limits or load_limits(), max_body_bytes).build()
+    return Builder(doc, limits or load_limits(), max_body_bytes, load_config(doc["workflow"]) if config is None else config).build()
 
 
 def render(export):

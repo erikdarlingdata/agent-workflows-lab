@@ -198,6 +198,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -517,8 +532,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -1544,6 +1559,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -1863,8 +1893,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -2992,6 +3022,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -3311,8 +3356,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -4454,6 +4499,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -4773,8 +4833,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -5908,6 +5968,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -6227,8 +6302,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -7362,6 +7437,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -7681,8 +7771,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -8708,6 +8798,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -9027,8 +9132,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -10152,6 +10257,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -10471,8 +10591,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -11406,6 +11526,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -11725,8 +11860,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -12851,6 +12986,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -13170,8 +13320,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -13392,6 +13542,21 @@
        },
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
+      },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
       },
       "messages": [],
       "server": "lab-f",
@@ -13626,8 +13791,8 @@
       },
       "servers": [
        {
-        "bytes": 1516,
-        "sha256": "9afc5cbd4c56dfe8eeeaa83d50718e8ebe21e9585722d913ff034cb5bae1b35c"
+        "bytes": 1771,
+        "sha256": "2908d460606652104fc6877816cf9c305369d4e0c77566534a54d16a318569d7"
        }
       ]
      },
@@ -13853,6 +14018,21 @@
        },
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
+      },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
       },
       "messages": [],
       "server": "lab-f",
@@ -14173,8 +14353,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -14575,6 +14755,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -14802,84 +14997,8 @@
       },
       "servers": [
        {
-        "candidates": {
-         "continue": false,
-         "error": "the step wrote no JSON object (exit code 3)",
-         "exit_code": 3,
-         "output": null,
-         "status": "error",
-         "stderr_tail": ""
-        },
-        "changes": {
-         "continue": true,
-         "exit_code": 0,
-         "output": {
-          "bytes": 1885,
-          "sha256": "aa578996d5ae6a96d0117d1edd6410b7aade75b9a2e5374e0054b8221d43341b"
-         },
-         "status": "ok",
-         "stderr_tail": ""
-        },
-        "gate": {
-         "continue": true,
-         "exit_code": 0,
-         "output": {
-          "as_of": "2026-03-10T12:00:00Z",
-          "continue": true,
-          "messages": [],
-          "result": "collection healthy",
-          "sources": [
-           {
-            "backfilled_runs": 0,
-            "failed_runs": 0,
-            "gaps": [],
-            "longest_gap_seconds": 3600,
-            "max_gap_seconds": 7500,
-            "runs_in_window": 49,
-            "source": "server_config",
-            "status": "ok"
-           }
-          ],
-          "status": "ok",
-          "unexpected_sources": [],
-          "window_end": "2026-03-10T12:00:00Z",
-          "window_start": "2026-03-08T12:00:00Z"
-         },
-         "status": "ok",
-         "stderr_tail": ""
-        },
-        "srv": {
-         "display_name": null,
-         "server": "lab-f"
-        },
-        "to_gate": {
-         "continue": true,
-         "exit_code": 0,
-         "output": {
-          "continue": true,
-          "gate_input": {
-           "as_of": "2026-03-10T12:00:00Z",
-           "expected": [
-            {
-             "max_gap_seconds": 7500,
-             "source": "server_config"
-            }
-           ],
-           "read_errors": [],
-           "runs": {
-            "bytes": 4018,
-            "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
-           },
-           "window_end": "2026-03-10T12:00:00Z",
-           "window_start": "2026-03-08T12:00:00Z"
-          },
-          "messages": [],
-          "server": "lab-f",
-          "status": "ok"
-         },
-         "status": "ok",
-         "stderr_tail": ""
-        }
+        "bytes": 1629,
+        "sha256": "efb8abf49b59883326d5acce0e9f29a4a9f1592af37f0d798ab6c60d17ea26b3"
        }
       ]
      },
@@ -15205,6 +15324,21 @@
        },
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
+      },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
       },
       "messages": [],
       "server": "lab-f",
@@ -15592,86 +15726,8 @@
       },
       "servers": [
        {
-        "candidates": {
-         "continue": true,
-         "exit_code": 0,
-         "output": {
-          "bytes": 1827,
-          "sha256": "8465329173d64ba15c555b414b7498850858ca3fe0d6b021f334c1a75a5e6adc"
-         },
-         "status": "ok",
-         "stderr_tail": ""
-        },
-        "changes": {
-         "continue": true,
-         "exit_code": 0,
-         "output": {
-          "bytes": 1943,
-          "sha256": "2fb9c0e230c180520aa9f0362669f47bfebb0f638500e86b8cc773a36ba984a2"
-         },
-         "status": "ok",
-         "stderr_tail": ""
-        },
-        "gate": {
-         "continue": true,
-         "exit_code": 0,
-         "output": {
-          "as_of": "2026-03-10T12:00:00Z",
-          "continue": true,
-          "messages": [],
-          "result": "collection healthy",
-          "sources": [
-           {
-            "backfilled_runs": 0,
-            "failed_runs": 0,
-            "gaps": [],
-            "longest_gap_seconds": 3600,
-            "max_gap_seconds": 7500,
-            "runs_in_window": 49,
-            "source": "server_config",
-            "status": "ok"
-           }
-          ],
-          "status": "ok",
-          "unexpected_sources": [],
-          "window_end": "2026-03-10T12:00:00Z",
-          "window_start": "2026-03-08T12:00:00Z"
-         },
-         "status": "ok",
-         "stderr_tail": ""
-        },
-        "srv": {
-         "display_name": null,
-         "server": "lab-f"
-        },
-        "to_gate": {
-         "continue": true,
-         "exit_code": 0,
-         "output": {
-          "continue": true,
-          "gate_input": {
-           "as_of": "2026-03-10T12:00:00Z",
-           "expected": [
-            {
-             "max_gap_seconds": 7500,
-             "source": "server_config"
-            }
-           ],
-           "read_errors": [],
-           "runs": {
-            "bytes": 4018,
-            "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
-           },
-           "window_end": "2026-03-10T12:00:00Z",
-           "window_start": "2026-03-08T12:00:00Z"
-          },
-          "messages": [],
-          "server": "lab-f",
-          "status": "ok"
-         },
-         "status": "ok",
-         "stderr_tail": ""
-        }
+        "bytes": 1658,
+        "sha256": "4e8c89a6e90733a64d0b04868f17c124c95f6632e8d6f4403cbe503a448ca985"
        }
       ]
      },
@@ -17182,6 +17238,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 46800000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 37
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -17438,8 +17509,8 @@
       },
       "servers": [
        {
-        "bytes": 1777,
-        "sha256": "385a5307cfacfca1f653bb08b857611edd2dbcfca882e6d8b331483b10aaf0dc"
+        "bytes": 2033,
+        "sha256": "50e6cb5153c003ef76d321a01913445deac8535c9eaeaf6e94e19a42bc4586fd"
        }
       ]
      },
@@ -18511,6 +18582,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -18744,8 +18830,8 @@
       },
       "servers": [
        {
-        "bytes": 1516,
-        "sha256": "9afc5cbd4c56dfe8eeeaa83d50718e8ebe21e9585722d913ff034cb5bae1b35c"
+        "bytes": 1771,
+        "sha256": "2908d460606652104fc6877816cf9c305369d4e0c77566534a54d16a318569d7"
        }
       ]
      },
@@ -19066,6 +19152,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -19304,8 +19405,8 @@
       },
       "servers": [
        {
-        "bytes": 1572,
-        "sha256": "684d4f6e4380176590764a383a5cb00d26b270cd2c7f2c08898c7d1bf6f1e587"
+        "bytes": 1827,
+        "sha256": "0f5f1ed9bcaa61c73b86c60b3d74b6994ecf3d39560f4e52e71f0621010d8e95"
        }
       ]
      },
@@ -19626,6 +19727,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -19945,8 +20061,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -20348,6 +20464,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -20667,8 +20798,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -21461,6 +21592,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -21780,8 +21926,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -22909,6 +23055,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -23228,8 +23389,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -24357,6 +24518,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -24676,8 +24852,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -25792,6 +25968,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -26024,8 +26215,8 @@
       },
       "servers": [
        {
-        "bytes": 1745,
-        "sha256": "7b223b8cb1abd8d285bffc1b848be746f8c8f50f2864cb0aa77d6618a4725e14"
+        "bytes": 2000,
+        "sha256": "ccce9807f7cdbb68141eeac6da522e75eb8b4d5d4b13f79c97b61e48021b31c5"
        }
       ]
      },
@@ -26441,6 +26632,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -26760,8 +26966,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -27889,6 +28095,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -28148,8 +28369,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -28985,6 +29206,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -29347,86 +29583,8 @@
       },
       "servers": [
        {
-        "candidates": {
-         "continue": true,
-         "exit_code": 0,
-         "output": {
-          "bytes": 1883,
-          "sha256": "81bc6e82a39373275476935995dd69782a4695a99f92bb458f258930a5359760"
-         },
-         "status": "ok",
-         "stderr_tail": ""
-        },
-        "changes": {
-         "continue": true,
-         "exit_code": 0,
-         "output": {
-          "bytes": 1943,
-          "sha256": "4947f6df84e4cf8d1fb34223c92a4e9be937b221c3082d2c8f58a02bdf5a9616"
-         },
-         "status": "ok",
-         "stderr_tail": ""
-        },
-        "gate": {
-         "continue": true,
-         "exit_code": 0,
-         "output": {
-          "as_of": "2026-03-10T12:00:00Z",
-          "continue": true,
-          "messages": [],
-          "result": "collection healthy",
-          "sources": [
-           {
-            "backfilled_runs": 0,
-            "failed_runs": 0,
-            "gaps": [],
-            "longest_gap_seconds": 3600,
-            "max_gap_seconds": 7500,
-            "runs_in_window": 49,
-            "source": "server_config",
-            "status": "ok"
-           }
-          ],
-          "status": "ok",
-          "unexpected_sources": [],
-          "window_end": "2026-03-10T12:00:00Z",
-          "window_start": "2026-03-08T12:00:00Z"
-         },
-         "status": "ok",
-         "stderr_tail": ""
-        },
-        "srv": {
-         "display_name": null,
-         "server": "lab-f"
-        },
-        "to_gate": {
-         "continue": true,
-         "exit_code": 0,
-         "output": {
-          "continue": true,
-          "gate_input": {
-           "as_of": "2026-03-10T12:00:00Z",
-           "expected": [
-            {
-             "max_gap_seconds": 7500,
-             "source": "server_config"
-            }
-           ],
-           "read_errors": [],
-           "runs": {
-            "bytes": 4018,
-            "sha256": "e9d91bd9eea1576ff43cf1f632ee552049e3ade6f110498dace15422f8f8f4e7"
-           },
-           "window_end": "2026-03-10T12:00:00Z",
-           "window_start": "2026-03-08T12:00:00Z"
-          },
-          "messages": [],
-          "server": "lab-f",
-          "status": "ok"
-         },
-         "status": "ok",
-         "stderr_tail": ""
-        }
+        "bytes": 1658,
+        "sha256": "b49cadb423cd7d5956e68ddfb2edf2343b1f103dcbba28a76c6895162147605c"
        }
       ]
      },
@@ -30563,6 +30721,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -30882,8 +31055,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -31792,6 +31965,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -32111,8 +32299,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -33237,6 +33425,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -33556,8 +33759,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -34192,6 +34395,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -34539,8 +34757,8 @@
       },
       "servers": [
        {
-        "bytes": 2639,
-        "sha256": "99be7c3067be592719d06feeb250605133fecdc47e105ecaa29c3f289ec65fcf"
+        "bytes": 2894,
+        "sha256": "be2847affd5f9cbb6f1907014045eeaa9e69cbab1f19d2db45ae964369308090"
        }
       ]
      },
@@ -35661,6 +35879,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -35980,8 +36213,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -37229,6 +37462,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -37548,8 +37796,8 @@
       },
       "servers": [
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        }
       ]
      },
@@ -37770,6 +38018,21 @@
        },
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
+      },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
       },
       "messages": [],
       "server": "lab-f",
@@ -38004,8 +38267,8 @@
       },
       "servers": [
        {
-        "bytes": 1516,
-        "sha256": "9afc5cbd4c56dfe8eeeaa83d50718e8ebe21e9585722d913ff034cb5bae1b35c"
+        "bytes": 1771,
+        "sha256": "2908d460606652104fc6877816cf9c305369d4e0c77566534a54d16a318569d7"
        }
       ]
      },
@@ -38290,6 +38553,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-a",
       "status": "ok"
@@ -38565,6 +38843,21 @@
        },
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
+      },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
       },
       "messages": [],
       "server": "lab-f",
@@ -38876,6 +39169,21 @@
        },
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
+      },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
       },
       "messages": [],
       "server": "lab-b",
@@ -39208,16 +39516,16 @@
       },
       "servers": [
        {
-        "bytes": 1745,
-        "sha256": "d8c6955b67197d2d2e144e6d0bbbac918573cc4287bcdffa4b1eecdbc0974ae4"
+        "bytes": 2000,
+        "sha256": "e8244ab97d7bed70accc3b6756284e1aa785ce78fc5614107cdbace322a3c36e"
        },
        {
-        "bytes": 2462,
-        "sha256": "5a329f204c31eeb92df10bd20d4d921562239266d67ca375fb546ea15c567cee"
+        "bytes": 2717,
+        "sha256": "01955b430246aa925c6b63c4b71c2e8a8065800b226995ed806ba191493dcf43"
        },
        {
-        "bytes": 1745,
-        "sha256": "5cbd5d2255edd2896bfabc18d8e0f8c972192e6aadfe95260a5d33b2f894d569"
+        "bytes": 2000,
+        "sha256": "a72ec31403a7f2eefe3a7215cb5e7f5e987203b72a23047f27e64f17c33d1de7"
        }
       ]
      },
@@ -40362,6 +40670,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -40683,8 +41006,8 @@
       },
       "servers": [
        {
-        "bytes": 2686,
-        "sha256": "6b4637893b5c77d3ab923f2fbf73d9f83a5ac950868ee91a4ee020ddc71d5680"
+        "bytes": 2941,
+        "sha256": "5bb7c90ec660d2c9e29eb4e1918edd324eb37873de6d12494c0e6c4fc7e7b138"
        }
       ]
      },
@@ -41375,6 +41698,21 @@
        "window_end": "2026-03-10T12:00:00Z",
        "window_start": "2026-03-08T12:00:00Z"
       },
+      "log_controls": {
+       "collectors": {
+        "server_config": {
+         "longest_quiet_us": 3600000000,
+         "newest_success": "2026-03-10T12:00:00Z",
+         "not_success": 0,
+         "problem": null,
+         "successes": 49
+        }
+       },
+       "window": {
+        "end": "2026-03-10T12:00:00Z",
+        "start": "2026-03-08T12:00:00Z"
+       }
+      },
       "messages": [],
       "server": "lab-f",
       "status": "ok"
@@ -41658,8 +41996,8 @@
       },
       "servers": [
        {
-        "bytes": 2674,
-        "sha256": "cba06afe4471dd1bea242e68c27fffa98f2490cde92f99d0a791b9d8e8d17ba1"
+        "bytes": 2929,
+        "sha256": "09f7616c7e644c89e428e7d89db990c60698d05ffe2c87459df5e857da5d465c"
        }
       ]
      },

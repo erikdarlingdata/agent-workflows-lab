@@ -21,22 +21,22 @@
    {"id": "server_config", "tool": "get_server_config", "in": {"server_name": "srv.server"}},
    {"id": "query_store_health", "tool": "get_query_store_health", "in": {"server_name": "srv.server"}}
   ]},
-  {"id": "build", "step": "morning-check-build-findings", "on_false": "go_on", "in": {"servers": "servers", "logs": "logs", "listed": "listed", "window_end": "window.output.window_end", "window_hours": "window.output.window_hours"}},
+  {"id": "build", "step": "morning-check-build-findings", "on_false": "go_on", "in": {"servers": {"path": "servers", "keep": ["srv", "gate", "blocking", "deadlocks", "query_store", "server_config", "query_store_health", "to_gate"], "drop": ["to_gate.output.gate_input"]}, "listed": "listed", "window_end": "window.output.window_end", "window_hours": "window.output.window_hours"}},
   {"id": "investigations", "for_each": "build.output.findings", "as": "f", "when": "build", "do": [
    {"id": "investigation", "step": "investigation-step", "on_false": "go_on", "in": "f.investigate"},
    {"id": "check_input", "step": "morning-check-check-input", "in": {"finding": "f", "investigation": "investigation"}},
    {"id": "number_check", "step": "number-check", "in": "check_input.output.number_check_input"}
   ]},
-  {"id": "variants_input", "step": "morning-check-variants-input", "on_false": "go_on", "in": {"build": "build", "investigations": "investigations", "run_key": "window.output.run_key"}},
+  {"id": "variants_input", "step": "morning-check-variants-input", "on_false": "go_on", "in": {"build": "build", "investigations": {"path": "investigations", "drop": ["investigation.output.tool_data", "check_input.output.number_check_input", "f.data", "f.investigate"]}, "run_key": "window.output.run_key"}},
   {"id": "variants_checks", "for_each": "variants_input.output.variants_inputs", "as": "v", "key": "v.finding_id", "collect": "vcheck", "when": "variants_input", "do": [
    {"id": "variants", "step": "query-variants", "on_false": "go_on", "in": "v"},
    {"id": "vcheck", "step": "query-variants-check", "in": {"input": "v", "output": "variants.output"}}
   ]},
-  {"id": "approvals", "step": "morning-check-build-approvals", "on_false": "go_on", "in": {"build": "build", "investigations": "investigations", "run_key": "window.output.run_key", "variants_checks": "variants_checks", "resume_url": "$resume_url", "now": "$now"}}
+  {"id": "approvals", "step": "morning-check-build-approvals", "on_false": "go_on", "in": {"build": "build", "investigations": {"path": "investigations", "drop": ["investigation.output.tool_data", "check_input.output.number_check_input", "f.data", "f.investigate"]}, "run_key": "window.output.run_key", "variants_checks": "variants_checks", "resume_url": "$resume_url", "now": "$now"}}
  ],
  "report": [
-  {"id": "history", "step": "morning-check-finding-history", "on_false": "go_on", "in": {"window_end": "window.output.window_end", "servers": "servers", "listed": "listed", "build": "build", "investigations": "investigations"}},
-  {"id": "write", "step": "morning-check-write-report-with-ledger", "tries": 3, "in": {"window_end": "window.output.window_end", "window_hours": "window.output.window_hours", "run_key": "window.output.run_key", "run_at": "$run_at", "servers": "servers", "listed": "listed", "build": "build", "investigations": "investigations", "history": "history", "approvals": "approvals", "ledger_run_key": "window.output.ledger_run_key", "rerun": "window.output.rerun"}}
+  {"id": "history", "step": "morning-check-finding-history", "on_false": "go_on", "in": {"window_end": "window.output.window_end", "servers": {"path": "servers", "keep": ["srv"]}, "listed": "listed", "build": "build", "investigations": {"path": "investigations", "drop": ["investigation.output.tool_data", "check_input.output.number_check_input", "f.data", "f.investigate"]}}},
+  {"id": "write", "step": "morning-check-write-report-with-ledger", "tries": 3, "in": {"window_end": "window.output.window_end", "window_hours": "window.output.window_hours", "run_key": "window.output.run_key", "run_at": "$run_at", "servers": {"path": "servers", "keep": ["srv", "gate"]}, "listed": "listed", "build": "build", "investigations": {"path": "investigations", "drop": ["investigation.output.tool_data", "check_input.output.number_check_input", "f.data", "f.investigate"]}, "history": "history", "approvals": "approvals", "ledger_run_key": "window.output.ledger_run_key", "rerun": "window.output.rerun"}}
  ],
  "approval": {"after": "approvals", "check": "approval-check-resume", "decide": "morning-check-approval-decide", "then": [
   {"id": "fix_tests", "for_each": "decide.output.approved", "as": "a", "when": "decide", "do": [

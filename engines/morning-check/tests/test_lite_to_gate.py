@@ -21,7 +21,9 @@ import build_findings  # noqa: E402
 import controls  # noqa: E402
 import lite_to_gate  # noqa: E402
 import mc_common  # noqa: E402
+import step_records  # noqa: E402
 
+mc = mc_common
 CONFIG = mc_common.load_config()
 GATE = cb.MC.parents[1] / "components" / "collection-health-gate" / "gate.py"
 
@@ -911,6 +913,138 @@ class RecordLogs(unittest.TestCase):
         self.assertIsNone(cb.mismatch(case["expect"], lite_to_gate.run(case["input"], CONFIG)), name)
         plant = cb.planted("lite_to_gate.py", 'if "collection_logs" in doc:\n            return', 'if False:\n            return')
         self.assertTrue(plant_caught(case, "both accepted", lambda: plant.run(case["input"], CONFIG), name))
+
+
+def log_of(*runs):
+    return {"server": "test-server-1", "runs": [{"collector": "x", "collection_time": t, "status": s} for t, s in runs]}
+
+
+# One collector that holds every rule of the summary: a success outside the window (not counted), two failed runs (the later
+# one is the newest run of the window, so the newest success must not be it), and a quiet stretch of 2 hours and 1 microsecond.
+LOGS_FOR_THE_SUMMARY = {
+    "wait_stats": log_of(("2026-01-14T23:00:00Z", "SUCCESS"), ("2026-01-15T01:00:00Z", "SUCCESS"),
+                         ("2026-01-15T03:00:00.000001Z", "SUCCESS"), ("2026-01-15T04:00:00Z", "FAILED"),
+                         ("2026-01-15T05:00:00Z", "SUCCESS"), ("2026-01-15T05:30:00Z", "FAILED")),
+    "deadlocks": log_of(("2026-01-15T05:59:00Z", "SKIPPED")),
+    "blocking": {"status": "unavailable", "message": "no store"},
+    "other_server": {"server": "test-server-2", "runs": []},
+}
+THE_SUMMARY = {
+    "window": {"start": "2026-01-15T00:00:00Z", "end": "2026-01-15T06:00:00Z"},
+    "collectors": {
+        "wait_stats": {"problem": None, "not_success": 2, "successes": 3, "newest_success": "2026-01-15T05:00:00Z",
+                       "longest_quiet_us": 7200000001},
+        "deadlocks": {"problem": None, "not_success": 1, "successes": 0, "newest_success": None,
+                      "longest_quiet_us": 21600000000},
+        "blocking": {"problem": {"word": "unavailable",
+                                 "text": "the collection log of the blocking collector is not a list of runs"}},
+        "other_server": {"problem": {"word": "error",
+                                     "text": "the collection log of the other_server collector is for another server"}},
+    },
+}
+
+
+def summary_input():
+    return {"server": "test-server-1", "window_end": "2026-01-15T06:00:00Z", "window_hours": 6,
+            "collectors": ["wait_stats"], "schedules": {"wait_stats": {"code_default": {"frequency_minutes": 5}}},
+            "collection_logs": copy.deepcopy(LOGS_FOR_THE_SUMMARY)}
+
+
+class LogControls(unittest.TestCase):
+    """`log_controls`, the summary of every collector's log that build_findings reads in the place of the whole logs (#276)."""
+
+    def test_every_case_gives_the_summary_of_its_logs_for_its_window(self):
+        compared = 0
+        for path in cb.cases("lite_to_gate"):
+            case = cb.load(path)
+            doc = copy.deepcopy(case["input"])
+            out = lite_to_gate.run(copy.deepcopy(doc), {**CONFIG, **case.get("config", {})})
+            with self.subTest(case=path.stem):
+                if out["status"] == "precondition":
+                    self.assertNotIn("log_controls", out)
+                    continue
+                logs = (step_records.collection_logs_of(doc["logs"], doc["server"]) if "logs" in doc else doc["collection_logs"])
+                start, end, _ = mc.window_of(doc)
+                entry = {"server": doc["server"], "collection_logs": logs}
+                self.assertEqual(out["log_controls"]["collectors"],
+                                 {name: controls.log_summary(entry, name, (start, end)) for name in logs})
+                self.assertEqual(out["log_controls"]["window"], {"start": mc.iso_z(start), "end": mc.iso_z(end)})
+                self.assertEqual(json.loads(json.dumps(out["log_controls"])), out["log_controls"])
+                compared += 1
+        self.assertGreaterEqual(compared, 25)
+
+    def test_the_summary_counts_the_window_the_failed_runs_the_newest_success_and_the_quiet_stretch_to_the_microsecond(self):
+        out = lite_to_gate.run(summary_input(), CONFIG)
+        self.assertEqual(out["log_controls"], THE_SUMMARY)
+        self.assertEqual(json.loads(json.dumps(out["log_controls"])), THE_SUMMARY)
+
+    def test_the_summary_holds_every_collector_of_the_logs_and_not_only_the_configured_ones(self):
+        out = lite_to_gate.run(summary_input(), CONFIG)
+        self.assertEqual(sorted(out["log_controls"]["collectors"]), sorted(LOGS_FOR_THE_SUMMARY))
+
+    def test_a_log_that_names_the_display_name_is_for_this_server(self):
+        doc = summary_input()
+        doc["collection_logs"] = {"wait_stats": {**log_of(("2026-01-15T05:00:00Z", "SUCCESS")), "server": "Display One"}}
+        out = lite_to_gate.run(doc, CONFIG)
+        self.assertEqual(out["log_controls"]["collectors"]["wait_stats"]["problem"]["text"],
+                         "the collection log of the wait_stats collector is for another server")
+        doc["display_name"] = "display one"
+        out = lite_to_gate.run(doc, CONFIG)
+        self.assertEqual(out["log_controls"]["collectors"]["wait_stats"]["successes"], 1)
+
+
+ORIGINAL_CONTROLS = {name: getattr(controls, name) for name in ("collector_runs", "longest_quiet_microseconds", "log_controls")}
+
+
+def quiet_one_microsecond_long(times, window):
+    return ORIGINAL_CONTROLS["longest_quiet_microseconds"](times, window) + 1
+
+
+def failed_run_is_a_success(entry, collector, window):
+    rows = entry["collection_logs"][collector]["runs"]
+    times = sorted(mc.parse_time(r["collection_time"]) for r in rows if window[0] <= mc.parse_time(r["collection_time"]) <= window[1])
+    return times, 0
+
+
+def window_not_checked(entry, collector, window):
+    return ORIGINAL_CONTROLS["collector_runs"](entry, collector, (window[0] - controls.timedelta(days=9), window[1]))
+
+
+def newest_success_of_a_failed_run(entry, collector, window):
+    times, not_success = ORIGINAL_CONTROLS["collector_runs"](entry, collector, window)
+    rows = entry["collection_logs"][collector]["runs"]
+    failed = [mc.parse_time(r["collection_time"]) for r in rows
+              if window[0] <= mc.parse_time(r["collection_time"]) <= window[1] and r.get("status") == "FAILED"]
+    return sorted(times + failed[-1:]), not_success
+
+
+def collector_left_out(entry, window):
+    got = ORIGINAL_CONTROLS["log_controls"](entry, window)
+    return {**got, "collectors": dict(list(got["collectors"].items())[:-1])}
+
+
+SUMMARY_PLANTS = [
+    ("the quiet stretch is one microsecond off", "longest_quiet_microseconds", quiet_one_microsecond_long),
+    ("a failed run counts as a success", "collector_runs", failed_run_is_a_success),
+    ("the window is not checked", "collector_runs", window_not_checked),
+    ("the newest success is the time of a failed run", "collector_runs", newest_success_of_a_failed_run),
+    ("a collector is left out of log_controls", "log_controls", collector_left_out),
+]
+
+
+class SummaryPlants(unittest.TestCase):
+    def test_each_planted_defect_fails_a_case_of_the_summary(self):
+        names = ("test_the_summary_counts_the_window_the_failed_runs_the_newest_success_and_the_quiet_stretch_to_the_microsecond",
+                 "test_every_case_gives_the_summary_of_its_logs_for_its_window",
+                 "test_the_summary_holds_every_collector_of_the_logs_and_not_only_the_configured_ones")
+        for description, target, replacement in SUMMARY_PLANTS:
+            with self.subTest(defect=description), mock.patch.object(controls, target, replacement):
+                failed = []
+                for name in names:
+                    result = unittest.TestResult()
+                    LogControls(name).run(result)
+                    failed.append(not result.wasSuccessful())
+                self.assertTrue(any(failed), f"the planted defect {description!r} passed every case of the summary")
 
 
 if __name__ == "__main__":
