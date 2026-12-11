@@ -42,6 +42,7 @@ sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
 sys.path.insert(0, str(ROOT / "engines" / "step-runner"))
 import oc_common as oc  # noqa: E402
 import ledger_step  # noqa: E402  (engines/morning-check, which oc_common puts on the path)
+import step_records  # noqa: E402,F401  (the same folder: test_oncall_flow.py reads it as d.step_records, #192, #210)
 import claude_cli  # noqa: E402
 import lite_replay  # noqa: E402
 import step_runner  # noqa: E402
