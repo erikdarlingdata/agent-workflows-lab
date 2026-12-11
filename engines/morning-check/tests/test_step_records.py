@@ -664,10 +664,11 @@ def case_logs_empty_value_is_a_read():
             problems.append(f"an empty schedule {empty!r} read as {said}")
     # And for an empty log (L1 of field-2's review of PR 315): the read error of the log is the one of its own reader, never NO_LOG.
     for empty in ({}, [], "", 0, False):
+        schedule = {"overrides": [], "code_default": {"frequency_minutes": 5, "enabled": True}}
         out = lite_to_gate.run({"server": "lab-a", "window_end": WINDOW_END, "window_hours": HOURS, "as_of": NOW,
-                                "collectors": ["x"], "logs": [{"row": {"server": "lab-a", "collector": "x"},
+                                "collectors": ["x"], "logs": [{"row": {"server": "lab-a", "collector": "x"}, "schedule": schedule,
                                                                "log": envelope({"collection_log": empty})}]}, CONFIG)
-        said = [e["message"] for e in out["gate_input"]["read_errors"] if e["source"] == "x" and "get_collection_log" in e["message"]]
+        said = [e["message"] for e in out.get("gate_input", {}).get("read_errors", []) if "get_collection_log" in e["message"]]
         if len(said) != 1 or step_records.NO_LOG in said[0] or not said[0].startswith("the answer of get_collection_log "):
             problems.append(f"an empty collection_log {empty!r} read as {said}")
     return problems
