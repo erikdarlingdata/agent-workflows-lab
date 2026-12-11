@@ -33,7 +33,7 @@ SCRIPT = os.path.join(HERE, "change_note.py")
 CASES_PATH = os.path.join(HERE, "cases.json")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 56
+CASE_COUNT = 57
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -239,6 +239,12 @@ def blank_summary_without_the_status_word_test(investigation, result):
     return isinstance(result, dict) and isinstance(result.get("summary"), str) and investigation.get("status") != "ok"
 
 
+def summary_that_is_not_none_test(investigation, result):
+    """The check of PR 312 review: `is not None` in place of `isinstance(..., str)`."""
+    return (isinstance(result, dict) and result.get("summary") is not None
+            and investigation.get("status") in change_note.STATUS_WORDS and investigation.get("status") != "ok")
+
+
 def utc_text_with_an_unpadded_year(moment):
     return f"{moment.year}" + REAL["utc_text"](moment)[4:]
 
@@ -343,6 +349,8 @@ DEFECTS = [
      "a-result-with-no-summary-key-and-status-error-is-no-answer"),
     ("a blank summary of an unfinished investigation is read with a status that is no word", "blank_summary_of_unfinished", blank_summary_without_the_status_word_test,
      "a-blank-summary-with-the-status-bogus-is-no-answer"),
+    ("a summary that is no text of an unfinished investigation is read as a blank summary", "blank_summary_of_unfinished", summary_that_is_not_none_test,
+     "a-summary-that-is-a-number-with-status-error-is-no-answer"),
     ("the scope line drifts from the one of change-verdict", "SCOPE", change_note.SCOPE.replace("on a schedule", "daily"), "regression-note-keeps-the-agent-text"),
 ]
 
@@ -357,7 +365,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 54)
+        self.assertEqual(len(DEFECTS), 55)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
