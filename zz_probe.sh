@@ -1,6 +1,7 @@
 cd engines/n8n/tests
 cat > zz_probe.py <<'EOF'
-import sys
+import sys, faulthandler
+faulthandler.dump_traceback_later(40, exit=True)
 step, label = sys.argv[1], sys.argv[2]
 sys.argv = ["x"]
 import test_generated_oncall_parity as t
@@ -15,9 +16,9 @@ try:
 except Exception as e:
     print(step, label, "RAISED", type(e).__name__, str(e)[:150], flush=True)
 EOF
-for step in oncall-window investigation-step morning-check-read-collection-log morning-check-check-input number-check oncall-submit; do
-  for label in n8n graph; do
-    timeout 100 python zz_probe.py $step $label 2>&1 | tail -3 | cut -c1-300
+for step in morning-check-check-input; do
+  for label in graph; do
+    timeout 100 python zz_probe.py $step $label 2>&1 | tail -30 | cut -c1-200
   done
 done
 rm zz_probe.py
