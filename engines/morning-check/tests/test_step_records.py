@@ -629,6 +629,63 @@ def case_approvals_empty_and_neither():
     return problems
 
 
+def case_logs_empty_value_is_a_read():
+    """C31.1 and C41.1 on #123: a collection_log (or schedule) that the step gave empty was read. It stays as it is, and its own
+    reader says what is wrong with it, instead of "the log read gave no answer". A null one is still no answer."""
+    problems = []
+    for empty in ({}, [], "", 0, False):
+        logs = [{"row": {"server": "lab-a", "display_name": None, "collector": "x"}, "log": envelope({"collection_log": empty})}]
+        got = step_records.collection_logs_of(logs, "lab-a")
+        problems += differences(f"an empty collection_log {empty!r}", {"x": empty}, got)
+        got = step_records.schedules_of([{**logs[0], "schedule": empty}], "lab-a")
+        problems += differences(f"an empty schedule {empty!r}", {"x": empty}, got)
+    nothing = step_records.collection_logs_of(
+        [{"row": {"server": "lab-a", "display_name": None, "collector": "x"}, "log": envelope({"collection_log": None})}], "lab-a")
+    problems += differences("a null collection_log", {"x": step_records.failed_log(envelope({"collection_log": None}))}, nothing)
+    # The text a user reads: through lite_to_gate an empty schedule is "nothing usable" for its own collector.
+    log = envelope({"collection_log": {"runs": []}})
+    for empty in ({}, [], "", 0, False):
+        out = lite_to_gate.run({"server": "lab-a", "window_end": WINDOW_END, "window_hours": HOURS, "as_of": NOW,
+                                "collectors": ["x"], "logs": [{"row": {"server": "lab-a", "collector": "x"}, "schedule": empty,
+                                                               "log": log}]}, CONFIG)
+        said = [e["message"] for e in out["gate_input"]["read_errors"]]
+        if len(said) != 1 or step_records.NO_LOG in said[0] or not said[0].startswith("get_collector_schedules answered "):
+            problems.append(f"an empty schedule {empty!r} read as {said}")
+    return problems
+
+
+def case_today_shape_wins_over_a_record():
+    """An item that has the key of today's shape (`server`, `finding_id`, `request_id`) is read as it is, even when it also holds
+    the loop's item (C16.1): the three guards of servers_of, investigations_of and fix_tests_of."""
+    doc = {"servers": [{"server": "lab-a", "srv": {"server": "other"}, "gate": {"status": "ok"}}],
+           "investigations": [{"finding_id": "f1", "f": {"id": "other"}, "investigation": None}],
+           "fix_tests": [{"request_id": "r1", "a": {"request_id": "other"}, "fix_test": None}], "logs": []}
+    return differences("items of both shapes", doc, step_records.normalize(copy.deepcopy(doc)))
+
+
+def case_stand_in_messages():
+    """The stand-in copies the messages of a stopped list when they are a list of text, else says NO_SERVERS (C16.1)."""
+    problems = []
+    for given, want in ((["a", "b"], ["a", "b"]), ([], [step_records.NO_SERVERS]), (["a", 5], [step_records.NO_SERVERS]),
+                        ([5], [step_records.NO_SERVERS]), ("a", [step_records.NO_SERVERS]), (None, [step_records.NO_SERVERS])):
+        got = step_records.stand_in_of(envelope({"status": "error", "continue": False, "messages": given}))
+        problems += differences(f"messages {given!r}", {"server": step_records.STAND_IN, "gate": {
+            "status": "error", "continue": False, "messages": want}}, got)
+    return problems
+
+
+def case_normalize_leaves_its_input():
+    """normalize gives a copy: the document it was given is not changed (C16.1)."""
+    doc = {"servers": records(), "logs": copy.deepcopy(LOGS), "investigations": [{"f": {"id": "f1"}, "investigation": None}],
+           "fix_tests": [{"a": {"request_id": "r1"}, "fix_test": None}], "window_end": WINDOW_END}
+    before = copy.deepcopy(doc)
+    got = step_records.normalize(doc)
+    problems = differences("the input after normalize", before, doc)
+    if got is doc:
+        problems.append("normalize gave back its input")
+    return problems
+
+
 CASES = {name[5:]: fn for name, fn in sorted(globals().items()) if name.startswith("case_")}
 
 
@@ -658,7 +715,7 @@ def plant_logs_that_miss_the_error(logs, server):
     return {c: v for c, v in found.items() if v.get("status") != "error"} if isinstance(found, dict) else found
 
 
-def logs_read_wrongly(logs, server, same=None, key=None, refuse_duplicates=True, failed=None):
+def logs_read_wrongly(logs, server, same=None, key=None, refuse_duplicates=True, failed=None, empty_is_none=False):
     """collection_logs_of with one rule broken: `same(row, server)` says whether a row is the server's, `key(row, place)` keys it,
     `failed(answer)` is the collection_log of an answer that gave none."""
     same = same or (lambda row, wanted: controls.name_key(row.get("server")) == controls.name_key(wanted))
@@ -672,8 +729,14 @@ def logs_read_wrongly(logs, server, same=None, key=None, refuse_duplicates=True,
             raise step_records.DuplicateRecord("twice")
         out = step_records.step_output(record.get("log"))
         given = out.get("collection_log") if isinstance(out, dict) else None
-        found[key(record["row"], place)] = given or failed(record.get("log"))
+        given = (given or None) if empty_is_none else given
+        found[key(record["row"], place)] = given if given is not None else failed(record.get("log"))
     return found
+
+
+def plant_logs_with_empty_read_as_none(logs, server):
+    """C31.1 and C41.1 on #123: the read before the fix, where an empty collection_log reads as no answer."""
+    return logs_read_wrongly(logs, server, empty_is_none=True)
 
 
 def plant_logs_with_the_fixed_sentence(logs, server):
@@ -811,6 +874,61 @@ def plant_normalize_that_keeps_only_the_ids(doc):
     return out
 
 
+def plant_servers_record_wins(doc):
+    """C16.1: an item that holds `srv` is read as a record, though it also has `server` of today's shape."""
+    servers = doc.get("servers")
+    if isinstance(servers, list) and servers:
+        return [step_records.entry_of(r, doc.get("logs")) if step_records.is_record(r, "srv") else r for r in servers]
+    return ORIGINAL["servers_of"](doc)
+
+
+def plant_investigations_record_wins(doc):
+    invs = doc.get("investigations")
+    if not isinstance(invs, list):
+        return invs
+    return [{"finding_id": r["f"].get("id"), "investigation": r.get("investigation"), "check_input": r.get("check_input"),
+             "number_check": r.get("number_check")} if step_records.is_record(r, "f") else r for r in invs]
+
+
+def plant_fix_tests_record_wins(doc):
+    tests = doc.get("fix_tests")
+    if not isinstance(tests, list):
+        return tests
+    return [{"request_id": r["a"].get("request_id"), "fix_test": r.get("fix_test")} if step_records.is_record(r, "a") else r
+            for r in tests]
+
+
+def plant_stand_in_copies_the_messages(listed):
+    out = ORIGINAL["stand_in_of"](listed)
+    answer = step_records.step_output(listed)
+    if out and isinstance(answer, dict):
+        out["gate"]["messages"] = answer.get("messages")
+    return out
+
+
+def plant_stand_in_says_only_the_fallback(listed):
+    out = ORIGINAL["stand_in_of"](listed)
+    if out:
+        out["gate"]["messages"] = [step_records.NO_SERVERS]
+    return out
+
+
+def plant_stand_in_one_text_is_enough(listed):
+    out = ORIGINAL["stand_in_of"](listed)
+    answer = step_records.step_output(listed)
+    given = answer.get("messages") if isinstance(answer, dict) else None
+    if out and isinstance(given, list) and any(isinstance(m, str) for m in given):
+        out["gate"]["messages"] = given
+    return out
+
+
+def plant_normalize_changes_its_input(doc):
+    out = ORIGINAL["normalize"](doc)
+    if isinstance(out, dict):
+        doc.update(out)
+    return out
+
+
 ORIGINAL = {name: getattr(step_records, name) for name in ("entry_of", "collection_logs_of", "failed_log", "stand_in_of", "servers_of",
                                                            "investigations_of", "fix_tests_of", "normalize")}
 
@@ -871,6 +989,22 @@ PLANTS = [
     ("fix-test-null", "a record whose fix test is null is dropped", "fix_tests_of", plant_fix_test_dropping_null, "fix_tests"),
     ("today-shape-kept", "the records are mapped and the shape of today is lost", "normalize", plant_normalize_that_keeps_only_the_ids,
      "today_shape_kept"),
+    ("empty-read-is-a-read", "an empty collection_log or schedule reads as no answer", "collection_logs_of",
+     plant_logs_with_empty_read_as_none, "logs_empty_value_is_a_read"),
+    ("today-shape-wins", "an item with srv and server is read as a record", "servers_of", plant_servers_record_wins,
+     "today_shape_wins_over_a_record"),
+    ("today-shape-wins", "an item with f and finding_id is read as a record", "investigations_of", plant_investigations_record_wins,
+     "today_shape_wins_over_a_record"),
+    ("today-shape-wins", "an item with a and request_id is read as a record", "fix_tests_of", plant_fix_tests_record_wins,
+     "today_shape_wins_over_a_record"),
+    ("stand-in-messages", "the messages of the stopped list are copied whatever they hold", "stand_in_of",
+     plant_stand_in_copies_the_messages, "stand_in_messages"),
+    ("stand-in-messages", "the messages of the stopped list are never copied", "stand_in_of", plant_stand_in_says_only_the_fallback,
+     "stand_in_messages"),
+    ("stand-in-messages", "a list with one text among other values is copied", "stand_in_of", plant_stand_in_one_text_is_enough,
+     "stand_in_messages"),
+    ("normalize-copies", "normalize writes into the document it was given", "normalize", plant_normalize_changes_its_input,
+     "normalize_leaves_its_input"),
 ]
 
 
@@ -899,7 +1033,7 @@ class Cases(unittest.TestCase):
             "logs-duplicate-is-a-precondition", "logs-cross-test", "null-log-is-an-error", "failed-log-says-why", "failed-log-no-message",
             "failed-log-word", "failed-log-no-cut", "no-servers-key-added",
             "stand-in-without-key", "stand-in-server", "stand-in-only-when-stopped", "neither-shape-refused", "investigation-id", "fix-test-id",
-            "fix-test-null", "today-shape-kept"}))
+            "fix-test-null", "today-shape-kept", "empty-read-is-a-read", "today-shape-wins", "stand-in-messages", "normalize-copies"}))
 
     def test_a_step_that_reads_no_records_is_left_alone(self):
         self.assertEqual(step_records.normalize({"a": 1}), {"a": 1})
