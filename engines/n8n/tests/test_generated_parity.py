@@ -55,7 +55,15 @@ START = "Run by webhook"
 # The row bodies of the export that differ from the fixture because of an n8n detail, by name: (step, ledger call or None, the body
 # keys left out of both sides, the reason). The fixture is the interpreter's own run of the same file, so the export differs from
 # it only by what n8n is.
+_FLOAT_RECORDS = ("JS writes a whole number that python wrote as 3.0 as 3, and the body is over twp.LIMIT, so it is kept as its "
+                  "digest, which differs by that form alone: the key that holds the records of the check input and the fix test "
+                  "answers (cost_usd of 0.0) is set aside (its answers are compared as they are)")
 N8N_DIFFERENCES = {
+    "variants-input-floats": ("morning-check-variants-input", None, ("investigations",), _FLOAT_RECORDS),
+    "approvals-floats": ("morning-check-build-approvals", None, ("investigations",), _FLOAT_RECORDS),
+    "history-floats": ("morning-check-finding-history", None, ("investigations",), _FLOAT_RECORDS),
+    "write-floats": ("morning-check-write-report-with-ledger", None, ("investigations",), _FLOAT_RECORDS),
+    "fixes-records": ("morning-check-write-report", None, ("fix_tests",), _FLOAT_RECORDS),
     "check-input-numbers": ("morning-check-check-input", None, (),
                             "JS writes a whole number that python wrote as 3.0 as 3, so the body of the export is 2 bytes shorter than "
                             "the hand graph's and its digest differs: its answer is compared as it is, and its body by check_input_problems "

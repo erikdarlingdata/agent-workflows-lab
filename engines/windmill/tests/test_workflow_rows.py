@@ -391,8 +391,7 @@ def order_problems(fixture_rows, rows, differences):
     groups = {}
     for side, items in ((0, fixture_rows), (1, rows)):
         for row in items:
-            if row["step"] not in P.INTERPRETER_ONLY:
-                groups.setdefault(P.server_of(row), ([], []))[side].append(row)
+            groups.setdefault(P.server_of(row), ([], []))[side].append(row)
     problems = []
     for key in sorted(groups):
         a, b = groups[key]
