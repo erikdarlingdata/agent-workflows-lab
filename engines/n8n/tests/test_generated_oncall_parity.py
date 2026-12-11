@@ -267,8 +267,7 @@ class Rows(Folder):
         end_of = lambda row: (row["outcome"], row["run_status"], [c["call"]["call"] for c in row["ledger"]], row["submit_file"] is not None)  # noqa: E731
         for step, want in ends.items():
             with self.subTest(step=step):
-                timed_out = {**TIMED_OUT, "error": f"step {step} timed out after 60 s and was killed"}
-                got, seen = play(lg.case_named("submitted-report"), ledger=d.LedgerStub(), overrides={step: timed_out})
+                got, seen = play(lg.case_named("submitted-report"), ledger=d.LedgerStub(), timed_out={step})
                 graph, _ = lg.play(lg.case_named("submitted-report"), lg.FileFlow(), ledger=d.LedgerStub(), timed_out=(step,))
                 self.assertEqual(end_of(got), want)
                 self.assertEqual(end_of(graph), want)
