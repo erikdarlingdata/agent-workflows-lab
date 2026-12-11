@@ -77,7 +77,10 @@ WINDOWS_ALL = sorted([
     "components/approval-gate/test_check_resume.py", "components/missed-run-alarm/test_alarm.py",
     "engines/change-review/tests/test_cr_write_note.py", "engines/langgraph/tests/test_cli_guards.py", "engines/langgraph/tests/test_http_answers.py",
     "engines/langgraph/tests/test_listen_wake.py", "engines/langgraph/tests/test_wait.py", "engines/morning-check/tests/test_ledger_step.py",
+    # The planted defects of the ledger step test and of the runner test run in these files (#343).
+    *[f"engines/morning-check/tests/test_ledger_step_plants_{k}.py" for k in (1, 2, 3)],
     "engines/sql-agent/tests/test_run_alarm.py", "engines/step-runner/tests/test_claude_cli.py",
+    *[f"engines/step-runner/tests/test_claude_cli_plants_{k}.py" for k in (1, 2, 3)],
     "engines/step-runner/tests/test_step_runner.py", "engines/windmill/tests/test_morning_check_flow.py",
     # The Windmill flow test runs in these files, so that none of them nears the cap of a file on Windows (#720).
     *[f"engines/windmill/tests/test_morning_check_flow_{part}.py" for part in (
