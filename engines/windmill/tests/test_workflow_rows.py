@@ -66,7 +66,8 @@ RESUME_LINK = re.compile(re.escape("http://127.0.0.1") + r":<port>/(?:api/w/[\w-
 FIXTURE_LINK = "http://127.0.0.1:<port>/langgraph/morning-check/resume/"  # and the thread of the case
 _FLOAT_RECORDS = ("Windmill: the JavaScript of the flow has one number type, so a whole number that python wrote as 3.0 is 3, and a body "
                   "over P.LIMIT is kept as its digest, which differs by that form alone. No key is set aside: the flow's whole body is "
-                  "made a digest again with its cost_usd leaves as floats (FLOAT_KEYS) and compared to the fixture's digest whole, "
+                  "made a digest again with its float leaves as floats (FLOAT_KEYS: cost_usd, and duration_vs_original of the fix tests) and "
+                  "compared to the fixture's digest whole, "
                   "nested values included")
 WINDMILL_DIFFERENCES = {
     "variants-input-floats": ("morning-check-variants-input", None, (), _FLOAT_RECORDS),
@@ -101,7 +102,7 @@ EXIT_DIFFERENCES = {
 }
 # For the digest rule of the table: the keys whose whole numbers the fixture's body holds as floats (the name of a table entry to the keys).
 FLOAT_KEYS = {"check-input-number-form": ("cost_usd",), "variants-input-floats": ("cost_usd",), "approvals-floats": ("cost_usd",),
-              "history-floats": ("cost_usd",), "write-floats": ("cost_usd",), "fixes-records": ("cost_usd",)}
+              "history-floats": ("cost_usd",), "write-floats": ("cost_usd",), "fixes-records": ("duration_vs_original",)}
 # A text that holds a number of a zero fraction, in the files the steps write from a body (the same JavaScript number type): the key
 # that the line names and its number, not preceded or followed by a digit or a dot.
 FLOAT_TEXT = re.compile(r"\b(duration_vs_original )(\d+)\.0(?![\d.])")
@@ -364,6 +365,19 @@ def resume_token(body):
 SHAPES = {"check-resume-token": resume_token}
 
 
+def nested_leaf(value, depth=0):
+    """(the dict or list that holds a scalar at least two levels down, its key or index) for the first such leaf of `value`, or None."""
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, inner in items:
+        if isinstance(inner, (dict, list)):
+            found = nested_leaf(inner, depth + 1)
+            if found:
+                return found
+        elif depth >= 2 and isinstance(inner, (str, int, float)) and not isinstance(inner, bool):
+            return value, key
+    return None
+
+
 def is_digest(row):
     return isinstance(row.get("body"), dict) and "sha256" in row["body"]
 
@@ -619,6 +633,47 @@ class RowCases(unittest.TestCase):
                 fewer = {**DIFFERENCES, name: (step, call, tuple(k for k in keys if k != key), why)}
                 with self.subTest(difference=name, key=key):
                     self.assertTrue(order_problems(fixture, rows, fewer), f"{key} is listed for {name} and the rows do not need it")
+
+    def test_plant_each_float_key_taken_out_of_a_float_entry_fails(self):
+        # The five float steps (and the check input) keep no key of their body set aside: a float key is the one thing that makes the
+        # flow's body its digest again as the fixture's. A float key that the rows do not need is a hole, and one the rows need and the
+        # table lacks must fail the digest of the step, a step that is kept as a digest in every row too.
+        rows, fixture = self.night()
+        saved = dict(FLOAT_KEYS)
+        try:
+            for name, keys in saved.items():
+                for key in keys:
+                    FLOAT_KEYS[name] = tuple(k for k in keys if k != key)
+                    with self.subTest(difference=name, key=key):
+                        self.assertTrue(order_problems(fixture, rows, DIFFERENCES), f"{key} is a float key of {name} and the rows do not need it")
+                    FLOAT_KEYS[name] = keys
+        finally:
+            FLOAT_KEYS.clear()
+            FLOAT_KEYS.update(saved)
+
+    def test_plant_a_flipped_digest_or_a_nested_value_in_a_step_of_the_table_fails(self):
+        # M1 of the review of #289: an entry that lists no key compares the whole body of its step. Flip the sha256 of the fixture's
+        # digest, or one nested leaf of the flow's body, for the first row of each step that the table names: both must fail, whether
+        # the step's bodies are kept as digests or are whole.
+        rows, fixture = self.night()
+        for name, (step, call, keys, why) in DIFFERENCES.items():
+            if name in ("check-resume-token", "window-engine"):
+                continue  # these two list a shape or keys of their own, and have their own plants
+            of_step = [r for r in rows if (P.LEDGER_NAME if r["step"] in P.LEDGER_STEPS else r["step"]) == step]
+            want = next(r for r in fixture if (P.LEDGER_NAME if r["step"] in P.LEDGER_STEPS else r["step"]) == step)
+            self.assertEqual(keys, (), name)
+            if is_digest(want):
+                bent = dict(want, body=dict(want["body"], sha256="0" * 64))
+                with self.subTest(difference=name, plant="sha256"):
+                    self.assertTrue(order_problems([bent if r is want else r for r in fixture], rows, DIFFERENCES), f"{name}: a flipped sha256 compared equal")
+            row = of_step[0]
+            whole = json.loads(json.dumps(row["whole"]))
+            leaf = nested_leaf(whole)
+            self.assertIsNotNone(leaf, f"{name}: the body has no nested leaf to flip")
+            leaf[0][leaf[1]] = "planted"
+            planted_rows = [{**r, "body": P.shrink(whole), "whole": whole} if r is row else r for r in rows]
+            with self.subTest(difference=name, plant="leaf"):
+                self.assertTrue(order_problems(fixture, planted_rows, DIFFERENCES), f"{name}: a flipped nested value compared equal")
 
     def test_plant_a_ledger_call_with_another_run_key_fails(self):
         # The flow itself sends the run key: the ledger calls get it from the window's output, and the key is changed there.
