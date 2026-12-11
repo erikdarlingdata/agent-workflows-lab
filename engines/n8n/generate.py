@@ -120,8 +120,8 @@ class Scope:
 
 
 class Builder:
-    def __init__(self, doc, limits, max_body_bytes=MAX_BODY_BYTES):
-        self.doc, self.limits, self.max_body_bytes = doc, limits, max_body_bytes
+    def __init__(self, doc, limits, max_body_bytes=MAX_BODY_BYTES, config=None):
+        self.doc, self.limits, self.max_body_bytes, self.config = doc, limits, max_body_bytes, config or {}
         self.guards = {}  # call node -> (its `body fits?` If, its `body too large` Set)
         self.name = doc["workflow"]
         self.nodes, self.connections, self.names = [], {}, set()
@@ -625,7 +625,14 @@ class Builder:
             rule = {"field": "minutes", "minutesInterval": trigger["poll_minutes"]}
         # the schedule is saved switched off and the workflow is not active, as the hand export is (the README)
         schedule = self.add("Schedule", "n8n-nodes-base.scheduleTrigger", 1.2, {"rule": {"interval": [rule]}}, disabled=True)
-        outputs.append((self.set_node("Trigger, schedule", [("trigger", "schedule", "string")]), schedule))
+        # GW39 (#148): a schedule or poll run has no body, so each input that config.json names (the value LangGraph and Windmill read from
+        # that file) is sent as the run's body. `trigger` is the node's own word and `window_end` is the clock's (the run window step ends
+        # the window at the start of the hour), so neither is read from the file. A key that config.json lacks stays absent.
+        values = {key: self.config[key] for key in self.doc.get("input", []) if key not in ("trigger", "window_end") and key in self.config}
+        rows = [("trigger", "schedule", "string")]
+        if values:
+            rows.append(("body", expression(js(values)), "object"))
+        outputs.append((self.set_node("Trigger, schedule", rows), schedule))
         if trigger.get("manual"):
             hook = self.add("Run by webhook", "n8n-nodes-base.webhook", 2,
                             {"httpMethod": "POST", "path": self.name + "-generated", "authentication": "headerAuth", "responseMode": "onReceived", "options": {}},
@@ -795,8 +802,16 @@ def load_limits(steps_file=None):
     return {s["name"]: s["timeout_seconds"] for s in json.loads(Path(path).read_text(encoding="utf-8"))["steps"]}
 
 
-def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES):
-    """The n8n export of a workflow file. Raises ValueError, with the reasons of the checker, for a file it refuses."""
+def load_config(workflow):
+    """engines/<workflow>/config.json, the file that the LangGraph drivers and the Windmill schedule read their run inputs from (GW39,
+    #148), or {} for a workflow that has none."""
+    path = ROOT / "engines" / workflow / "config.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES, config=None):
+    """The n8n export of a workflow file. Raises ValueError, with the reasons of the checker, for a file it refuses. `config` is the
+    config.json of the workflow (read from engines/<workflow>/ when it is None): see Builder.triggers."""
     steps, tools = check_workflow.load_names()
     reasons = check_workflow.evaluate(doc, steps, tools)
     if reasons:
@@ -804,7 +819,7 @@ def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES):
     if doc["workflow"].startswith("="):
         # the name is the webhook path, and n8n reads a parameter that starts with "=" as an expression
         raise ValueError(f"the workflow name {doc['workflow']!r} starts with '=', which n8n reads as an expression in the webhook path")
-    return Builder(doc, limits or load_limits(), max_body_bytes).build()
+    return Builder(doc, limits or load_limits(), max_body_bytes, load_config(doc["workflow"]) if config is None else config).build()
 
 
 def render(export):
