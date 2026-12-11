@@ -232,6 +232,14 @@
      "server_name": {
       "type": "string",
       "description": "The server name, as list_servers gives it."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Maximum rows to return. Default 75."
+     },
+     "database_name": {
+      "type": "string",
+      "description": "Limit to one database. Omit for all databases."
      }
     },
     "required": []
