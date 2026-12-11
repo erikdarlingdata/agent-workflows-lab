@@ -292,9 +292,22 @@ def same_ignoring_case(left, right):
     character is compared in its upper-case form. WithinOneEdit lowers (within_one_edit), so the two are not the same rule:
     the Kelvin sign (U+212A) lowers to k and is its own upper case, so a key that ends in it is one edit from hours_back and
     is not the same letters (#123)."""
-    def upper(ch):
-        return ch.upper() if len(ch.upper()) == 1 else ch
-    return len(left) == len(right) and all(upper(a) == upper(b) for a, b in zip(left, right))
+    return len(left) == len(right) and ordinal_upper(left) == ordinal_upper(right)
+
+
+def ordinal_upper(text):
+    """The key .NET's OrdinalIgnoreCase compares each character by (ToUpperInvariant), as the review of PR 335 measured it: the
+    dotless i (U+0131) and the long s (U+017F) stay as they are, where Python's upper() gives I and S. Else the upper case when it
+    is one character, else the title case when it is one character (the Greek letters with an iota subscript, whose upper() is
+    two characters), else the character. Zero differences from the .NET table (#123)."""
+    def key(ch):
+        if ch in (chr(0x131), chr(0x17F)):  # U+0131 and U+017F
+            return ch
+        for form in (ch.upper(), ch.title()):
+            if len(form) == 1:
+                return form
+        return ch
+    return "".join(key(ch) for ch in text)
 
 
 def nearest_parameter(key, accepted):
@@ -1009,8 +1022,8 @@ def json_array_problem(text, shape):
 # A host of labels with one dot between them (and one at the end). Every character past ASCII counts as a letter except U+FFFE,
 # which Lite refuses (the range skips it and keeps U+FFFF), and the three full stops that Lite reads as dots (U+3002, U+FF0E,
 # U+FF61) are made dots before the match (#123).
-HOST_TEXT = re.compile(r"[A-Za-z0-9_\-\u0080-�￿-\U0010FFFF]+(?:\.[A-Za-z0-9_\-\u0080-�￿-\U0010FFFF]+)*\.?")
-HOST_FULL_STOPS = re.compile(r"[。．｡]")
+HOST_TEXT = re.compile(r"[A-Za-z0-9_\-\u0080-\ufffd\uffff-\U0010FFFF]+(?:\.[A-Za-z0-9_\-\u0080-\ufffd\uffff-\U0010FFFF]+)*\.?")
+HOST_FULL_STOPS = re.compile(r"[\u3002\uff0e\uff61]")
 
 
 def ipv6_text(text):
@@ -1337,7 +1350,7 @@ class Replay:
         refusal (McpHelpers.ServerMissOpening, then ListAvailableServers or ListCandidates). The recording holds one registration
         for each host, so its storage name is its server_name and its kind is `plain`."""
         name = dotnet_strip(value)
-        upper = lambda text: "".join(c.upper() if len(c.upper()) == 1 else c for c in text)  # noqa: E731
+        upper = ordinal_upper
         seen, distinct = set(), []
         for row in rows:
             if row["server_name"] not in seen:
@@ -1519,16 +1532,16 @@ class Replay:
                 return refusal("wait_type", "wait_type is required: the exact wait type name, e.g. CXPACKET, PAGEIOLATCH_SH.")
             if not isinstance(wait_type, str):
                 return refusal("wait_type", "wait_type must be text.")
-        server, text = self.pick_server(name, arguments)
+        _, text = self.pick_server(name, arguments)
         if text is not None:
             return text
         limit = arguments.get("limit")
         # A bool never gets here: the argument guard refuses it as a value its parameter cannot read, and `bound` hands on ints only.
-        if name == "get_object_locking" and isinstance(limit, int) and server in self.enabled_servers():
-            # Lite asks McpHelpers.ValidateTop after it resolves the server and before it reads (#323): 1 to MaxTop. A server the
-            # night does not list is not resolved: pick_server has already answered Lite's miss, so its call gets no limit
-            # refusal, as Lite's order (resolve, then validate) puts the server first (#123). A night with no list_servers
-            # recording has no server to resolve, so its call goes on to the lookup with no limit refusal, as it did.
+        if name == "get_object_locking" and isinstance(limit, int):
+            # Lite asks McpHelpers.ValidateTop after it resolves the server and before it reads (#323): 1 to MaxTop, every int
+            # outside it is refused, on a night with no list_servers recording too. A server the night does not list never gets
+            # here: pick_server has already answered Lite's miss, so its call gets no limit refusal, as Lite's order (resolve,
+            # then validate) puts the server first (#123).
             if limit <= 0:
                 return refusal("limit", f"Invalid limit value '{limit}'. Must be a positive integer (1-{MAX_TOP}).")
             if limit > MAX_TOP:
@@ -1579,9 +1592,22 @@ class Replay:
             text = f"no recording of {name} for server {server if server is not None else NO_SERVER} in night {self.night}: {why}"
             result = {"content": [{"type": "text", "text": text}], "isError": True}
         else:
-            result = {"content": [{"type": "text", "text": self.with_read_time(name, self.object_locking_page(name, text, arguments, server))}],
+            result = {"content": [{"type": "text", "text": self.with_read_time(name, self.object_locking_page(name, text, arguments, self.answer_name(server)))}],
                       "isError": False}
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+    def answer_name(self, server):
+        """The name Lite's answers give a server, ServerResolver.AnswerNameOf: its display name when exactly one enabled server
+        carries that name (trimmed, case ignored), else its storage name. A night with no list_servers recording, or a server it
+        does not list, has no display name to give, so the name is the storage name (#123)."""
+        rows = self.server_rows() or []
+        row = next((r for r in rows if r["server_name"] == server), None)
+        display = row.get("display_name") if row is not None else None
+        if not isinstance(display, str) or dotnet_blank(display):
+            return server
+        holders = [r for r in rows if isinstance(r.get("display_name"), str)
+                   and same_ignoring_case(dotnet_strip(r["display_name"]), dotnet_strip(display))]
+        return display if len(holders) == 1 else server
 
     @staticmethod
     def object_locking_page(name, text, arguments, server=None):
