@@ -506,6 +506,11 @@ def write_report_with_ledger(doc, config, settings=None, report_dir=None, token_
     answer's `findings_complete` is true only when the findings are complete and the history did not fail (#494 item 5)."""
     # The records of a for_each become the shape of today first, and today's shape stays as it is (#170).
     doc = step_records.normalize(doc)
+    if not isinstance(doc, dict):
+        # A loop id as the whole `in` reaches the step as a list (#341): answer a status as a bad value does, not an AttributeError.
+        # The findings are not complete and the history did not fail, as for a call that stopped before the write.
+        return {**stop("precondition", f"the input must be an object of fields (window_end, ledger_run_key and the others), got {type(doc).__name__}"),
+                "findings_complete": False, "history_failed": False}
     out = claim_and_write(doc, config, settings, report_dir, token_reader)
     complete = out["findings_complete"] if "findings_complete" in out else findings_complete(doc)
     failed = out["history_failed"] if "history_failed" in out else write_report.history_failed(write_report.history_of(doc.get("history")))

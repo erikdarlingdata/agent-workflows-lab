@@ -208,6 +208,20 @@ def check_a_value_that_fails_the_character_rule_never_reaches_the_tsql():
     return problems
 
 
+def check_an_input_that_is_not_an_object_answers_precondition_with_no_call_and_no_report():
+    """A loop id as the whole `in` reaches the step as a list (#341). It raised AttributeError at doc.get; it answers a status, as a
+    bad value does, and the answer still carries the two fields the engines read."""
+    problems = []
+    for bad in ([], [{"id": "a"}], "text", 5, None):
+        with fake_ledger() as folder:
+            out = ledger_step.write_report_with_ledger(bad, CONFIG, SETTINGS, report_dir=str(folder / "reports"))
+            problems += is_exactly(f"input {bad!r}", (out["status"], out["continue"], out["findings_complete"], out["history_failed"],
+                                                      procedures(folder), reports(folder)),
+                                   ("precondition", False, False, False, [], []))
+            problems += is_exactly(f"message of input {bad!r}", f"got {type(bad).__name__}" in out["messages"][0], True)
+    return problems
+
+
 def check_a_run_key_that_fails_the_character_rule_never_reaches_the_tsql_of_an_effect_call():
     """effect_call checks the run key itself (#191), so a caller that does not check it (the note step of the change review) cannot
     send a quote to the ledger."""

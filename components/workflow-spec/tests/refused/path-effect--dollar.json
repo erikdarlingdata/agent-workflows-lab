@@ -1,0 +1,12 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "claim", "step": "number-check"},
+  {"id": "claim_effect", "effect": {"key": "$resume_url", "around": ["claim"], "step_name": "x-step", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}}
+ ],
+ "report": []
+}
