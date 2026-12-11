@@ -1099,6 +1099,27 @@ class LedgerKeys(unittest.TestCase):
             self.assertIn(key, body)
             self.assertIsNone(body[key])
 
+    def test_start_run_and_finish_run_send_null_for_a_run_key_path_that_gives_nothing(self):
+        # #123 C63.2: the interpreter sends run_key null when the path of ledger.run_key gives nothing (MISSING), never a missing key. The
+        # ledger step refuses both shapes, so this reads the bodies the flow sends and does not hand them to it.
+        answer = copy.deepcopy(self.WINDOW)
+        del answer["output"]["ledger_run_key"]
+        sent = {}
+
+        def step(name, body):
+            if name == "run-ledger":
+                sent[body["call"]] = copy.deepcopy(body)
+                return {"output": {"continue": True}, "continue": True}
+            if name == step_of(DOC, "approvals"):  # no Wait node offline: the approval step builds no request
+                return {"output": {"continue": False}, "continue": False}
+            return copy.deepcopy(answer if name == step_of(DOC, "window") else {"output": {"continue": True}, "continue": True})
+
+        n8n_offline.Run(generate.generate(DOC), step, lambda tool, arguments: "{}", "42").run(start="Schedule")
+        for call in ("start_run", "finish_run"):
+            with self.subTest(call=call):
+                self.assertIn("run_key", sent[call])
+                self.assertIsNone(sent[call]["run_key"])
+
     def test_finish_run_sends_report_null_when_the_file_has_no_ledger_report(self):
         doc = copy.deepcopy(DOC)
         del doc["ledger"]["report"]
@@ -1255,6 +1276,17 @@ class EffectEntry(unittest.TestCase):
         calls, _ = run_flow(EFFECT_DOC, ledger={"begin_step": answer(decision="go")})
         self.assertIn("attempt", body_of(calls, "run-ledger:finish_step"))
         self.assertIsNone(body_of(calls, "run-ledger:finish_step")["attempt"])
+
+    def test_the_ledger_calls_of_an_effect_send_run_key_null_when_its_path_gives_nothing(self):
+        # #123 C85.1: begin_step and finish_step read the run_key of the ledger like start_run does, and send JSON null (the interpreter's
+        # None for a path that gives nothing), not a missing key
+        def change(doc):
+            doc["ledger"]["run_key"] = "w.output.ledger_run_key"
+        calls, _ = run_flow(effect_doc(change))  # the window answer has no ledger_run_key
+        for name in ("run-ledger:begin_step", "run-ledger:finish_step"):
+            with self.subTest(call=name):
+                self.assertIn("run_key", body_of(calls, name))
+                self.assertIsNone(body_of(calls, name)["run_key"])
 
     def test_an_effect_with_no_step_name_claims_under_the_step_of_the_last_around_entry(self):
         """GW31: the default of step_name is the step of the last entry of `around`, not the first (the entries are two steps here)."""
@@ -1464,6 +1496,34 @@ class LoopItems(unittest.TestCase):
             n8n_offline.Run(generate.generate(doc), step, lambda tool, arguments: "{}", "42").run(start="Run by webhook", item={"body": {"xs": items}})
             with self.subTest(items=items):
                 self.assertEqual([r["x"] for r in body_of(calls, "investigation-report")], items)
+
+
+class LoopThatDidNotRun(unittest.TestCase):
+    """#123 C106.1: a bare read of a for_each that did not run is null, as the interpreter's state has it. The export read undefined, which
+    JSON.stringify leaves out of a body, and which is no body at all for a whole body."""
+    DOC = {"schema": 1, "workflow": "loop-not-run", "trigger": {"poll_minutes": 5, "manual": True}, "input": ["xs"],
+           "ledger": {"step": "run-ledger", "start_after": "w", "run_key": "$run_key"},
+           "parts": [{"id": "w", "step": "oncall-window"}, {"id": "gate", "step": "oncall-investigation-check"},
+                     {"id": "each", "for_each": "$run.xs", "as": "x", "do": [{"id": "a", "step": "oncall-submit", "in": "x"}]}],
+           "report": [{"id": "rep", "step": "investigation-report", "in": {"records": "each"}},
+                      {"id": "rep2", "step": "oncall-write-report", "in": "each"}]}
+
+    def test_a_clean_stop_before_the_loop_sends_null_for_the_loop_in_a_key_and_as_a_whole_body(self):
+        calls = []
+
+        def step(name, body):
+            calls.append((name, copy.deepcopy(body)))
+            return copy.deepcopy(stop_answer("empty") if name == "oncall-investigation-check" else GO)
+
+        n8n_offline.Run(generate.generate(self.DOC), step, lambda tool, arguments: "{}", "42").run(start="Run by webhook", item={"body": {"xs": ["p"]}})
+        names = [name for name, _ in calls]
+        self.assertNotIn("oncall-submit", names)  # the loop did not run
+        self.assertEqual(names.count("investigation-report"), 1)
+        self.assertIn("oncall-write-report", names)
+        body = body_of(calls, "investigation-report")
+        self.assertIn("records", body)
+        self.assertIsNone(body["records"])
+        self.assertIsNone(body_of(calls, "oncall-write-report"))
 
 
 def each_run(items, doc):
@@ -1693,7 +1753,7 @@ class TrimmedLoops(unittest.TestCase):
             ev.close()
 
     def test_a_loop_that_did_not_run_gives_no_records_as_a_plain_path_does(self):
-        # the node of the loop is unrun: the plain path reads null and the body leaves the key out, so the trimmed form does too
+        # the node of the loop is unrun: the plain path reads null and the body sends null for the key (#123 C106.1), so the trimmed form does too
         doc_trim, doc_plain = self.doc(["x"], None), self.doc(["x"], None)
         doc_plain["report"][0]["in"]["records"] = "each"
         ev = n8n_offline.Evaluator()
@@ -1701,7 +1761,8 @@ class TrimmedLoops(unittest.TestCase):
             nodes = {"each": {"items": [], "executed": False}, "w": {"items": [{"status": "ok"}], "executed": True}}
             trimmed, plain = (ev.value(self.call_body(generate.generate(d)), {}, nodes, "x", "42") for d in (doc_trim, doc_plain))
             self.assertEqual(trimmed, plain)
-            self.assertNotIn("records", json.loads(trimmed))
+            self.assertIn("records", json.loads(trimmed))
+            self.assertIsNone(json.loads(trimmed)["records"])
         finally:
             ev.close()
 

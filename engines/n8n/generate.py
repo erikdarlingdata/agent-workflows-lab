@@ -5,7 +5,8 @@
 generate(doc) returns the export as a dict, and refuses a file that components/workflow-spec/check_workflow.py refuses. The
 wiring holds no logic: every call is an HTTP Request node to the step runner (the credential
 `Step runner key`, Never Error, On Error continue) or an MCP Client node for a Lite read, every branch is an If node on the
-`continue` of the step before, and every mapping is a field expression.
+`continue` of the step before (or on a stop, a loop's list or an answer of the ledger, as the sections below say), and every mapping is a
+field expression (#123 C40.1: a Set, Split Out, Aggregate, Loop Over Items, Wait and Respond node are in the export too).
 
 How the file's parts become nodes (the names are the ids of the file, and every other node has a comma or a space in its name):
 - a runner call has an If `<id>, body fits?` before it (the bytes of its JSON body against MAX_BODY_BYTES, #212). A body over the limit goes to a
