@@ -19,6 +19,18 @@ compared, numbers are read by value, and the run window body is recorded without
 of. The run key is `n8n:<execution_id>` in the export and in the rows. Each run gets an order check of the ledger calls against the steps.
 
 KNOWN_DIFFERENCES lists a row that differs, with the reason. It is empty.
+
+Also here, run on the export: the static rules of n8n_cases.static_problems (adapted to the generated trigger names Run by webhook and
+Schedule) with the webhook path and key, the switched off hourly schedule, the Lite credential, the name and the inactive flag (Static);
+the CR5 start at the schedule trigger, which sends the trigger `schedule` and the start of the hour to the run window and start_run
+(the walk gives the run window the replay's window_end, as a schedule start has no body); the attempts of a takeover that the note step
+sends to finish_step; and a claim that answers bad_input. The export has one start_run node, so the three cases of SCHEDULED reach it
+by different stops, where the hand export had three. The refusals of the ledger are not cases here: they are rows of parity.json (#147), so every engine runs them.
+
+What the offline run does not show: the export reads the nodes of a loop body as `$("X").item` inside a try and catch, with no check of
+the run index, so it relies on n8n pairing `.item` with the current pass of the loop. The offline harness models that pairing only in
+n8n_offline.PausableRun, which clears the nodes of a loop body at each pass, and this test runs the export on it. A Run of n8n_offline
+that is not a PausableRun would read a node that did not run in this pass as its answer in the pass before (PR 292).
 """
 import copy
 import json
@@ -37,6 +49,7 @@ sys.path.insert(0, str(ROOT / "engines" / "change-review" / "tests"))
 import generate  # noqa: E402
 import n8n_offline  # noqa: E402
 import flow_driver as d  # noqa: E402
+import n8n_cases  # noqa: E402  (after flow_driver: it finds this driver under the name flow_driver and keeps it, as it does not load the on-call one then)
 
 SOURCE = ROOT / "workflows" / "change-review.json"
 COMMITTED = ROOT / "engines" / "n8n" / "workflows" / "change-review.generated.json"
@@ -45,6 +58,8 @@ EXPORT = generate.generate(DOC)
 FIXTURE = json.loads(d.PARITY.read_text(encoding="utf-8"))
 SECOND_RUN = "second-run-already-reviewed"
 START = "Run by webhook"
+SCHEDULE = "Schedule"
+SCHEDULED = ["noted", "changes-not-watched-read", "server-list-failed"]  # each ends its run through a different stop and still starts the run
 ENGINE = "n8n"
 LEDGER_STEP = DOC["ledger"]["step"]
 LOCAL_STEPS = d.LOCAL_STEPS
@@ -178,8 +193,15 @@ def run_end(offline, ends, window):
     return {"outcome": None, "run_status": None, "run_key": run_key}
 
 
-def run_flow(export, env, ledger, execution_id, order):
-    """flow_driver.run_flow's place: one run of the export. `order` gets each step and ledger call by name, in the order made."""
+SEEN = []  # the `trigger` of each run window body that the export sent, in order (play empties it)
+# A schedule start has no body, so the run would end its window at the clock, and the replay holds a night of March. The walk gives the
+# run window step the same window_end that the webhook hands over. The schedule start sends no change_log_collectors either: the step
+# that takes them reads its configured list, and the compare leaves the field out of the fixture's body (schedule_problem).
+
+
+def run_flow(export, env, ledger, execution_id, order, start=START):
+    """flow_driver.run_flow's place: one run of the export, started at the trigger `start`. `order` gets each step and ledger call by
+    name, in the order made."""
     order.clear()  # the second-run row runs the export twice (the first run is its setup): the order check reads the last run
     run = {"calls": [], "outcome": None, "run_status": None, "run_key": None}
     ends = {"started": None, "finished": None}
@@ -195,6 +217,10 @@ def run_flow(export, env, ledger, execution_id, order):
             if body.get("call") == "finish_run":
                 ends["finished"] = (body, answer)
             return answer
+        if name == "change-review-run-window":
+            SEEN.append(body.get("trigger"))
+            if start != START and not body.get("window_end"):
+                body = {**body, "window_end": d.lite_replay_as_of()}
         sent = body
         edit = env["case"].body_edit
         if edit and edit[0] == name:
@@ -226,20 +252,23 @@ def run_flow(export, env, ledger, execution_id, order):
     # PausableRun clears the nodes of a loop at each pass, as n8n pairs `$('X').item` with the pass: a node of the loop that did not run in
     # a pass (a `when` that skipped it) reads as not run, and not as its answer in the set before
     offline = n8n_offline.PausableRun(export, step, lite, execution_id)
-    offline.run(start=START, item={"body": {"window_end": d.lite_replay_as_of(), "change_log_collectors": list(d.GATE_COLLECTORS)}})
+    offline.run(start=start, item={"body": {"window_end": d.lite_replay_as_of(), "change_log_collectors": list(d.GATE_COLLECTORS)}})
     run.update(run_end(offline, ends, kept.get("window")))
     return run
 
 
-def play(export, case, **options):
-    """One run of the case through the driver's play(), with the export in place of run_flow. Returns the row and the order of the run."""
+def play(export, case, start=START, **options):
+    """One run of the case through the driver's play(), with the export in place of run_flow, started at the trigger `start`. Returns
+    the row and the order of the run."""
     order = []
     options.setdefault("execution_id", uuid.uuid4().hex)
+    options.setdefault("ledger", d.LedgerStub())
     reference = d.run_flow
+    SEEN.clear()
     # play() and second_run_setup() call the module's run_flow, so the export takes its place for this run only
-    d.run_flow = lambda env, ledger, execution_id, plants=(), engine=None: run_flow(export, env, ledger, execution_id, order)
+    d.run_flow = lambda env, ledger, execution_id, plants=(), engine=None: run_flow(export, env, ledger, execution_id, order, start)
     try:
-        return d.play(case, ledger=d.LedgerStub(), **options), order
+        return d.play(case, **options), order
     finally:
         d.run_flow = reference
 
@@ -275,7 +304,112 @@ def row_problem(name, export=None):
         return f"{name}: the run raised {e.__class__.__name__}: {str(e)[:200]}"
     if not re.fullmatch(r"n8n:[0-9a-f]{32}|n8n:<execution_id>|n8n:setuprun", str(got["run_key"])) and got["run_key"] is not None:
         return f"{name}: the run key is {got['run_key']}, not {ENGINE}:<execution_id>"
-    return first_difference(for_file(want), for_file(got)) or order_problem(order)
+    return trigger_problem("webhook") or first_difference(for_file(want), for_file(got)) or order_problem(order)
+
+
+def trigger_problem(want):
+    """CR5: each run window body of the run carries the trigger that started it, and the run made at least one."""
+    return None if SEEN and all(t == want for t in SEEN) else f"the run window body carries trigger {SEEN}, and the run was started by the {want} trigger"
+
+
+def as_manual(row):
+    """The row of a run that the schedule started, as the fixture holds the same case (a manual run): the field pair that a schedule run
+    sets differently, in the answer of the run window and in the start_run entry of the ledger."""
+    row = copy.deepcopy(row)
+    for call in row["calls"]:
+        if call["step"] == "change-review-run-window":
+            call["answer"].update(scheduled_for=None, started_by="manual")
+    for entry in row["ledger"]:
+        if entry["call"]["call"] == "start_run":
+            entry["call"].pop("scheduled_for", None)
+            entry["call"]["started_by"] = "manual"
+    return row
+
+
+def without_collectors(row):
+    """The fixture's row without the collectors of the gate input: the webhook hands them over and the schedule start does not."""
+    row = copy.deepcopy(row)
+    for call in row["calls"]:
+        if call["step"] == "morning-check-lite-to-gate":
+            call["body"].pop("collectors", None)
+    return row
+
+
+def schedule_problem(name, export=None):
+    """CR5: a run that the schedule trigger started. The run window answers scheduled_for as the start of the hour and started_by
+    schedule, the start_run body carries both, and the rest is the fixture's row (the case read as a manual run, without the
+    collectors that only the webhook hands over)."""
+    want, drift = reference_row(name)
+    if drift:
+        return drift
+    try:
+        got, order = play(export or EXPORT, case_named(name), start=SCHEDULE)
+    except Exception as e:  # noqa: BLE001
+        return f"{name}: the run raised {e.__class__.__name__}: {str(e)[:200]}"
+    problem = trigger_problem("schedule")
+    window = next((c for c in got["calls"] if c["step"] == "change-review-run-window"), {"answer": {}})["answer"] or {}
+    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:00:00Z", str(window.get("scheduled_for"))):
+        problem = problem or f"{name}: the run window answers scheduled_for {window.get('scheduled_for')!r}, not the start of an hour"
+    if window.get("started_by") != "schedule":
+        problem = problem or f"{name}: the run window answers started_by {window.get('started_by')!r}, not schedule"
+    starts = [e["call"] for e in got["ledger"] if e["call"]["call"] == "start_run"]
+    wanted = str(window.get("scheduled_for")).replace("Z", "+00:00")
+    if len(starts) != 1 or starts[0].get("started_by") != "schedule" or starts[0].get("scheduled_for") != wanted:
+        problem = problem or f"{name}: the start_run body needs started_by schedule and scheduled_for {wanted}: {starts}"
+    return problem or first_difference(for_file(without_collectors(want)), for_file(as_manual(got))) or order_problem(order)
+
+
+def takeover_problem(export=None):
+    """The note step gets the attempts of the claim: a key that an earlier attempt left failed is taken over with attempt 2, and the stub
+    refuses a finish_step with another number (the claim step answers attempts 2, and the note step sends that to finish_step)."""
+    key = next(c["call"]["effect_key"] for c in FIXTURE["cases"]["noted"]["ledger"] if c["call"]["call"] == "begin_step")
+    ledger = d.LedgerStub()
+    ledger.steps[key] = {"status": "failed", "run_key": "an-earlier-run", "attempts": 1, "began": 0.0, "stale_after": 1800}
+    got, _ = play(export or EXPORT, case_named("noted"), ledger=ledger)
+    sent = [(c["call"]["attempt"], c["call"]["step_status"], c["answer"]["status"]) for c in got["ledger"] if c["call"]["call"] == "finish_step"]
+    found = (n8n_cases.differences("finish_step", sent, [(2, "finished", "ok")]) +
+             n8n_cases.differences("end", (got["outcome"], got["run_status"]), ("noted", "succeeded")))
+    return trigger_problem("webhook") or (found[0] if found else None)
+
+
+def without_change_key(body):
+    body.pop("change_key", None)
+    return body
+
+
+# Not a row of parity.json: a claim that is refused as bad input (the body has no change_key) on a night with two ready sets. The set ends
+# with the word bad_input and the run does not go on to the second set. The row is the reference driver's own, run live.
+CLAIM_BAD_INPUT = d.Case("claim-bad-input", mutate=d.with_trace_flag("2026-03-09T20:00:00.0000000Z"), body_edit=("change-review-claim", without_change_key))
+
+
+def claim_bad_input_problem(export=None):
+    got, order = play(export or EXPORT, CLAIM_BAD_INPUT)
+    claims = [c for c in got["calls"] if c["step"] == "change-review-claim"]
+    if len(claims) != 1:
+        return f"a claim that answers bad_input ends the run: {len(claims)} claim calls were made, not 1"
+    return trigger_problem("webhook") or first_difference(for_file(d.play(CLAIM_BAD_INPUT)), for_file(got)) or order_problem(order)
+
+
+def static_problems(export):
+    """The rules of an export that no run shows (n8n_cases.static_problems, with the generated export's trigger names), and the webhook,
+    the schedule, the call of Lite and the name that the file says."""
+    problems = n8n_cases.static_problems(export, n8n_cases.STEP_LIMITS, ["list_servers"], [START, SCHEDULE])
+    nodes = {n["name"]: n for n in export["nodes"]}
+    hook, schedule = nodes[START], nodes[SCHEDULE]
+    if (hook["parameters"].get("authentication") != "headerAuth" or hook["parameters"].get("path") != "change-review-generated" or
+            hook["credentials"]["httpHeaderAuth"] != {"id": "morningCheckHook001", "name": "Morning check webhook key"}):
+        problems.append("the webhook needs the path change-review-generated and Header Auth with the credential Morning check webhook key")
+    if schedule.get("disabled") is not True or schedule["parameters"]["rule"]["interval"] != [{"field": "cronExpression", "expression": "0 * * * *"}]:
+        problems.append("the schedule is switched off and fires at the start of each hour (cr_run_window: scheduled_for is the start of the hour)")
+    lite = [n for n in export["nodes"] if n["type"].endswith("mcpClient")]
+    if not lite:
+        problems.append("the export calls Lite with no node")
+    for n in lite:
+        if n["credentials"] != {"httpBearerAuth": {"id": "liteMcpToken0001", "name": "Lite MCP token"}}:
+            problems.append(f"{n['name']}: the call of Lite uses the credential Lite MCP token")
+    if export["name"] != "lab: change review (generated)" or export["active"] is not False:
+        problems.append("the workflow is named lab: change review (generated) and saved inactive")
+    return problems
 
 
 class GeneratedFile(unittest.TestCase):
@@ -311,6 +445,22 @@ class Rows(unittest.TestCase):
                 self.assertNotIn("ledger:start_run", order)
                 self.assertEqual(STEP_OF["run_report"] in order, report)
                 self.assertEqual(bool(row["run_report"]), report)
+
+    def test_a_run_that_the_schedule_trigger_starts_sends_schedule_and_the_hour_and_is_the_fixtures_row_otherwise(self):
+        for name in SCHEDULED:
+            with self.subTest(case=name):
+                self.assertIsNone(schedule_problem(name))
+
+    def test_the_note_step_sends_the_attempts_of_a_takeover_to_finish_step(self):
+        self.assertIsNone(takeover_problem())
+
+    def test_a_claim_that_answers_bad_input_ends_the_run_with_one_claim(self):
+        self.assertIsNone(claim_bad_input_problem())
+
+
+class Static(unittest.TestCase):
+    def test_the_export_passes_the_static_rules_and_says_its_webhook_schedule_lite_credential_and_name(self):
+        self.assertEqual(static_problems(EXPORT), [])
 
 
 if __name__ == "__main__":

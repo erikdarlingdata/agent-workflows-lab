@@ -1,14 +1,14 @@
-"""Rules and helpers of the on-call and change review wiring tests that more than one test file reads (#148 part 9). A test file
-imports them from here.
+"""Rules and helpers that the generated n8n parity tests share (the on-call one and the change review one, #148 part 9 and #147). A test
+file imports them from here.
 
     the ledger hook over the recording stub: TSQL_ARGUMENT, read_tsql, stub_in_place_of_sqlcmd, ledger_answer
     the comparison of two runs: where, canon, differences
     the rules of an export that no run shows: STEP_LIMITS, KNOWN_TYPE_VERSIONS, SANDBOX_NAME, INDEX_THEN_OPTIONAL, static_problems
-    the plant helpers: node, body_replace, row_replace, condition_replace, reroute
+    the plant helper: node
     the 504 of a timed out submit: TIMED_OUT
 
-Importing this module puts engines/oncall/tests on the path and loads its flow_driver under the name flow_driver, as the on-call
-wiring tests do. Nothing here imports LangGraph code.
+Importing this module loads engines/oncall/tests/flow_driver under the name flow_driver, unless a test file has loaded another
+flow_driver under that name first (the change review test does, and imports this module after it). Nothing here imports LangGraph code.
 """
 import json
 import re
@@ -137,8 +137,8 @@ def static_problems(wf, step_limits, lite_tools, triggers):
     """The rules of an export that no run shows and that do not depend on the workflow: the credentials of the runner calls, the
     limits of the nodes against `step_limits` ({step name: seconds}), the calls of Lite that `lite_tools` allows, a schedule that is the
     only node saved switched off, the names and versions of the node types, no process or require in an expression, no index read
-    followed by ?., every node reached from `triggers`, and the shape of each If. The change review export
-    (test_change_review_workflow.py) uses it too."""
+    followed by ?., every node reached from `triggers`, and the shape of each If. The generated change review test
+    (test_generated_change_review_parity.py) runs it on its export."""
     problems = []
     nodes = {n["name"]: n for n in wf["nodes"]}
     for n in wf["nodes"]:
@@ -195,32 +195,3 @@ def static_problems(wf, step_limits, lite_tools, triggers):
 def node(wf, name):
     return next(n for n in wf["nodes"] if n["name"] == name)
 
-
-def body_replace(name, old, new):
-    def change(wf):
-        p = node(wf, name)["parameters"]
-        assert old in p["jsonBody"], (name, old)
-        p["jsonBody"] = p["jsonBody"].replace(old, new)
-    return change
-
-
-def row_replace(name, row, old, new):
-    def change(wf):
-        r = next(r for r in node(wf, name)["parameters"]["assignments"]["assignments"] if r["name"] == row)
-        assert old in r["value"], (name, row, old)
-        r["value"] = r["value"].replace(old, new)
-    return change
-
-
-def condition_replace(name, old, new):
-    def change(wf):
-        c = node(wf, name)["parameters"]["conditions"]["conditions"][0]
-        assert old in c["leftValue"], (name, old)
-        c["leftValue"] = c["leftValue"].replace(old, new)
-    return change
-
-
-def reroute(src, out, dst):
-    def change(wf):
-        wf["connections"][src]["main"][out] = [{"node": dst, "type": "main", "index": 0}] if dst else []
-    return change
