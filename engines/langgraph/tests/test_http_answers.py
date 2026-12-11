@@ -534,7 +534,7 @@ PLANTS = [
     # #123 C99.1: the check is sent with authorization None (the stub of wait-answer-signed refuses it)
     ("the check sent with no authorization", [('c = step(check, {"authorization": answer.get("authorization"),',
                                                 'c = step(check, {"authorization": None,')], "wait-size"),
-    ("the 413 whose body was cut carries no refused",[('**({"refused": TOO_LARGE} if e.code == 413 else {}),', "")],
+    ("the 413 whose body was cut carries no refused", [('**({"refused": TOO_LARGE} if e.code == 413 else {}),', "")],
      "wait-size"),
     ("every answer whose body was cut carries refused",
      [('{"refused": TOO_LARGE} if e.code == 413 else {}', '{"refused": TOO_LARGE}')], "wait-size"),

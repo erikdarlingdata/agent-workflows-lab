@@ -311,6 +311,19 @@ class EnvelopeMessageEscapes(unittest.TestCase):
         self.assertEqual(schedule_error("s" * 36 + "\\u202e" + "tail"), [lead + "s" * 36 + ": m"])
         self.assertEqual(schedule_error("error"), [lead + "error: m"])
 
+    def test_an_empty_schedule_says_what_is_missing(self):
+        # L2 of field-2's review of PR 315: an empty schedule read "nothing usable: " with nothing after the colon.
+        def schedule_error(answer):
+            out = lite_to_gate.run({"server": "test-server-1", **self.WINDOW, "collectors": ["deadlocks"],
+                                    "collection_logs": {"deadlocks": {"runs": []}}, "schedules": {"deadlocks": answer}}, CONFIG)
+            return [e["message"] for e in out["gate_input"]["read_errors"]]
+
+        lead = "get_collector_schedules answered nothing usable: "
+        self.assertEqual(schedule_error({}), [lead + "the answer has no status, message, overrides or code_default"])
+        # An answer that has a message, or a status, keeps its own text.
+        self.assertEqual(schedule_error({"message": "m"}), [lead + "m"])
+        self.assertEqual(schedule_error({"status": "error"}), ["get_collector_schedules answered error: "])
+
     def test_a_message_that_is_not_text_gives_a_fixed_text_and_no_repr(self):
         # field-1's second review of PR 404: the repr of an object writes \\x1b and \\n, which the cut does not know.
         not_text = {"k": "a\x1bb\nc"}
