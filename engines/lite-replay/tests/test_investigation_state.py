@@ -160,6 +160,18 @@ class TheRequest(IncidentCase):
         self.assertEqual((answer["status"], answer["message"]), ("not_open", "The request is not open to a claim: reported."))
         self.assertNotIn("claim_id", answer)
 
+    def test_an_id_is_read_in_the_forms_of_net_guid_parse_and_in_no_other(self):
+        """Guid.TryParse reads 32 digits, the 8-4-4-4-12 groups, braces or parentheses around them, and trims white space. Python's
+        uuid.UUID also reads a urn:uuid: prefix and a hyphen anywhere, and not the parentheses (#123)."""
+        for form in ("urn:uuid:" + REQUEST_ID, REQUEST_ID.replace("-", "", 1), "{" + REQUEST_ID + ")", "[" + REQUEST_ID + "]",
+                     REQUEST_ID + "0", "{" + REQUEST_ID.replace("-", "") + "}"):
+            with self.subTest(refused=form):
+                self.assertIn("is not a request id", self.claim(request_id=form)["message"])
+        forms = (" " + REQUEST_ID + "\n", "{" + REQUEST_ID + "}", "(" + REQUEST_ID + ")", REQUEST_ID.replace("-", ""),
+                 REQUEST_ID.upper())
+        # the first form claims the request and each later one finds it claimed: every one is the request's id
+        self.assertEqual([self.claim(request_id=form)["status"] for form in forms], ["claimed"] + ["already_claimed"] * 4)
+
     def test_a_claim_is_refused_for_an_id_that_is_not_the_request_or_an_agent_that_is_not_a_name(self):
         other = "00000000-0000-4000-8000-000000000000"
         self.assertEqual(self.claim(request_id=other)["status"], "not_found")

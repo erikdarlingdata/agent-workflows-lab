@@ -165,9 +165,14 @@ def hours_back_refusal(hours):
 def int_from_text(value):
     """A whole number given as digits in text, as the binder of Lite's MCP server reads it: `"5"` is 5, with an optional sign
     and leading zeros, no blanks, and within an int. Any other value comes back as it was (#197)."""
-    # The length bound keeps int() off a text of thousands of digits, which Python refuses with a ValueError.
-    if isinstance(value, str) and len(value) <= 20 and INT_TEXT.fullmatch(value) and -2**31 <= int(value) < 2**31:
-        return int(value)
+    if isinstance(value, str) and INT_TEXT.fullmatch(value):
+        # The zeros in front are cut before the length is counted, as .NET's int parse reads them, so "0000000000000000000005"
+        # is 5. The length bound keeps int() off a text of thousands of digits, which Python refuses with a ValueError (#123).
+        digits = value.lstrip("+-").lstrip("0")
+        if len(digits) <= 10:
+            number = int(digits or "0") * (-1 if value.startswith("-") else 1)
+            if -2**31 <= number < 2**31:
+                return number
     return value
 
 
@@ -390,14 +395,18 @@ def as_doc(value):
     return json.loads(value) if isinstance(value, str) else value
 
 
+GUID_DIGITS = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+# The forms of .NET's Guid.TryParse that are one id: 32 digits, the 8-4-4-4-12 groups, and the groups in braces or in parentheses.
+# White space around the text is trimmed. Python's uuid.UUID reads more (a `urn:uuid:` prefix, a hyphen anywhere) and not the
+# parentheses, so it is not the rule of Lite's id (#123).
+GUID_TEXT = re.compile(rf"\s*(?:[0-9A-Fa-f]{{32}}|{GUID_DIGITS}|\{{{GUID_DIGITS}\}}|\({GUID_DIGITS}\))\s*", re.ASCII)
+
+
 def guid_of(value):
-    """The uuid.UUID of a text, or None for anything that is not a request or claim id."""
-    if not isinstance(value, str):
+    """The uuid.UUID of a text in one of the forms that Guid.TryParse reads, or None for anything else."""
+    if not isinstance(value, str) or not GUID_TEXT.fullmatch(value):
         return None
-    try:
-        return uuid.UUID(value)
-    except ValueError:
-        return None
+    return uuid.UUID(re.sub(r"[\s{}()-]", "", value))
 
 
 def load_investigation(night, nights_dir, recorded):
@@ -480,9 +489,11 @@ def load_change(night, nights_dir, recorded, window):
     for key in ("server", "setting"):
         if not isinstance(doc.get(key), str) or not doc[key].strip():
             raise ValueError(f"{CHANGE_FILE} needs a {key} that is text")
-    change_time = utc_of(doc.get("change_time"))
+    # The marker is authored, as night.json is, so its time carries an offset (parse_read_time): utc_of would read a time with
+    # none as UTC, which is right for the times of Lite's answers and not for a file that a person writes (#123).
+    change_time = parse_read_time(doc.get("change_time"))
     if change_time is None:
-        raise ValueError(f"{CHANGE_FILE} needs a change_time that is an ISO 8601 time")
+        raise ValueError(f"{CHANGE_FILE} needs a change_time that is an ISO 8601 time with an offset")
     server_start = None
     if doc.get("server_start") is not None:
         server_start = utc_of(doc["server_start"])
@@ -568,6 +579,9 @@ def rule_wait_types(f):
     if not stats or stats != set(trends):
         return f"get_wait_stats holds {sorted(stats)} and get_wait_trend holds {sorted(trends)}: they must be the same wait types"
     for wait_type, trend in trends.items():
+        if "/" in wait_type:
+            # lookup and wait_trend turn away a `/` in a name, so a trend under such a wait type starts and is never answered (#123)
+            return f"the get_wait_trend recording of {wait_type} is for a wait type with a slash, which no call can reach"
         if trend.get("wait_type") != wait_type:
             return f"the get_wait_trend recording of {wait_type} says it is for {trend.get('wait_type')}"
     return None
@@ -581,7 +595,13 @@ def rule_wait_totals(f):
         minutes, points = trend.get("bucket_minutes"), trend.get("trend")
         if not isinstance(minutes, int) or not isinstance(points, list):
             return f"the get_wait_trend recording of {wait_type} needs a bucket_minutes and a trend"
-        total = sum(p.get("wait_time_ms_per_second") or 0 for p in points if isinstance(p, dict)) * minutes * 60
+        # A point with no rate is a null, which Lite writes for a point it could not rate (components/change-samples/README.md):
+        # it adds nothing. Any other rate that is not a number of at least 0 is no rate Lite writes, and `or 0` let a negative
+        # one cancel a positive one, and a text one raise a TypeError at start (#123).
+        rates = [p.get("wait_time_ms_per_second") for p in points if isinstance(p, dict)]
+        if any(r is not None and (isinstance(r, bool) or not isinstance(r, (int, float)) or not r >= 0) for r in rates):
+            return f"the get_wait_trend recording of {wait_type} needs a rate that is null or a number of at least 0 at every point"
+        total = sum(r or 0 for r in rates) * minutes * 60
         if not isinstance(totals.get(wait_type), (int, float)) or abs(total - totals[wait_type]) > 1:
             return f"the trend of {wait_type} sums to {total} ms and get_wait_stats says {totals.get(wait_type)}"
     return None
@@ -855,7 +875,13 @@ class Replay:
         self.investigation = load_investigation(night, nights_dir, self.recorded)
         self.change = load_change(night, nights_dir, self.recorded, self.window)
         for rule in self.change_rules if self.change is not None else ():
-            if (problem := rule(self.change)) is not None:
+            try:
+                problem = rule(self.change)
+            except (TypeError, OverflowError) as e:
+                # A recording that holds a null or a text where a rule reads a list, a time or a number, or a width of 10**20
+                # minutes, is refused at start like any other recording that disagrees, never a traceback (#123).
+                problem = f"{rule.__name__} cannot read the recordings ({type(e).__name__}: {str(e)[:80]})"
+            if problem is not None:
                 raise ValueError(f"night {night} does not agree with itself: {problem}")
         self.state = InvestigationState(state_file)
         self.submit_file = Path(submit_file) if submit_file is not None else None
@@ -881,7 +907,7 @@ class Replay:
             collected = [k[len(server) + 1:] for k in table if k.startswith(server + "/")]
             stats = as_doc(self.recorded.get("get_wait_stats", {}).get(server) or {})
             rows = stats.get("waits", []) if isinstance(stats, dict) else []
-            totals ={r.get("wait_type"): r.get("total_wait_time_ms", r.get("wait_time_ms")) or 0 for r in rows if isinstance(r, dict)}
+            totals = {r.get("wait_type"): r.get("total_wait_time_ms", r.get("wait_time_ms")) or 0 for r in rows if isinstance(r, dict)}
             collected.sort(key=lambda w: (-totals.get(w, 0), w))
             hours = self.window["hours_back"]
             start = (self.window["as_of"] - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S.0000000Z")
@@ -1044,6 +1070,12 @@ class Replay:
                 return refusal("wait_type", "wait_type must be text.")
         if (text := self.pick_server(name, arguments)[1]) is not None:
             return text
+        if name == "get_query_duration_trend":
+            # The width of the duration trend is resolved by the same TrendBuckets as get_wait_trend's (#204), so a width that is
+            # not a whole number from 1 to 1440 is `invalid` here too: 60.0 was read as 60 and answered (#123). Only the
+            # window of the night is used for the point cap, as this tool's hours_back is checked by wrong_window.
+            width = self.bucket_width(arguments)
+            return None if width is None else bucket_refusal(self.window["hours_back"], width)
         if name != WAIT_TREND_TOOL:
             return None
         hours = arguments.get("hours_back")

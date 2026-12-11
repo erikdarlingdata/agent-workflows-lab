@@ -206,11 +206,40 @@ class CallArguments(unittest.TestCase):
                 text, is_error = lite.call(TREND, {**call, "bucket_minutes": str(width * 2)})
                 self.assertTrue(is_error)
                 self.assertIn(f"holds get_wait_trend at bucket_minutes {width} only", text)
-            for text in ("1441", "0", "-5", str(10 ** 30)):
+            # A zero-padded number is read by its digits, however many zeros are in front (21 or more were refused: #123)
+            for text in ("0" * 20 + str(width), "+" + "0" * 40 + str(width)):
+                with self.subTest(night=night, bucket_minutes=f"{len(text)} characters"):
+                    self.assertEqual(lite.call(TREND, {**call, "bucket_minutes": text}), held)
+            # a digit outside ASCII is no digit to .NET's int parse: an Arabic-Indic and a full-width five
+            for text in (chr(0x0665), chr(0xFF15), "0" * 22 + chr(0x0665)):
+                with self.subTest(night=night, bucket_minutes=ascii(text)):
+                    got, is_error = lite.call(TREND, {**call, "bucket_minutes": text})
+                    self.assertFalse(is_error)
+                    self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
+            for text in ("1441", "0", "-5", str(10 ** 30), "0" * 30 + "1441"):
                 with self.subTest(night=night, bucket_minutes=text):
                     got, is_error = lite.call(TREND, {**call, "bucket_minutes": text})
                     self.assertFalse(is_error)
                     self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
+
+    def test_a_window_over_the_point_cap_is_refused_by_the_hours_of_the_call_and_the_wait_type_must_be_text(self):
+        """The cap is Lite's 1500 points: 50 hours at 2 minutes are 1501 points, 49 hours are 1471. The hours of the call are
+        counted, not the night's (#123)."""
+        lite = self.lite(MANY)
+        call = {"server_name": "lab-a", "wait_type": "SOS_SCHEDULER_YIELD", "as_of": self.window(MANY)["as_of"]}
+        got, is_error = lite.call(TREND, {**call, "hours_back": 50, "bucket_minutes": 2})
+        self.assertFalse(is_error)
+        self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": "bucket_minutes"}))
+        self.assertIn("bucket_minutes 2 over 50 hours is up to 1501 points, over this read's 1500-point cap", got["message"])
+        text, is_error = lite.call(TREND, {**call, "hours_back": 49, "bucket_minutes": 2})
+        self.assertTrue(is_error, "49 hours at 2 minutes are 1471 points: no refusal, only the window of another night")
+        self.assertIn("the night holds one window", text)
+        for bad in (5, True, ["CXPACKET"], {"a": 1}):
+            with self.subTest(wait_type=bad):
+                got, is_error = lite.call(TREND, {**call, "hours_back": 12, "wait_type": bad})
+                self.assertFalse(is_error)
+                self.assertEqual((got["status"], got["hints"], got["message"]),
+                                 ("invalid", {"parameter": "wait_type"}, "wait_type must be text."))
 
     def test_the_query_store_trend_takes_the_parameters_of_lites_tool_and_the_change_night_answers_it(self):
         listed = {t["name"]: t["inputSchema"] for t in self.lite(ONE).tools()}[STORE]
@@ -288,7 +317,8 @@ class CallArguments(unittest.TestCase):
 
     def test_a_database_name_is_blank_as_dotnet_reads_blank_not_as_python_strips(self):
         # .NET's IsNullOrWhiteSpace does not count U+001C to U+001F as white space, so Lite filters the trend to such a name (#204).
-        blank = ("", " ", "\t", "\n", chr(0x85), chr(0xA0), chr(0x3000), chr(0x2028))
+        # U+000B, U+000C, U+000D and U+2029 are white space to .NET too: each one left out of dotnet_blank answers an error (#123)
+        blank = ("", " ", "\t", "\n", chr(0x0B), chr(0x0C), chr(0x0D), chr(0x85), chr(0xA0), chr(0x3000), chr(0x2028), chr(0x2029))
         control = tuple(chr(c) for c in range(0x1C, 0x20))
         lite, window = self.lite(MANY), self.window(MANY)
         for tool, extra in ((STORE, {}), (DURATION, {"bucket_minutes": 60})):
