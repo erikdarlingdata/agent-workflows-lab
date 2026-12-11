@@ -1722,6 +1722,31 @@ class OfflineSetTypes(unittest.TestCase):
         self.assertEqual(run.seen["S"]["items"], [{"fam": "blocking"}])
 
 
+class ScheduleInputs(unittest.TestCase):
+    """GW39 (#148): the schedule node holds, as the body of the run, the values of config.json for the declared inputs."""
+
+    @staticmethod
+    def trigger_rows(export, name="Trigger, schedule"):
+        return {r["name"]: r["value"] for r in nodes_of(export)[name]["parameters"]["assignments"]["assignments"]}
+
+    def test_the_body_holds_the_declared_inputs_that_config_json_has_and_not_trigger_window_end_or_a_key_that_is_not_an_input(self):
+        config = {"window_hours": 6, "window_end": "2026-03-10T06:00:00Z", "trigger": "manual", "max_findings": 5}
+        rows = self.trigger_rows(generate.generate(DOC, config=config))
+        self.assertEqual(rows, {"trigger": "schedule", "body": '={{ {"window_hours": 6} }}'})  # `rerun` is an input that config lacks: absent
+
+    def test_a_workflow_with_no_config_json_generates_as_it_did(self):
+        export = generate.generate(DOC, config={})
+        self.assertEqual(self.trigger_rows(export), {"trigger": "schedule"})
+
+    def test_the_webhook_body_is_the_request_body_whatever_config_json_holds(self):
+        rows = self.trigger_rows(generate.generate(DOC, config={"window_hours": 6}), "Trigger, webhook")
+        self.assertEqual(rows, {"trigger": "webhook", "body": "={{ $json.body ?? {} }}"})
+
+    def test_the_committed_export_holds_the_values_of_the_config_json_of_its_workflow(self):
+        config = json.loads((ROOT / "engines" / DOC["workflow"] / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.trigger_rows(EXPORT)["body"], "={{ " + json.dumps({"window_hours": config["window_hours"]}) + " }}")
+
+
 class OfflineEvaluator(unittest.TestCase):
     def test_last_reads_the_last_item_of_a_node_and_throws_for_a_node_that_did_not_run(self):
         # the generated export reads `$('Wait for approval').last()`, which the offline run never reaches (it ends before the Wait)
