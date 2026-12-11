@@ -133,6 +133,46 @@ class TheNote(unittest.TestCase):
         self.assertIn("could not be removed", out["reasons"][0])
         self.assertIn("stays started", out["reasons"][0])
 
+    def test_a_lone_json_then_a_failed_json_move_and_a_failed_md_removal_leaves_no_note_of_two_verdicts(self):
+        # M1 of the review of PR 308: a person removed the .md of a note, which left a lone .json (regression). The next call (no effect)
+        # moved its .md into place, its .json move failed and the removal of its .md failed, so the new .md stood beside the old .json.
+        self.write()
+        (self.folder / f"{cc.KEY}.md").unlink()
+        other = {**DOC, "markdown": "# Another text\n", "note": {**NOTE, "verdict": "no effect"}}
+        real_replace, real_unlink = os.replace, Path.unlink
+
+        def replace(src, dst):
+            if str(dst).endswith(".json"):
+                raise OSError("disk gone")
+            real_replace(src, dst)
+
+        def unlink(path, missing_ok=False):
+            if path.name == f"{cc.KEY}.md":
+                raise PermissionError("held open")
+            real_unlink(path, missing_ok=missing_ok)
+        with mock.patch.object(cr_write_note.os, "replace", replace), mock.patch.object(Path, "unlink", unlink):
+            out = self.write(other)
+        self.assertEqual((out["outcome"], out["written"]), ("write_left_file", [f"{cc.KEY}.md"]))
+        self.assertEqual([p.name for p in self.folder.iterdir()], [f"{cc.KEY}.md"])  # the old .json is gone, so the .md is a lone file
+        out = self.write(other)
+        self.assertEqual((out["outcome"], out["written"]), ("noted", [f"{cc.KEY}.md", f"{cc.KEY}.json"]))
+        self.assertEqual(json.loads((self.folder / f"{cc.KEY}.json").read_text(encoding="utf-8"))["verdict"], "no effect")
+        self.assertEqual((self.folder / f"{cc.KEY}.md").read_text(encoding="utf-8"), "# Another text\n")
+
+    def test_a_lone_file_that_cannot_be_removed_is_write_failed_and_nothing_is_placed(self):
+        self.write()
+        (self.folder / f"{cc.KEY}.md").unlink()
+        real_unlink = Path.unlink
+
+        def unlink(path, missing_ok=False):
+            if path.name == f"{cc.KEY}.json":
+                raise PermissionError("held open")
+            real_unlink(path, missing_ok=missing_ok)
+        with mock.patch.object(Path, "unlink", unlink):
+            out = self.write({**DOC, "note": {**NOTE, "verdict": "no effect"}})
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("error", False, "write_failed", []))
+        self.assertEqual([p.name for p in self.folder.iterdir()], [f"{cc.KEY}.json"])
+
     def test_a_crash_before_the_move_leaves_no_file_under_the_final_name(self):
         with mock.patch.object(cr_write_note.os, "replace", side_effect=OSError("disk gone")):
             out = self.write()
@@ -376,6 +416,21 @@ class TheEndOfTheClaim(unittest.TestCase):
             self.assertFalse((self.dir / cc.SERVER).exists(), repr(attempts))
 
 
+class PatchPair:
+    """Two patches applied together, as one patch for crcase.caught."""
+
+    def __init__(self, first, second):
+        self.first, self.second = first, second
+
+    def __enter__(self):
+        self.first.__enter__()
+        self.second.__enter__()
+
+    def __exit__(self, *exc):
+        self.second.__exit__(*exc)
+        self.first.__exit__(*exc)
+
+
 class Plants(unittest.TestCase):
     def test_each_plant_fails_its_case(self):
         real_settle = cr_write_note.settle
@@ -422,10 +477,16 @@ class Plants(unittest.TestCase):
             except cr_write_note.FileLeft as e:
                 raise OSError(str(e))
 
-        def settle_that_refuses_one_file(paths, texts):
+        real_lone_reason = cr_write_note.lone_file_reason
+
+        def lone_reason_that_refuses_one_file(paths):
+            """One final file is refused, as before C51.2 (settle never sees one, since remove_lone_file clears it first)."""
             if sum(p.exists() for p in paths.values()) == 1:
                 raise OSError("only one file of the note is there")
-            return real_settle(paths, texts)
+            return real_lone_reason(paths)
+
+        def keeps_the_lone_file(paths):
+            """The lone file is left where it is (the head of PR 308 before M1): settle meets it."""
 
         def settle_that_fills_the_gap(paths, texts):
             """The file that is there is kept and only the missing kind is written."""
@@ -435,6 +496,10 @@ class Plants(unittest.TestCase):
                     paths[kind].write_text(texts[kind], encoding="utf-8")
                 return [paths[k].name for k in missing]
             return real_settle(paths, texts)
+
+        def fills_the_gap_over_a_kept_file():
+            return PatchPair(mock.patch.object(cr_write_note, "remove_lone_file", keeps_the_lone_file),
+                             mock.patch.object(cr_write_note, "settle", settle_that_fills_the_gap))
 
         real_folder_of = cr_write_note.cr.folder_of
 
@@ -475,10 +540,12 @@ class Plants(unittest.TestCase):
              "test_the_file_is_written_whole_to_a_temporary_name_of_this_call_before_it_is_moved"),
             ("the files are written to the final names (crash)", mock.patch.object(cr_write_note, "settle", final_names_written_directly),
              "test_a_crash_before_the_move_leaves_no_file_under_the_final_name"),
-            ("a call that finds one final file refuses, as before C51.2", mock.patch.object(cr_write_note, "settle", settle_that_refuses_one_file),
+            ("a call that finds one final file refuses, as before C51.2", mock.patch.object(cr_write_note, "lone_file_reason", lone_reason_that_refuses_one_file),
              "test_a_call_that_finds_exactly_one_final_file_writes_the_pair_again_and_replaces_the_one_that_is_there"),
-            ("a call that finds one final file writes only the other kind", mock.patch.object(cr_write_note, "settle", settle_that_fills_the_gap),
+            ("a call that finds one final file writes only the other kind", fills_the_gap_over_a_kept_file(),
              "test_a_call_that_finds_exactly_one_final_file_writes_the_pair_again_and_replaces_the_one_that_is_there"),
+            ("the lone file is not removed before settle (M1 of the review of PR 308)", mock.patch.object(cr_write_note, "remove_lone_file", keeps_the_lone_file),
+             "test_a_lone_json_then_a_failed_json_move_and_a_failed_md_removal_leaves_no_note_of_two_verdicts"),
             ("the .md is placed before the .json is written (json write fails)", mock.patch.object(cr_write_note, "settle", settle_one_kind_after_the_other),
              "test_a_write_that_fails_for_the_json_places_no_file_and_removes_the_temporary_files_of_the_call"),
             ("the .md is placed before the .json is written (json move fails)", mock.patch.object(cr_write_note, "settle", settle_one_kind_after_the_other),

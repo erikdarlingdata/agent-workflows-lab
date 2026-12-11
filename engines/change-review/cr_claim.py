@@ -10,7 +10,7 @@ Input (JSON object):
 The step runs begin_step for the effect key `change-review:<change_key>` (step name `change-review-note`, stale after
 `effect_stale_after_seconds` of config.json, take_over_stale 1) through ledger_step.effect_call, so the T-SQL is the one every
 engine sends and the settings are the ledger settings of the runner config. It is safe to take a stale claim over, because the note
-files are named by the key and are never replaced (cr_write_note). `change-review-write-note` ends the claim itself with finish_step,
+files are named by the key, a pair that is there is never replaced, and a lone file is removed before the pair is written again (cr_write_note). `change-review-write-note` ends the claim itself with finish_step,
 so no engine calls the ledger between the two steps and each engine carries one number for a set: `attempts`.
 
 The note file is looked for once begin_step has answered (CR4 on #147, C61.1 of #123: the claim is made first, and a bad change_key

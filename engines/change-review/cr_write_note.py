@@ -28,9 +28,9 @@ the same for .json) in the same folder, created with mode "x" so that an existin
 either is moved to its final name with os.replace, so a crash leaves no half file under a final name. No other call's temporary
 file is read, moved or removed. The note is placed as a pair or not at all (CR6a on #147, B1 of the review of PR 195): a failed
 write places nothing, and a .json move that fails after the .md move removes the .md this call placed. A call that finds exactly
-one final file (a call that stopped between its two moves left it, C51.2 of #123) writes the pair again and the moves replace the
-file that is there, so one interrupted write does not stop the change for good: the claim step lets only one call through for a
-key, and the reason line says which file was replaced. Two claims of one key that both find no final file can both place the pair:
+one final file (a call that stopped between its two moves left it, C51.2 of #123) removes that file and writes the pair again,
+so one interrupted write does not stop the change for good: the claim step lets only one call through for a key, and the reason
+line says which file was removed (a removal that fails is write_failed, and nothing is placed). Two claims of one key that both find no final file can both place the pair:
 every file is whole, the later os.replace stays, and neither call fails because of the other.
 
 Output: status, lite_status, continue, outcome, server, change_key, written, paths, reasons.
@@ -108,14 +108,23 @@ def settle(paths, texts):
 def lone_file_reason(paths):
     """The reason line of a call that found exactly one final file of the pair, or None. The one file is what a call that stopped between
     its two moves leaves (C51.2 of #123, L7 of the review of PR 195), and the claim step let this call through, so no other call holds
-    the key. This call writes the pair again, with its own verdict, and the move of each file replaces the one that is there. Before this,
+    the key. This call removes it (remove_lone_file) and writes the pair again, with its own verdict. Before this,
     the call refused (CR6a) and every later run of the change failed the same way until a person removed the file."""
     there = [paths[k].name for k in ("md", "json") if paths[k].exists()]
     missing = [paths[k].name for k in ("md", "json") if not paths[k].exists()]
     if len(there) != 1:
         return None
-    return (f"only {there[0]} of the note was there and {missing[0]} was not (a call stopped between the two moves), so the pair was "
-            f"written again and {there[0]} was replaced")
+    return (f"only {there[0]} of the note was there and {missing[0]} was not (a call stopped between the two moves), so {there[0]} was "
+            f"removed and the pair was written again")
+
+
+def remove_lone_file(paths):
+    """Removes the one final file of the pair before settle, so settle starts from no final file and its rules for that state hold (M1
+    of the review of PR 308). Without this, settle moved the new .md over a lone .json, and a .json move that failed after it with an .md
+    removal that failed left the new .md beside the old .json: two verdicts, and the next call answered already_noted. A removal that
+    fails here is write_failed, and nothing was placed."""
+    for p in paths.values():
+        p.unlink(missing_ok=True)
 
 
 def already_done_reasons(paths):
@@ -182,11 +191,13 @@ def write_note(doc, note_dir=None):
             return cr.result("ok", True, "already_noted", server=server, change_key=key, written=[], paths=shown,
                              reasons=["both files of the note are there, so nothing was written"])
         lone = lone_file_reason(paths)
+        if lone is not None:
+            remove_lone_file(paths)
         placed = settle(paths, texts)
     except FileLeft as e:
         return cr.result("error", False, "write_left_file", server=server, change_key=key, written=[e.name], paths=shown,
                          reasons=[f"a final file of this call is still there: {e}. The claim is not finished, so it stays started "
-                                  f"until the stale limit and a person may remove {e.name}"])
+                                  f"until the stale limit, and then the next run finds {e.name} alone and writes the pair again"])
     except OSError as e:
         return cr.result("error", False, "write_failed", server=server, change_key=key, written=[], paths=shown,
                          reasons=[f"a file of the note could not be written: {e.__class__.__name__}: {mc.shown(e, 200)}"])
