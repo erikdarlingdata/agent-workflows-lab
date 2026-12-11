@@ -1,0 +1,34 @@
+{
+  "description": "Two requests that differ in the seventh fractional digit only. The older one has the larger request_id, so a tie on the sixth digit would pick the wrong one (#123, PR 138).",
+  "step": "pick",
+  "input": {
+    "lists": [
+      {
+        "status": "ok",
+        "requests_returned": 2,
+        "truncated": false,
+        "requests": [
+          {
+            "request_id": "a1000000-0000-0000-0000-000000000001",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00.1000002Z"
+          },
+          {
+            "request_id": "a1000000-0000-0000-0000-000000000002",
+            "family": "blocking",
+            "state": "open",
+            "opened_at": "2026-01-15T10:00:00.1000001Z"
+          }
+        ]
+      }
+    ],
+    "families": [
+      "blocking"
+    ]
+  },
+  "expect": {
+    "status": "ok",
+    "request_id": "a1000000-0000-0000-0000-000000000002"
+  }
+}

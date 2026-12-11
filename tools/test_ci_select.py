@@ -1928,7 +1928,7 @@ def jobs_step_problems(text):
         ("lag then full", [lagging, full], 2, ["10"], ["jobs list read 2: 0 jobs with no result yet"], full),
         ("lag twice then full", [lagging, lagging, full], 3, ["10", "10"],
          ["jobs list read 2: 1 jobs with no result yet", "jobs list read 3: 0 jobs with no result yet"], full),
-        # 7 lagging reads is more than the cap of 6 reads this step had before #264, and the full list on the 8th read is read.
+        # 7 lagging reads, then the full list on the 8th read, is read through (#264).
         ("lag on the first 7 reads then full", [lagging] * 7 + [full], 8, ["10"] * 7,
          [f"jobs list read {n}: 1 jobs with no result yet" for n in range(2, 8)] + ["jobs list read 8: 0 jobs with no result yet"], full),
         ("lag on every read", [lagging] * 19 + [full], 19, ["10"] * 18, [f"jobs list read {n}: 1 jobs with no result yet" for n in range(2, 20)], lagging),
@@ -1952,6 +1952,75 @@ def case_the_step_that_lists_the_jobs_reads_again_while_a_job_has_no_result_and_
     then fails the job with no result), a list that lags on the first 7 reads is read to its full list on the 8th, the file is the
     last read, and every read pages the jobs of all attempts with filter=all (#667, #264)."""
     return jobs_step_problems(workflow_text())
+
+
+SQLCMD_STEP_NAME = "- name: Install sqlcmd"
+# A sudo that logs what it was asked and fails the first FAILS apt-get updates, as a package server that does not answer does. A
+# dpkg --configure -a fails too, so a step that did not allow it to fail stops there.
+SUDO_STUB = """#!/bin/sh
+echo "$*" >> "$STUB_DIR/sudo.log"
+case "$*" in
+  tee*) cat > /dev/null ;;
+  dpkg*) exit 1 ;;
+  *"apt-get update"*) [ "$(grep -c 'apt-get update' "$STUB_DIR/sudo.log")" -le "$FAILS" ] || exit 0; exit 1 ;;
+esac
+exit 0
+"""
+
+
+def run_sqlcmd_step(script, fails):
+    """(the apt and dpkg calls of the step that installs sqlcmd in order, as update, install or dpkg, and the sleeps) under bash -e
+    -o pipefail with a sudo that fails the first `fails` apt-get updates and every dpkg call, and a sleep that waits for nothing
+    (#123). The exit code is not read: the check at the end of the step looks for sqlcmd under /opt, which the stubs do not install."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        (root / "bin").mkdir()
+        for name, body in (("sudo", SUDO_STUB), ("sleep", SLEEP_STUB), ("curl", "#!/bin/sh\nexit 0\n")):
+            (root / "bin" / name).write_text(body, encoding="utf-8", newline="\n")
+            (root / "bin" / name).chmod(0o755)
+        (root / "step.sh").write_text(script, encoding="utf-8", newline="\n")
+        env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ.get("PATH", ""), STUB_DIR=str(root),
+                   FAILS=str(fails), GITHUB_PATH=str(root / "github_path"))
+        subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "step.sh"], cwd=root, env=env,
+                       capture_output=True, text=True, encoding="utf-8", timeout=120)
+
+        def lines(name):
+            path = root / name
+            return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+        calls = [("update" if "apt-get update" in line else "install" if "apt-get install" in line else "dpkg")
+                 for line in lines("sudo.log") if not line.startswith("tee")]
+        return calls, lines("sleep.log")
+
+
+def case_the_step_that_installs_sqlcmd_runs_dpkg_configure_before_each_retry_and_goes_on_when_it_fails(m):
+    """The step that installs sqlcmd, run under bash -e -o pipefail with a sudo that fails the first apt-get updates and every dpkg
+    call: a first try that works runs no dpkg and no sleep, a first try that fails runs dpkg --configure -a once and sleeps 20
+    seconds before the second try, and two failed tries run dpkg after each of them and not after the third (a dpkg that fails
+    does not stop the step, #123)."""
+    if os.name == "nt":
+        found = shutil.which("bash")
+        if found is None or "system32" in found.lower():
+            return []
+    elif shutil.which("bash") is None:
+        return ["bash is not on the PATH, so the step cannot be run"]
+    try:
+        script = step_script(workflow_text(), SQLCMD_STEP_NAME)
+    except ValueError as error:
+        return [str(error)]
+    scenarios = (
+        # (label, apt-get updates that fail, the calls wanted, the sleeps wanted)
+        ("the first try works", 0, ["update", "install"], []),
+        ("the first try fails", 1, ["update", "dpkg", "update", "install"], ["20"]),
+        ("two tries fail", 2, ["update", "dpkg", "update", "dpkg", "update", "install"], ["20", "20"]),
+        ("every try fails", 3, ["update", "dpkg", "update", "dpkg", "update"], ["20", "20"]),
+    )
+    problems = []
+    for label, fails, want_calls, want_sleeps in scenarios:
+        calls, sleeps = run_sqlcmd_step(script, fails)
+        problems += [f"{label}: calls {calls!r}, wanted {want_calls!r}"] if calls != want_calls else []
+        problems += [f"{label}: sleeps {sleeps!r}, wanted {want_sleeps!r}"] if sleeps != want_sleeps else []
+    return problems
 
 
 

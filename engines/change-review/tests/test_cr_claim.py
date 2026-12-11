@@ -127,6 +127,19 @@ def case_a_second_begin_from_the_same_run_is_held():
         return problems + is_exactly("calls", procedures(folder), ["begin_step", "begin_step"])
 
 
+def case_a_note_beside_a_claim_that_another_call_holds_is_held_and_not_finished():
+    """C51.2 of #123: a note that is there turns only `go` and `already_done` into already_noted. A claim that another call holds
+    (in_progress) is not this step's to finish, so it stays held and no finish_step is sent."""
+    with fake_ledger() as (folder, notes):
+        claim(notes)
+        put_note(notes)
+        out = claim(notes)
+        problems = is_exactly("answer", (out["status"], out["continue"], out["outcome"], out["decision"], out["attempts"]),
+                              ("ok", False, "held", "in_progress", 1))
+        problems += is_exactly("calls", procedures(folder), ["begin_step", "begin_step"])
+        return problems + is_exactly("the claim", [c["status"] for c in claims(folder).values()], ["started"])
+
+
 def case_a_finished_claim_with_no_note_here_is_already_reviewed():
     with fake_ledger() as (folder, notes):
         finish(claim(notes))
@@ -204,7 +217,18 @@ def finish_never_sent():
     return mock.patch.object(cr_claim.ledger_step, "effect_call", effect_call)
 
 
+def in_progress_read_as_go():
+    """A plant: a held claim is read as go, so a note that is there finishes the claim of another call."""
+    real = ledger_step.effect_call
+
+    def effect_call(doc, call, run_key, settings):
+        answer = real(doc, call, run_key, settings)
+        return {**answer, "decision": "go"} if answer.get("decision") == "in_progress" else answer
+    return mock.patch.object(cr_claim.ledger_step, "effect_call", effect_call)
+
+
 PLANTS = {
+    "in_progress_read_as_go": (in_progress_read_as_go, case_a_note_beside_a_claim_that_another_call_holds_is_held_and_not_finished),
     "claim_without_a_note_check": (claim_without_a_note_check, case_a_note_that_is_there_finishes_the_claim_and_is_already_noted),
     "held_goes_on": (held_goes_on, case_a_second_begin_from_the_same_run_is_held),
     "finish_never_sent": (finish_never_sent, case_a_note_that_is_there_finishes_the_claim_and_is_already_noted),

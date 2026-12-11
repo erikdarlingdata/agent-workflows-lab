@@ -63,6 +63,9 @@ def decodings(raw):
         run of bytes before UTF-16 text (a NUL run, one stray byte) moves the pairs by one.
     A decoding that gives the same text as an earlier one is dropped. Dropping a NUL or replacing a
     bad byte never adds or removes a newline, and each hit is numbered in the decoding that found it.
+    The UTF-8 and cp1252 readings of UTF-16 text take it one byte at a time, so a code unit that holds
+    a 0x0A byte in either half (U+0A00 to U+0AFF, or U+xx0A) counts as an extra line, and a 0x0D byte
+    does too in a named file. One name can then print at two line numbers, and the right one is always among them.
     """
     stripped = raw.replace(b"\0", b"")
     texts = [
