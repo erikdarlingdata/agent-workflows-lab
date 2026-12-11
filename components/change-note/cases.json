@@ -326,6 +326,26 @@
     "edit": {"investigation.result.summary": "  \n "},
     "expect": {"status": "ok", "kept": false, "contains": ["No explanation was written: the agent step gave no answer."], "absent": ["Proposed fix"], "explanation_text": "No explanation was written: the agent step gave no answer."}
   },
+  "a-result-with-no-summary-key-and-status-error-is-no-answer": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.status": "error", "investigation.result": {}, "number_check": null},
+    "expect": {"status": "ok", "kept": false, "contains": ["No explanation was written: the agent step gave no answer."], "absent": ["did not finish", "Proposed fix"], "explanation_text": "No explanation was written: the agent step gave no answer."}
+  },
+  "a-blank-summary-with-the-status-bogus-is-no-answer": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.status": "bogus", "investigation.result.summary": " ", "number_check": null},
+    "expect": {"status": "ok", "kept": false, "contains": ["No explanation was written: the agent step gave no answer."], "absent": ["did not finish", "Proposed fix"], "explanation_text": "No explanation was written: the agent step gave no answer."}
+  },
+  "a-blank-summary-with-the-status-null-is-no-answer": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.status": null, "investigation.result.summary": " ", "number_check": null},
+    "expect": {"status": "ok", "kept": false, "contains": ["No explanation was written: the agent step gave no answer."], "absent": ["did not finish", "Proposed fix"], "explanation_text": "No explanation was written: the agent step gave no answer."}
+  },
+  "a-blank-summary-with-the-status-5-is-no-answer": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation.status": 5, "investigation.result.summary": " ", "number_check": null},
+    "expect": {"status": "ok", "kept": false, "contains": ["No explanation was written: the agent step gave no answer."], "absent": ["did not finish", "Proposed fix"], "explanation_text": "No explanation was written: the agent step gave no answer."}
+  },
   "a-negative-zero-median-is-shown-as-0": {
     "base": "regression-note-keeps-the-agent-text",
     "edit": {"verdict.per_metric.0.medians.baseline": -0.0},
@@ -356,8 +376,9 @@
   "a-previous-capture-in-year-1-comes-first-with-a-four-digit-year": {
     "base": "regression-note-keeps-the-agent-text",
     "edit": {"set.rows": [{"configuration_name": "cost threshold for parallelism", "old_value_in_use": 50, "new_value_in_use": 5, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "2026-03-10T02:00:00"},
-                          {"configuration_name": "max degree of parallelism", "old_value_in_use": 0, "new_value_in_use": 4, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "0001-01-01T00:00:00"}]},
-    "expect": {"status": "ok", "kept": true, "contains": ["Previous capture (P): 0001-01-01T00:00:00Z, 2026-03-10T02:00:00Z\n"]}
+                          {"configuration_name": "max degree of parallelism", "old_value_in_use": 0, "new_value_in_use": 4, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "0001-01-01T00:00:00"},
+                          {"configuration_name": "min server memory (MB)", "old_value_in_use": 0, "new_value_in_use": 1024, "requires_restart": "No", "is_dynamic": "Yes", "previous_capture_time": "x"}]},
+    "expect": {"status": "ok", "kept": true, "contains": ["Previous capture (P): 0001-01-01T00:00:00Z, 2026-03-10T02:00:00Z, x\n"]}
   },
   "a-blank-summary-with-status-error-names-the-error-and-the-unread-parts": {
     "base": "regression-note-keeps-the-agent-text",

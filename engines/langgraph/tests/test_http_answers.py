@@ -531,7 +531,10 @@ PLANTS = [
      [('(answer.get("outcome") == TOO_LARGE and not isinstance(answer.get("output"), dict))', "False")], "wait-size"),
     ("every check with no output read as no check",
      [('(answer.get("refused") == TOO_LARGE\n', '(not isinstance(answer.get("output"), dict)\n')], "wait-size"),
-    ("the 413 whose body was cut carries no refused", [('**({"refused": TOO_LARGE} if e.code == 413 else {}),', "")],
+    # #123 C99.1: the check is sent with authorization None (the stub of wait-answer-signed refuses it)
+    ("the check sent with no authorization", [('c = step(check, {"authorization": answer.get("authorization"),',
+                                                'c = step(check, {"authorization": None,')], "wait-size"),
+    ("the 413 whose body was cut carries no refused",[('**({"refused": TOO_LARGE} if e.code == 413 else {}),', "")],
      "wait-size"),
     ("every answer whose body was cut carries refused",
      [('{"refused": TOO_LARGE} if e.code == 413 else {}', '{"refused": TOO_LARGE}')], "wait-size"),
@@ -757,7 +760,11 @@ def wait_size_cases(m, cut):
 
     def step_signed(step_name, body, tries=1):
         seen.append((step_name, body))
-        return SIGNED_CHECK if step_name == CHECK else DECIDE_ANSWER
+        # #123 C99.1: the stub refuses a check that is sent with no authorization, as the real check does, so a call that drops the
+        # header gets a refused answer and decide never gets the signed one
+        if step_name == CHECK:
+            return SIGNED_CHECK if body.get("authorization") == "Bearer a.b.c" else REFUSED_CHECK
+        return DECIDE_ANSWER
 
     try:
         wait, checked, decide = m.approval_nodes(step_signed, "http://127.0.0.1:9/approve/t243")
@@ -773,7 +780,8 @@ def wait_size_cases(m, cut):
         final = app.invoke(Command(resume={"authorization": "Bearer a.b.c", "body": None}), config)
         decides = [b for n, b in seen if n == DECIDE]
         d = decides[0] if decides else {}
-        ok = (len(decides) == 1 and d.get("authorization") == "Bearer a.b.c"
+        ok = ([b.get("authorization") for n, b in seen if n == CHECK] == ["Bearer a.b.c"]
+              and len(decides) == 1 and d.get("authorization") == "Bearer a.b.c"
               and d.get("jwt_payload") == SIGNED_CHECK["output"]["jwt_payload"]
               and d.get("wait_ran_out") is False and final.get("decide") == DECIDE_ANSWER)
         results["wait-answer-signed"] = (ok, f"decides={len(decides)} authorization={d.get('authorization')!r} "

@@ -480,6 +480,16 @@ class CallArguments(unittest.TestCase):
                 got = json.loads(got)
                 self.assertEqual((got["status"], got["hints"]), ("invalid", {"parameter": key}))
                 self.assertEqual(got["message"], f"Argument '{key}' for tool '{tool}' {says}{end}")
+        with self.subTest(case="a null or text for a boolean is refused"):
+            # full_text of get_query_store_regressions is the one boolean of tools.json, and Lite refuses a null and the text
+            # "true" for it (PR 303 review, L2).
+            regressions = "get_query_store_regressions"
+            for bad, says in ((None, "takes true or false, and cannot be null, and the call sent null."),
+                              ("true", 'takes true or false, and the call sent "true".')):
+                got, is_error = lite.call(regressions, {**window, "server_name": "lab-b", "full_text": bad})
+                self.assertTrue(is_error)
+                self.assertIn(f"Argument 'full_text' for tool '{regressions}' {says}", json.loads(got)["message"])
+            self.assertFalse(lite.call(regressions, {**window, "server_name": "lab-b", "full_text": True})[1])
         with self.subTest(case="a long value is cut at 40 characters, as Lite cuts it"):
             got, is_error = lite.call(tool, {**call, "server_name": ["x" * 60]})
             self.assertTrue(is_error)
@@ -507,6 +517,16 @@ class CallArguments(unittest.TestCase):
         with self.subTest(case="a null is read by an int? parameter, as no width"):
             call = {**window, "server_name": "lab-a", "wait_type": "SOS_SCHEDULER_YIELD"}
             self.assertEqual(lite.call(TREND, {**call, "bucket_minutes": None}), lite.call(TREND, call))
+
+    def test_get_object_locking_has_no_window_as_in_lite(self):
+        """Lite's get_object_locking reads the latest daily snapshot and declares server_name, limit and database_name, so it has
+        no hours_back or as_of to judge against the window of the night. tools.json listed both, and a call with another
+        hours_back got the window error (PR 303 review, L4)."""
+        lite, window = self.lite(MANY), self.window(MANY)
+        tool = "get_object_locking"
+        plain = lite.call(tool, {"server_name": "lab-b"})
+        self.assertFalse(plain[1])
+        self.assertEqual(lite.call(tool, {"server_name": "lab-b", "hours_back": window["hours_back"] + 1}), plain)
 
     def test_a_call_with_no_hours_back_or_one_hour_off_is_another_window_and_a_width_next_to_the_hour_is_not_the_hour(self):
         """The duration trend holds one window and one width. A missing hours_back, one hour less or one more, and a width of 59

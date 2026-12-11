@@ -308,7 +308,7 @@ def all_problems():
 # --- Planted defects ---------------------------------------------------------------------------------------------------
 
 ORIGINAL_WINDOW_START_TEXT = request.window_start_text
-ORIGINAL = {name:getattr(request, name) for name in ("pick", "to_finding", "parse_time", "cut_brief", "read_families")}
+ORIGINAL = {name: getattr(request, name) for name in ("pick", "to_finding", "parse_time", "cut_brief", "read_families")}
 
 
 def sorted_by(key, reverse=False):

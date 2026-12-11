@@ -3,7 +3,10 @@
 It runs the steps through the step runner's run_step in the order of R5: pick, claim, window, the collection logs, the gate, the
 investigation, the arguments of the report, the local report, then the submit inside the effect key `submit:<request_id>`, then
 finish_run. Every step is the real step except in the case to-gate-stops, where morning-check-lite-to-gate is the stand-in
-gate_stops.py (the real step stops only on an input that the window step never makes) (#123, C86.2). What the driver stands in for:
+gate_stops.py (the real step stops only on an input that the window step never makes) (#123, C86.2). In every case
+oncall-write-report and oncall-submit run through the wrappers write_report_to.py and submit_to.py (the real code, with the
+report folder of the case), and correct-tool-allowed runs a copy of the investigation component with the tool added.
+What the driver stands in for:
 
 * Lite is a replay of lab-incident-1 (engines/lite-replay), one fresh replay for each run.
 * The model is the recorded Claude CLI of lite-replay (model_wrapper.py), with the answer that the case writes.

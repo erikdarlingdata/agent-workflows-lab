@@ -116,6 +116,21 @@ def case_a_note_beside_a_finished_claim_is_already_noted_with_nothing_to_finish(
         return problems + is_exactly("calls", procedures(folder), ["begin_step", "finish_step", "begin_step"])
 
 
+def case_a_lone_md_or_a_lone_json_is_not_a_note_so_the_claim_goes_on_to_write_the_pair_again():
+    """C51.2 of #123 (L7 of the review of PR 195): a call that stopped between the two moves leaves one file. One file is no note, so the
+    claim answers go (a model call and the note step follow, which write the pair again) and finishes nothing."""
+    problems = []
+    for kept in ("md", "json"):
+        with fake_ledger() as (folder, notes):
+            put_note(notes)
+            (notes / cc.SERVER / f"{cc.KEY}.{'json' if kept == 'md' else 'md'}").unlink()
+            out = claim(notes)
+            problems += is_exactly(f"answer, only the .{kept}", (out["status"], out["continue"], out["outcome"], out["decision"]),
+                                   ("ok", True, None, "go"))
+            problems += is_exactly(f"calls, only the .{kept}", procedures(folder), ["begin_step"])
+    return problems
+
+
 def case_a_second_begin_from_the_same_run_is_held():
     """The ledger answers in_progress to a second begin_step of the same run and key, so the claim step answers held, the attempt stays
     1, and with no note there is nothing to finish."""
@@ -227,7 +242,18 @@ def in_progress_read_as_go():
     return mock.patch.object(cr_claim.ledger_step, "effect_call", effect_call)
 
 
+def claim_reads_the_json_alone():
+    """A plant: the claim looks for the .json only, as before C51.2."""
+    real = cr_claim.cr.note_paths
+
+    def note_paths(server, key, folder=None):
+        paths = real(server, key, folder)
+        return {**paths, "md": paths["json"]}
+    return mock.patch.object(cr_claim.cr, "note_paths", note_paths)
+
+
 PLANTS = {
+    "claim_reads_the_json_alone": (claim_reads_the_json_alone, case_a_lone_md_or_a_lone_json_is_not_a_note_so_the_claim_goes_on_to_write_the_pair_again),
     "in_progress_read_as_go": (in_progress_read_as_go, case_a_note_beside_a_claim_that_another_call_holds_is_held_and_not_finished),
     "claim_without_a_note_check": (claim_without_a_note_check, case_a_note_that_is_there_finishes_the_claim_and_is_already_noted),
     "held_goes_on": (held_goes_on, case_a_second_begin_from_the_same_run_is_held),
