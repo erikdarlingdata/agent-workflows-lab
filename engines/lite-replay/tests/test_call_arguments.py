@@ -241,15 +241,36 @@ class CallArguments(unittest.TestCase):
             got, _ = lite.call("get_object_locking", {"server_name": "lab-b", "database_name": "NoSuchDatabase"})
             self.assertIn("on lab-b at the latest snapshot", got["message"])
 
+    def test_the_holders_of_a_display_name_are_counted_over_the_enabled_servers_only_as_lite_counts_them(self):
+        """lab-a and lab-c both carry the display name Shared, and lab-c is not enabled, so lab-a is the one holder and its
+        name is the display name (PR 335 review, round 2). Were a disabled server counted, the name would be lab-a."""
+        with tempfile.TemporaryDirectory() as tmp:
+            nights = self.with_display_names(tmp, MANY, {"lab-a": "Shared", "lab-c": "Shared"}, disabled=("lab-c",))
+            lite = Running(self.replay_class(MANY, nights))
+            self.addCleanup(lite.close)
+            got, _ = lite.call("get_object_locking", {"server_name": "lab-a", "database_name": "NoSuchDatabase"})
+            self.assertIn("on Shared at the latest snapshot", got["message"])
+
+    def test_a_display_name_of_only_white_space_gives_the_storage_name_as_dotnets_is_null_or_white_space_does(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            nights = self.with_display_names(tmp, MANY, {"lab-b": "   "})
+            lite = Running(self.replay_class(MANY, nights))
+            self.addCleanup(lite.close)
+            got, _ = lite.call("get_object_locking", {"server_name": "lab-b", "database_name": "NoSuchDatabase"})
+            self.assertIn("on lab-b at the latest snapshot", got["message"])
+
     @staticmethod
-    def with_display_names(tmp, night, names):
-        """A nights folder under tmp holding a copy of `night` whose list_servers gives the servers of `names` that display name."""
+    def with_display_names(tmp, night, names, disabled=()):
+        """A nights folder under tmp holding a copy of `night` whose list_servers gives the servers of `names` that display name
+        and marks the servers of `disabled` as not enabled."""
         shutil.copytree(Path(lite_replay.NIGHTS) / night, Path(tmp) / "nights" / night)
         path = Path(tmp) / "nights" / night / "list_servers.json"
         doc = json.loads(path.read_text(encoding="utf-8"))
         for row in doc["_"]["servers"]:
             if row["server_name"] in names:
                 row["display_name"] = names[row["server_name"]]
+            if row["server_name"] in disabled:
+                row["enabled"] = False
         path.write_text(json.dumps(doc), encoding="utf-8")
         return str(Path(tmp) / "nights")
 
