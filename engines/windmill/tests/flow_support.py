@@ -178,8 +178,9 @@ def credential_problems(flow):
                 problems.append(f"{mid} reads a variable in {key}")
             # A read of a step result is no address, even when the step is named like a host name (the on-call flow has a
             # step named local, and ADDRESS takes a read of its result for a name under that top-level domain). That holds
-            # for a read in a JavaScript expression only: a static value, or a string in an expression, that holds a host
-            # named like such a read (results plus a top-level domain) is an address, and is found (#123, PR 279).
+            # for a read in a JavaScript expression only. A static value is searched whole. In an expression, a host named
+            # like such a read (results plus a top-level domain) is found when it stands directly after a quote, a slash, a
+            # dot, a word character or a hyphen, and is not found after a space or any other character (#123, PR 279).
             if isinstance(value, dict) and value.get("type") == "javascript":
                 text = READ_OF_RESULT.sub("", value.get("expr", ""))
             if ADDRESS.search(text):
@@ -189,7 +190,8 @@ def credential_problems(flow):
 
 # ---- what may be in the files of engines/windmill ----
 
-# A read of a step result in an expression: not inside a string (a quote before it), not a part of a longer name or path.
+# A read of a step result in an expression, to be taken out before ADDRESS looks. Directly after a quote, a slash, a dot, a word
+# character or a hyphen it is no read, so it stays and ADDRESS can find it. After a space or any other character it is taken out.
 READ_OF_RESULT = re.compile(r"(?<![\w.'\"`/-])results\.\w+")
 ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|localhost|https?://|\b[\w-]+\.(?:com|net|org|io|internal|local)\b", re.I)
 

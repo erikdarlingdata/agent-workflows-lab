@@ -6,9 +6,10 @@ Cases:
 - check_workflow.py reads a workflow file in UTF-8 with or without a BOM and in UTF-16 (PowerShell 5 writes that with a redirect),
   so push.py reads a file that it passed the same way: `push --workflow <file> --print` gives the flow, with no traceback;
 - a 200 answer that nests deeper than the JSON parser allows ends the push with one line, as a traceback would show the body;
-- credential_problems finds a host that is named like a read of a step result (results plus .internal) in a static input and in a
-  string of an expression, and still leaves a real read of a step result in an expression alone (the step named local of the
-  on-call flow).
+- credential_problems finds a host that is named like a read of a step result (results plus .internal) in a static input, and in an
+  expression when it stands directly after a single quote, a double quote, a backtick or a slash. It does not find it after a
+  space or other character (the read of a step result, such as the step named local of the on-call flow, is left alone);
+- a body that nests too deep gives an ApiError with no context of the RecursionError (as the `from None` in push.py makes it).
 Windmill is not started. Standard library only.
 """
 import copy
@@ -72,6 +73,18 @@ class DeepBody(unittest.TestCase):
         self.assertNotIn("[[[[", printed)
         self.assertEqual(len(server.seen), 1)
 
+    def test_the_error_of_a_body_that_nests_too_deep_has_no_context(self):
+        # The traceback of an ApiError that has the RecursionError as its context would print the frames of the parse.
+        server = FakeServer(lambda h, path, body: (200, b"[" * 100000 + b"]" * 100000, "application/json"))
+        self.addCleanup(server.close)
+        env = {"WINDMILL_URL": server.url, "WINDMILL_WORKSPACE": "lab", "WINDMILL_TOKEN": "test-token-never-printed"}
+        with mock.patch.dict(os.environ, {**NO_PROXY, **env}), mock.patch.object(PUSH.time, "sleep"):
+            with self.assertRaises(PUSH.ApiError) as raised:
+                PUSH.Api(server.url, "lab", "test-token-never-printed").call("GET", "/x")
+        self.assertIn("nests too deep", str(raised.exception))
+        self.assertIsNone(raised.exception.__context__)
+        self.assertIsNone(raised.exception.__cause__)
+
 
 class HostNamedLikeAResult(unittest.TestCase):
     def built(self):
@@ -83,9 +96,18 @@ class HostNamedLikeAResult(unittest.TestCase):
         static = self.built()
         module(static, "gate")["value"]["input_transforms"]["step"].update(value=HOST)
         self.assertEqual(len(credential_problems(static)), 1, credential_problems(static))
-        quoted = self.built()
-        set_expr(quoted, "list", "arguments", "({ url: '" + HOST + "' })")
-        self.assertEqual(len(credential_problems(quoted)), 1, credential_problems(quoted))
+        for case, before in (("a single quote", "'"), ("a double quote", '"'), ("a backtick", "`"), ("a slash", "/"), ("a dot", "."),
+                             ("a hyphen", "-"), ("a word character", "x")):
+            with self.subTest(case=case):
+                quoted = self.built()
+                set_expr(quoted, "list", "arguments", "({ url: [" + before + HOST + "] })")
+                self.assertEqual(len(credential_problems(quoted)), 1, credential_problems(quoted))
+        # After a space or another character the text is taken out as a read, the rule of READ_OF_RESULT as it is.
+        for case, before in (("a space", " "), ("an opening brace", "{"), ("an opening parenthesis", "(")):
+            with self.subTest(case=case):
+                unfound = self.built()
+                set_expr(unfound, "list", "arguments", "({ url: [" + before + HOST + "] })")
+                self.assertEqual(credential_problems(unfound), [])
         read = self.built()
         set_expr(read, "list", "arguments", "({ a: " + READ + ", b: `${" + HOST + "}` })")
         self.assertEqual(credential_problems(read), [])
