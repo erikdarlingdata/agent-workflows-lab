@@ -65,14 +65,15 @@ RESUME_LINK = re.compile(re.escape("http://127.0.0.1") + r":<port>/(?:api/w/[\w-
 # (step, ledger call or None, the body keys left out of both sides, the reason).
 FIXTURE_LINK = "http://127.0.0.1:<port>/langgraph/morning-check/resume/"  # and the thread of the case
 _FLOAT_RECORDS = ("Windmill: the JavaScript of the flow has one number type, so a whole number that python wrote as 3.0 is 3, and a body "
-                  "over P.LIMIT is kept as its digest, which differs by that form alone: the key that holds the records of the check "
-                  "input and the fix test answers (cost_usd of 0.0) is set aside (its answers are compared as they are)")
+                  "over P.LIMIT is kept as its digest, which differs by that form alone. No key is set aside: the flow's whole body is "
+                  "made a digest again with its cost_usd leaves as floats (FLOAT_KEYS) and compared to the fixture's digest whole, "
+                  "nested values included")
 WINDMILL_DIFFERENCES = {
-    "variants-input-floats": ("morning-check-variants-input", None, ("investigations",), _FLOAT_RECORDS),
-    "approvals-floats": ("morning-check-build-approvals", None, ("investigations",), _FLOAT_RECORDS),
-    "history-floats": ("morning-check-finding-history", None, ("investigations",), _FLOAT_RECORDS),
-    "write-floats": ("morning-check-write-report-with-ledger", None, ("investigations",), _FLOAT_RECORDS),
-    "fixes-records": ("morning-check-write-report", None, ("fix_tests",), _FLOAT_RECORDS),
+    "variants-input-floats": ("morning-check-variants-input", None, (), _FLOAT_RECORDS),
+    "approvals-floats": ("morning-check-build-approvals", None, (), _FLOAT_RECORDS),
+    "history-floats": ("morning-check-finding-history", None, (), _FLOAT_RECORDS),
+    "write-floats": ("morning-check-write-report-with-ledger", None, (), _FLOAT_RECORDS),
+    "fixes-records": ("morning-check-write-report", None, (), _FLOAT_RECORDS),
     "window-engine": ("morning-check-run-window", None, ("engine", "execution_id"),
                       "Windmill: engine is windmill and execution_id the id of the flow job (engine_run.py), where the hand "
                       "graph sends langgraph and the id of its thread"),
@@ -99,7 +100,8 @@ EXIT_DIFFERENCES = {
                                "ends with the wait suspended. The hand graph refuses an approval file over LISTEN_BODY_MAX and exits 1"),
 }
 # For the digest rule of the table: the keys whose whole numbers the fixture's body holds as floats (the name of a table entry to the keys).
-FLOAT_KEYS = {"check-input-number-form": ("cost_usd",)}
+FLOAT_KEYS = {"check-input-number-form": ("cost_usd",), "variants-input-floats": ("cost_usd",), "approvals-floats": ("cost_usd",),
+              "history-floats": ("cost_usd",), "write-floats": ("cost_usd",), "fixes-records": ("cost_usd",)}
 # A text that holds a number of a zero fraction, in the files the steps write from a body (the same JavaScript number type): the key
 # that the line names and its number, not preceded or followed by a digit or a dot.
 FLOAT_TEXT = re.compile(r"\b(duration_vs_original )(\d+)\.0(?![\d.])")
