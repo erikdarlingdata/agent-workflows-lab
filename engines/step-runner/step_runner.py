@@ -293,6 +293,20 @@ def _kill_tree(proc):
     proc.kill()
 
 
+def _write_body(pipe, body):
+    """Writes the body to the stdin pipe of a step and closes it (#338, Windows). A step that has exited or been killed breaks
+    the pipe, which is the normal end here, not an error."""
+    try:
+        pipe.write(body)
+    except OSError:  # BrokenPipeError is one
+        pass
+    finally:
+        try:
+            pipe.close()
+        except OSError:
+            pass
+
+
 def run_step(step, name, body, root, live=None, config_path=None):
     """Runs one step. Returns (http_status, response dict). live is the LiveProcs that holds the running step. config_path is
     the config file of the runner, which the step gets in the environment variable STEP_RUNNER_CONFIG."""
@@ -327,9 +341,20 @@ def run_step(step, name, body, root, live=None, config_path=None):
                      "error": f"step {name} cannot start: {e.__class__.__name__}: {e}"}
     if live is not None:
         live.add(proc)
+    writer = None
+    to_send = body
+    if os.name == "nt":
+        # #338: on Windows communicate() writes the whole body with a blocking write before it applies the timeout, so a step
+        # that never reads a body over the pipe's buffer was never killed at its limit. A thread writes the body and closes
+        # the pipe. proc.stdin is cleared so that communicate neither writes nor closes the pipe that the thread owns, and its
+        # readers and its timeout work as they do elsewhere. The kill breaks the pipe, which ends the thread.
+        writer = threading.Thread(target=_write_body, args=(proc.stdin, body), daemon=True)
+        proc.stdin = None
+        to_send = None
+        writer.start()
     try:
         try:
-            out, err = proc.communicate(body, timeout=min(step["timeout_seconds"], MAX_WAIT_SECONDS))
+            out, err = proc.communicate(to_send, timeout=min(step["timeout_seconds"], MAX_WAIT_SECONDS))
         except subprocess.TimeoutExpired:
             _kill_tree(proc)
             try:
@@ -341,6 +366,8 @@ def run_step(step, name, body, root, live=None, config_path=None):
     finally:
         if live is not None:
             live.discard(proc)
+        if writer is not None:
+            writer.join(timeout=1)  # it ends once the pipe breaks or the body is written
     output = _parse(out)
     status, cont, reason = top_level(proc.returncode, output)
     if (isinstance(output, dict) and output.get("continue") is True
