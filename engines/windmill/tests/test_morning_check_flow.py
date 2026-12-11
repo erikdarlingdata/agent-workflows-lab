@@ -87,9 +87,10 @@ def is_flow_test_file(path):
 
 # The shared fixture of the list_servers text (#7) holds generated texts, each with the test token in upper case or in a form of
 # it beside letters and digits, so a run of 32 letters and digits in both cases is in it by construction. The token is a test
-# value (LIST_TOKEN), not a key. The key-like scan still runs on the file, on each line with the token and its forms taken out
-# (token_free), so a key-shaped text that a later `--print` or an edit adds to the fixture is found. The addresses and the
-# hex-run checks apply to the whole line.
+# value (LIST_TOKEN), not a key. The key-like scan still runs on the file, twice on each line: once with the token and its forms
+# taken out (token_free), and once with each form cut to its edges (token_edges, for a key that shares characters with the
+# token where they meet). So a key-shaped text that a later `--print` or an edit adds to the fixture is found. The addresses
+# and the hex-run checks apply to the whole line.
 TOKEN_FORM_FILES = {"list_servers_parity.json"}
 
 
@@ -114,31 +115,72 @@ def token_free(line):
 TOKEN_EDGE = 5  # how many characters of a token form stay beside it in the second scan (#137)
 
 
+def edge_dashes(piece):
+    return re.sub(r"[A-Za-z0-9+_=-]", "-", piece)
+
+
+def edges_of(m):
+    """What the second scan leaves of one token form: its first and last TOKEN_EDGE characters as dashes, with a space between
+    them. Each piece comes with the index in the line of its first character, None for the space."""
+    form = m.group()
+    return [(edge_dashes(form[:TOKEN_EDGE]), m.start()), (" ", None), (edge_dashes(form[-TOKEN_EDGE:]), m.end() - TOKEN_EDGE)]
+
+
+def rewrite_token_forms(line, replace):
+    """The line with each token form swapped for the pieces replace(match) gives, and for each character of the result the
+    index of the character it came from in the line (-1 for one the swap added)."""
+    text, origin, at = [], [], 0
+    for m in TOKEN_FORMS.finditer(line):
+        text.append(line[at:m.start()])
+        origin.extend(range(at, m.start()))
+        for piece, start in replace(m):
+            text.append(piece)
+            origin.extend(range(start, start + len(piece)) if start is not None else [-1] * len(piece))
+        at = m.end()
+    text.append(line[at:])
+    origin.extend(range(at, len(line)))
+    return "".join(text), origin
+
+
 def token_edges(line):
     """The line with each token form cut to its first and last TOKEN_EDGE characters and a space between them. A key that
     shares 1 to 5 characters with the token where they meet (it starts with the last k characters of the token, or ends with its
     first k) loses those characters when the whole form is taken out, falls under the 32 floor, and is not found by token_free
     (#137). The edges keep the length of those characters, as dashes: a dash is a key character with no case and no digit, so
     the token adds nothing to the case and digit check of the text beside it (a run of x after the token in the fixture is no
-    key). The space keeps the token itself from joining the text on either side into one run."""
-    def edge(piece):
-        return re.sub(r"[A-Za-z0-9+_=-]", "-", piece)
-    return TOKEN_FORMS.sub(lambda m: edge(m.group()[:TOKEN_EDGE]) + " " + edge(m.group()[-TOKEN_EDGE:]), line)
+    key). The space keeps the token itself from joining the text on either side into one run. A run of 27 to 31 key characters
+    with both cases and a digit, right beside a form, reaches 32 with the dashes: it is a problem, and its text starts (or
+    ends) with them."""
+    return rewrite_token_forms(line, edges_of)[0]
 
 
 LONG_TOKEN = re.compile(r"[A-Za-z0-9+_=-]{32,}")
 
 
+def is_key_like(text):
+    return bool(re.search(r"[a-z]", text) and re.search(r"[A-Z]", text) and re.search(r"\d", text))
+
+
 def key_like_texts(text):
     """The runs of 32 or more key characters in the text that have both cases and a digit."""
-    return [t for t in LONG_TOKEN.findall(text) if re.search(r"[a-z]", t) and re.search(r"[A-Z]", t) and re.search(r"\d", t)]
+    return [t for t in LONG_TOKEN.findall(text) if is_key_like(t)]
+
+
+def key_like_spans(line, replace):
+    """Each key-like text of the line after the swap, with the first and last index of the line that it covers."""
+    text, origin = rewrite_token_forms(line, replace)
+    return [(m.group(), origin[m.start()], origin[m.end() - 1]) for m in LONG_TOKEN.finditer(text) if is_key_like(m.group())]
 
 
 def key_like_texts_beside_token(line):
     """The key-like texts of a line of a token-form file, found by either scan: the line with the token forms taken out, and
-    the line with each form cut to its edges. A hit of the second scan that holds a hit of the first is the same text."""
-    first = key_like_texts(token_free(line))
-    return first + [t for t in key_like_texts(token_edges(line)) if not any(f in t for f in first)]
+    the line with each form cut to its edges. A key that touches a token form is in both scans, as texts of different
+    lengths (the first holds the characters after the form, the second holds the dashes), so a hit of the second scan is
+    dropped when the part of the line it covers overlaps a hit of the first (#123). Two keys with only a token form between
+    them are one run in the first scan and are one text."""
+    first = key_like_spans(line, lambda m: [])
+    second = key_like_spans(line, edges_of)
+    return [t for t, _, _ in first] + [t for t, s, e in second if not any(s <= fe and fs <= e for _, fs, fe in first)]
 
 
 HEX_RUN = re.compile(r"\b[0-9A-Fa-f]{32,}\b")
@@ -413,6 +455,48 @@ class Plants(unittest.TestCase):
             alone.write_text('{"text":"' + LIST_TOKEN + '"}\n{"text":"' + LIST_TOKEN.upper() + '"}\n', encoding="utf-8")
             with mock.patch.object(sys.modules[__name__], "ROOT", Path(folder)):
                 self.assertEqual(file_problems([alone]), [])
+
+    def lines_found(self, text):
+        fixture = HERE / "list_servers_parity.json"
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / fixture.name
+            copy.write_text('{"text":"' + text + '"}\n', encoding="utf-8")
+            with mock.patch.object(sys.modules[__name__], "ROOT", Path(folder)):
+                return file_problems([copy])
+
+    def test_a_key_that_touches_a_token_is_reported_once(self):
+        # #123 (310 review): the first scan holds the key and the characters after the token, the second holds the key and the
+        # dashes of the token's edge. Those texts differ, and a substring test took them for two keys.
+        key = ("Zq9" * 12)[:32]
+        for name, text, count in (
+            ("a key, the token, then 3 characters", key + LIST_TOKEN + "abc", 1),
+            ("3 characters, the token, then a key", "abc" + LIST_TOKEN + key, 1),
+            ("two keys with only the token between them", key + LIST_TOKEN + key, 1),
+            ("two keys with a space each side of the token", key + " " + LIST_TOKEN + " " + key, 2),
+        ):
+            with self.subTest(planted=name):
+                self.assertEqual(len(self.lines_found(text)), count, self.lines_found(text))
+
+    def test_the_edge_of_the_token_is_five_characters_and_a_space(self):
+        # #123 (310 review): TOKEN_EDGE 6 and an edge with no space between its two pieces each pass the cases above.
+        run26, run27 = ("Zq9" * 9)[:26], ("Zq9" * 9)[:27]
+        small = ("Zq9" * 4)[:12]
+        # The edge is dashes, so it adds no case and no digit to the run beside it: 28 characters with no lower case, or with no
+        # digit, stay no key with the 5 characters of the edge (an edge of x or of kept digits, or an edge of 19, makes them one).
+        no_lower, no_digit = "Z9" * 14, "Zq" * 14
+        for name, text, count in (
+            ("28 characters with no lower case after the token", LIST_TOKEN + no_lower, 0),
+            ("28 characters with no lower case before the token", no_lower + LIST_TOKEN, 0),
+            ("28 characters with no digit after the token", LIST_TOKEN + no_digit, 0),
+            ("28 characters with no digit before the token", no_digit + LIST_TOKEN, 0),
+            ("26 key characters after the token: 31 with the edge", LIST_TOKEN + run26, 0),
+            ("26 key characters before the token: 31 with the edge", run26 + LIST_TOKEN, 0),
+            ("27 key characters after the token: 32 with the edge", LIST_TOKEN + run27, 1),
+            ("27 key characters before the token: 32 with the edge", run27 + LIST_TOKEN, 1),
+            ("12 key characters on each side of the token: the space keeps them apart", small + LIST_TOKEN + small, 0),
+        ):
+            with self.subTest(planted=name):
+                self.assertEqual(len(self.lines_found(text)), count, self.lines_found(text))
 
 
 # (what is wrong with the plants files, the numbers in their names, the count of parts): each must be named by plant_part_problems.

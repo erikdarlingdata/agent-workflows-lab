@@ -607,7 +607,7 @@ class RowCases(unittest.TestCase):
 
     def test_plant_a_body_changed_in_each_row_fails(self):
         # #276: every row of the night, one at a time, with its own body changed and its whole body left as it was. Listed rows read the
-        # whole body, so without the check of a row's body against its whole body 60 of the 224 such plants passed.
+        # whole body, so without the check of a row's body against its whole body 7 of the 118 rows of the night passed.
         rows, fixture = self.night()
         passed = []
         for n, r in enumerate(rows):
