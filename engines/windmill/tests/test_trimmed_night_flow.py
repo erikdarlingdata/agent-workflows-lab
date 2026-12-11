@@ -82,7 +82,11 @@ class TrimmedNightCases(unittest.TestCase):
     def test_the_night_ran_through_the_flow_and_each_of_the_four_steps_ran_once(self):
         self.assertEqual(R.ran_problems(self.windmill), [])
         for name in T.FOUR:
-            self.assertEqual((len(self.wm_bodies[name]), len(self.int_bodies[name])), (1, 1), name)
+            # the step names of both runs are in the message: a run that stopped early (a step the runner timed out, a runner that
+            # did not answer) shows which step was the last, where the counts alone do not
+            ran = {side: [r["step"] for r in case["_whole"] if r["kind"] == "step"][-3:] for side, case in
+                   (("windmill", self.windmill), ("interpreter", self.interpreter))}
+            self.assertEqual((len(self.wm_bodies[name]), len(self.int_bodies[name])), (1, 1), f"{name}: the last steps of each run were {ran}")
 
     def test_each_of_the_four_bodies_of_the_flow_is_the_body_of_the_interpreter(self):
         for name in T.FOUR:
