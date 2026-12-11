@@ -1,0 +1,120 @@
+{
+  "description": "The basic form has no dashes or colons. Python 3.11 reads it and 3.10 does not, and check_input leaves it out (#123, PR 139).",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "11111111-2222-3333-4444-555555555555",
+      "claim_id": "66666666-7777-8888-9999-000000000000",
+      "lease_until": "2026-01-01T10:15:00Z",
+      "claim_count": 1,
+      "brief_format": 1,
+      "report_formats": [
+        1
+      ],
+      "brief": {
+        "composed_at": "2026-01-01T10:00:00Z",
+        "request": {
+          "server": "test-server"
+        }
+      }
+    },
+    "gate": {
+      "status": "ok",
+      "continue": true,
+      "result": "collection healthy",
+      "sources": [],
+      "unexpected_sources": [],
+      "messages": []
+    },
+    "investigation": {
+      "status": "ok",
+      "continue": true,
+      "result": {
+        "finding_id": "f1",
+        "server": "test-server",
+        "window_start": "2026-01-01T09:00:00Z",
+        "window_end": "2026-01-01T10:00:00Z",
+        "status": "ok",
+        "verdict": "real",
+        "summary": "There were 3 blocked process reports in the hour. The longest wait was 42 seconds.",
+        "evidence": [
+          {
+            "tool": "get_blocked_process_reports",
+            "field": "wait_seconds",
+            "value": 12
+          },
+          {
+            "tool": "get_blocking_stats",
+            "field": "max_wait_seconds",
+            "value": 42
+          }
+        ]
+      },
+      "cost_usd": 0.1,
+      "duration_ms": 1000,
+      "num_turns": 3,
+      "model": "test-model",
+      "tool_data_truncated": false,
+      "number_check_input": {
+        "data": {
+          "tool_results": []
+        },
+        "report": "There were 3 blocked process reports in the hour. The longest wait was 42 seconds.",
+        "allow": [],
+        "numbers_required": true
+      },
+      "tool_data": [
+        {
+          "tool": "get_blocked_process_reports",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "2026-01-01T10:00:00Z"
+          },
+          "result": {
+            "reports_returned": 3,
+            "reports": [
+              {
+                "id": 1,
+                "detail": {
+                  "wait_seconds": 12
+                }
+              }
+            ]
+          },
+          "is_error": false
+        },
+        {
+          "tool": "get_blocking_stats",
+          "input": {
+            "server_name": "test-server",
+            "hours_back": 1,
+            "as_of": "20260101T100000Z"
+          },
+          "result": {
+            "max_wait_seconds": 42,
+            "sessions": 2
+          },
+          "is_error": false
+        }
+      ],
+      "messages": []
+    },
+    "number_check": {
+      "status": "ok",
+      "continue": true,
+      "checked": 2,
+      "unsupported": [],
+      "messages": []
+    }
+  },
+  "expect": {
+    "verdict": "needs_person",
+    "agent_text": false,
+    "status": "ok",
+    "continue": true,
+    "reasons_contain": [
+      "cited value(s)"
+    ]
+  }
+}
