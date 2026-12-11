@@ -12,9 +12,9 @@ that module and runs its run_case with the Windmill flow in the place of the gra
 Each case is compared with the same case of workflows/tests/morning-check.parity.json by GW19 (#148): the rows of each server in call
 order, the run-level calls (the ledger calls, the server list, the findings build, the report) in the fixture's order, the order across
 servers free; the ledger calls as {call, status}, and run_status by ledger_step.pick_run_status from the stop and the report, as the
-interpreter point compares them; and the files the real steps wrote. A row body that differs by a detail that the interpreter has too
-(PR 201's differences) is in INTERPRETER_DIFFERENCES of that module, and one that differs by a detail of Windmill is in
-WINDMILL_DIFFERENCES here, each with its reason, and so is an exit code of a process in EXIT_DIFFERENCES. A plant for each rule of
+interpreter point compares them; and the files the real steps wrote. The fixture is the interpreter's own run of the same file, so a
+row body that differs by a detail of Windmill is in WINDMILL_DIFFERENCES here, each with its reason, and so is an exit code of a
+process in EXIT_DIFFERENCES. A plant for each rule of
 the comparison must fail it. In the two size cases decide must get the check of the refused answer. Also compared: the walk of
 each case ran the flow's own scripts (a case that run_case started another way fails), every ledger call carries the flow job's run
 key, and the stop of finish_run is the stop of the fixture's rows. Numbers are read by value (1 is 1.0), and text as written.
@@ -61,7 +61,7 @@ FLOW_JOB = "wmtestflow"
 # there) and the resume link of the wait. They are one word on both sides.
 RESUME_LINK = re.compile(re.escape("http://127.0.0.1") + r":<port>/(?:api/w/[\w-]+/jobs_u/flow/resume_suspended|langgraph/morning-check/resume)/[\w-]+")
 
-# The row bodies that differ from the fixture because of what Windmill is, by name, in the form of INTERPRETER_DIFFERENCES:
+# The row bodies that differ from the fixture because of what Windmill is, by name:
 # (step, ledger call or None, the body keys left out of both sides, the reason).
 FIXTURE_LINK = "http://127.0.0.1:<port>/langgraph/morning-check/resume/"  # and the thread of the case
 WINDMILL_DIFFERENCES = {
@@ -95,7 +95,7 @@ FLOAT_KEYS = {"check-input-number-form": ("cost_usd",)}
 # A text that holds a number of a zero fraction, in the files the steps write from a body (the same JavaScript number type): the key
 # that the line names and its number, not preceded or followed by a digit or a dot.
 FLOAT_TEXT = re.compile(r"\b(duration_vs_original )(\d+)\.0(?![\d.])")
-DIFFERENCES = {**P.INTERPRETER_DIFFERENCES, **WINDMILL_DIFFERENCES}
+DIFFERENCES = dict(WINDMILL_DIFFERENCES)
 
 
 class Suspended(Exception):

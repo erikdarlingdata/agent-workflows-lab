@@ -52,18 +52,17 @@ FIXTURE = json.loads(twp.FIXTURE.read_text(encoding="utf-8"))
 MARKER = "n8n-offline"
 START = "Run by webhook"
 
-# The row bodies of the export that differ from the fixture because of an n8n detail, by name, in the shape of
-# twp.INTERPRETER_DIFFERENCES: (step, ledger call or None, the body keys left out of both sides, the reason). The export is made from
-# the same file as the interpreter's run, so PR 201's differences hold here too.
+# The row bodies of the export that differ from the fixture because of an n8n detail, by name: (step, ledger call or None, the body
+# keys left out of both sides, the reason). The fixture is the interpreter's own run of the same file, so the export differs from
+# it only by what n8n is.
 N8N_DIFFERENCES = {
-    **twp.INTERPRETER_DIFFERENCES,
     "check-input-numbers": ("morning-check-check-input", None, (),
                             "JS writes a whole number that python wrote as 3.0 as 3, so the body of the export is 2 bytes shorter than "
                             "the hand graph's and its digest differs: its answer is compared as it is, and its body by check_input_problems "
                             "(the digest has no scalars to compare, so the export's whole body is read)"),
     "window-trigger": ("morning-check-run-window", None, ("trigger", "engine"),
-                       "the run is by webhook, so trigger is webhook as the hand graph defaults it, and the body names the engine "
-                       "(n8n here, langgraph in the fixture)"),
+                       "the run is by webhook, so trigger is webhook where the fixture's run gives none, and the body names the "
+                       "engine (n8n here, langgraph in the fixture)"),
 }
 
 
@@ -444,8 +443,7 @@ class GeneratedParity(unittest.TestCase):
 
     def test_each_listed_difference_names_a_row_of_a_case_of_the_export(self):
         rows = [r for c in run_cases().values() for r in c["rows"]]
-        added = {n: d for n, d in N8N_DIFFERENCES.items() if d != twp.INTERPRETER_DIFFERENCES.get(n)}
-        stale = [n for n, (step, call, _keys, _why) in added.items()
+        stale = [n for n, (step, call, _keys, _why) in N8N_DIFFERENCES.items()
                  if not any((twp.LEDGER_NAME if r["step"] in twp.LEDGER_STEPS else r["step"]) == step
                             and (call is None or twp.field(r.get("body"), "call") == call) for r in rows)]
         self.assertEqual(stale, [])
@@ -481,7 +479,7 @@ class TrimmedNight(unittest.TestCase):
             else:
                 twp.subprocess, twp.graph_args, twp.LEDGER_KEY = Shim(), graph_args, NORMAL_KEY
                 EXPORT = generate.generate(json.loads(copy_file.read_text(encoding="utf-8")))
-            case = twp.run_case(twp.NIGHT, None, None, interpreted=interpreted)
+            case = twp.run_case(twp.NIGHT, None, None)
         finally:
             twp.subprocess, twp.graph_args, twp.LEDGER_KEY, twp.WORKFLOW_FILE, EXPORT = saved
             for run in RUNS.values():

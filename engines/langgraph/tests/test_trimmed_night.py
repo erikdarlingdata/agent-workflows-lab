@@ -8,6 +8,8 @@ the stand-ins), four times, and prints one FLAG line for each point. It exits 1 
   [...tool_data and the check input...]} runs to its write, and in the bodies of those four steps no record of `investigations`
   holds tool_data or number_check_input and each record of `servers` in history and write holds only srv and gate (the whole
   file's records hold both and more);
+- trimmed-night-build-size: build's body on the night is under BUILD_MAX bytes with the shipped file, and over it with the file
+  as it was before the trim (whole records and the `logs` input);
 - trimmed-night-sizes: each of the four bodies of the copy is smaller than the file's own, and history and write (which hold
   `servers`) are under a quarter of it.
 The shipped file has these trimmed forms itself (#276), so the run "of the whole file" is on whole_copy: the shipped file with the
@@ -38,6 +40,8 @@ import lite_replay  # noqa: E402
 VARIANTS, APPROVALS = "morning-check-variants-input", "morning-check-build-approvals"
 HISTORY, WRITE = "morning-check-finding-history", "morning-check-write-report-with-ledger"
 FOUR = (VARIANTS, APPROVALS, HISTORY, WRITE)
+BUILD = "morning-check-build-findings"
+BUILD_MAX = 20000  # bytes: build's body on lab-night-1 is under 17 thousand with the shipped file, 239 thousand without its trims (#276)
 SERVERS_TRIM = {"path": "servers", "keep": ["srv", "gate"]}
 INVESTIGATIONS_TRIM = {"path": "investigations",
                        "drop": ["investigation.output.tool_data", "check_input.output.number_check_input", "f.data",
@@ -199,6 +203,11 @@ def main():
     # the sizes: each trimmed body is under the whole one, and history and write (which hold `servers`) by a wide margin
     smaller = all(st[n][0] < sw[n][0] for n in FOUR) and all(st[n][0] * 4 < sw[n][0] for n in (HISTORY, WRITE))
     ok &= flag("trimmed-night-sizes", smaller, f"bytes trimmed {st} whole {sw}")
+    # the build's body (the shipped file gives it only the part of each server record that it reads, and no `logs` input): on this
+    # night it is a little under 17 thousand bytes, and the file as it was before gave it the whole records and the logs, 239 thousand
+    build_t, build_w = [size(b) for b in bodies(cs_t, BUILD)], [size(b) for b in bodies(cs_w, BUILD)]
+    ok &= flag("trimmed-night-build-size", len(build_t) == 1 and len(build_w) == 1 and build_t[0] < BUILD_MAX < build_w[0],
+               f"build body bytes {build_t} under {BUILD_MAX}, the file before the trim {build_w}")
     return 0 if ok else 1
 
 
