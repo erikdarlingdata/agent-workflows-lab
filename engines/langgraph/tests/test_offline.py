@@ -68,6 +68,7 @@ class DropProxy:
 
     def __init__(self, target):
         self.target, self.drops, self.seen = target, {}, {}
+        self.reroute = {}  # step name -> the port of another runner that gets that step's calls (refused_build_case)
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(16)
@@ -93,10 +94,11 @@ class DropProxy:
             self.drops[step] -= 1
             conn.close()
             return
-        up = socket.create_connection(("127.0.0.1", self.target))
+        target = self.reroute.get(step, self.target)
+        up = socket.create_connection(("127.0.0.1", target))
         head, _, rest = data.partition(b"\r\n\r\n")
         # The runner answers only calls whose Host is its own address.
-        up.sendall(head.replace(f"127.0.0.1:{self.port}".encode(), f"127.0.0.1:{self.target}".encode()) + b"\r\n\r\n" + rest)
+        up.sendall(head.replace(f"127.0.0.1:{self.port}".encode(), f"127.0.0.1:{target}".encode()) + b"\r\n\r\n" + rest)
 
         def pipe(a, b):
             try:
@@ -651,10 +653,13 @@ def first_run_case(results):
 REFUSED_NIGHT = ("nightf", "2026-12-06T06:00:00Z")
 
 
-def refused_build_case(d, repo, first, results):
+def refused_build_case(d, repo, first, results, port):
     """A build call that the runner refuses because its body is over max_body_bytes (#319). A second runner on the same
-    copy has max_body_bytes one byte under the build body of night-a, so on night-f, with the same servers, only the
-    build call is over it. The graph gets the runner's 413 answer as the build. The body of the report write goes to the
+    copy has max_body_bytes one byte under the build body of night-a, and a proxy in front of the first runner (on `port`)
+    sends only the build call to it, so on night-f, with the same servers, only the build call is over the limit. The proxy
+    is needed since #276: the build body no longer holds the collection logs, so it is smaller than the body of lite-to-gate
+    (which does) and no limit separates the build from the steps before it. The graph gets the runner's 413 answer as the
+    build. The body of the report write goes to the
     real write_report.py, as ledger_step.py passes it (without ledger_run_key and rerun), and its report must say that
     the list of findings is incomplete, with the runner's reason. The write answers findings_complete false, so the
     graph ends the run in the ledger as incomplete, not succeeded (#418)."""
@@ -666,19 +671,21 @@ def refused_build_case(d, repo, first, results):
     config = json.loads((repo / "engines" / "step-runner" / "config.json").read_text(encoding="utf-8"))
     config["max_body_bytes"] = cap
     (d / "config-cap.json").write_text(json.dumps(config), encoding="utf-8")
-    port = free_port()
+    cap_port = free_port()
     with open(d / "runner-cap.log", "w") as log:
-        runner = subprocess.Popen([sys.executable, "engines/step-runner/step_runner.py", "--port", str(port), "--steps",
+        runner = subprocess.Popen([sys.executable, "engines/step-runner/step_runner.py", "--port", str(cap_port), "--steps",
                                    str(d / "steps.json"), "--key-file", str(d / "key"), "--config", str(d / "config-cap.json")],
                                   cwd=repo, env=home_env(d / "home", STUB_DIR=str(d)),
                                   stdout=subprocess.DEVNULL, stderr=log)
         try:
-            if not wait_health(port, d):
+            if not wait_health(cap_port, d):
                 results["refused-build"] = False
                 print("FLAG refused-build FAIL: the runner with the small max_body_bytes did not answer /health")
                 return
+            proxy = DropProxy(port)
+            proxy.reroute = {"morning-check-build-findings": cap_port}
             n = len(calls(d))
-            rc, st, err = graph(d, port, "run", "--thread", thread)
+            rc, st, err = graph(d, proxy.port, "run", "--thread", thread)
             mine = calls(d)[n:]
         finally:
             runner.terminate()
@@ -690,7 +697,7 @@ def refused_build_case(d, repo, first, results):
                and "max_body_bytes" in str(build.get("error")))
     checked = [x for x in ("investigation-step", "number-check", "query-variants") if x in names]
     ledger = [(call, status) for call, _, status in ledger_calls(mine)]
-    biggest = max([len(json.dumps(c["body"]).encode("utf-8")) for c in mine] or [0])
+    sent_build = proxy.seen.get("morning-check-build-findings", 0)  # the one build call the proxy sent to the small runner
     own = {k: v for k, v in (sent[0] if sent else {}).items() if k not in ("ledger_run_key", "rerun")}
     p = subprocess.run([sys.executable, "engines/morning-check/write_report.py"], cwd=repo, input=json.dumps(own),
                        capture_output=True, text=True, timeout=60, env=home_env(d / "home"))
@@ -703,11 +710,11 @@ def refused_build_case(d, repo, first, results):
     incomplete = [line for line in md.splitlines() if "incomplete" in line.lower()]
     reason = [line for line in md.splitlines() if "Build message:" in line and "max_body_bytes" in line]
     results["refused-build"] = (rc == 0 and st.get("next") == [] and "morning-check-build-findings" not in names
-                                and len(sent) == 1 and refused and checked == [] and biggest <= cap
+                                and len(sent) == 1 and refused and checked == [] and sent_build == 1
                                 and ledger == [("start_run", None), ("finish_run", "incomplete")]
                                 and out.get("status") == "ok" and bool(incomplete) and len(reason) == 1)
     print(f"FLAG refused-build {'PASS' if results['refused-build'] else 'FAIL'}: rc={rc} next={st.get('next')} "
-          f"cap={cap} biggest_ran={biggest} build={json.dumps(build)[:200]!r} checked={checked} ledger={ledger} "
+          f"cap={cap} build_calls_sent={sent_build} build={json.dumps(build)[:200]!r} checked={checked} ledger={ledger} "
           f"report={out.get('status')} incomplete={incomplete[:1]!r} reason={reason[:1]!r} "
           f"steps={' '.join(names).replace('morning-check-', 'mc-')} st={json.dumps(st)[:200]!r} "
           f"write_err={p.stderr[-200:]!r}")
@@ -923,7 +930,7 @@ def main():
         print("order night-a: " + " ".join(steps_of(first + resumed)).replace("morning-check-", "mc-"))
 
         # 6. A build call that the runner refuses: its body is over max_body_bytes (#319).
-        refused_build_case(d, repo, first, results)
+        refused_build_case(d, repo, first, results, port)
     finally:
         runner.terminate()
         runner.wait(timeout=15)

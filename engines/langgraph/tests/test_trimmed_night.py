@@ -10,6 +10,8 @@ the stand-ins), four times, and prints one FLAG line for each point. It exits 1 
   file's records hold both and more);
 - trimmed-night-sizes: each of the four bodies of the copy is smaller than the file's own, and history and write (which hold
   `servers`) are under a quarter of it.
+The shipped file has these trimmed forms itself (#276), so the run "of the whole file" is on whole_copy: the shipped file with the
+trimmed forms put back to the plain loop ids. test_trimmed_equivalence.py runs both files' steps and compares the answers.
 There is no run with a --max-body-bytes between the two write bodies: on this night the bodies of the build and of lite-to-gate
 (whole `logs` and `servers`, which the trimmed form does not reach) are larger than the whole write, so any limit under the whole
 write stops the run before `investigations` and the night shows nothing. The limit itself is checked in test_interpreter.py
@@ -51,6 +53,25 @@ def trimmed_copy(path):
         for entry in doc[section]:
             for key in STEP_IDS.get(entry["id"], ()):
                 entry["in"][key] = INVESTIGATIONS_TRIM if key == "investigations" else SERVERS_TRIM
+    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    return path
+
+
+def whole_copy(path):
+    """The shipped workflow file with every trimmed form put back to its plain loop id, and `logs` in build's input again: the file as
+    it was before the trim of #276, the one whose steps get whole records. The shipped file has the trimmed forms itself since the
+    trim of #276 (trimmed_copy below then writes what is already there), so this is the comparison file of the four steps."""
+    doc = json.loads(off.WORKFLOW.read_text(encoding="utf-8"))
+    for section in ("parts", "report"):
+        for entry in doc[section]:
+            given = entry.get("in")
+            if not isinstance(given, dict):
+                continue
+            for key, value in list(given.items()):
+                if isinstance(value, dict) and "path" in value:
+                    given[key] = value["path"]
+            if entry["id"] == "build":
+                given["logs"] = "logs"
     path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
     return path
 
@@ -151,7 +172,7 @@ def main():
     scratch = Path(tempfile.mkdtemp(prefix="lg-trim-wf-"))
     trimmed = trimmed_copy(scratch / "morning-check-trimmed.json")
     rc_t, cs_t, err_t = night(trimmed)
-    rc_w, cs_w, err_w = night(off.WORKFLOW)
+    rc_w, cs_w, err_w = night(whole_copy(scratch / "morning-check-whole.json"))
     st, sw = sizes(cs_t), sizes(cs_w)
     one = all(len(st[n]) == 1 and len(sw[n]) == 1 for n in FOUR)
     stop_t, stop_w = finish_stop(cs_t), finish_stop(cs_w)

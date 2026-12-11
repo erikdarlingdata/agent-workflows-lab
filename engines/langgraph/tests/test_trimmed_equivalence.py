@@ -15,9 +15,9 @@ other dates with other approval cases, so they add no records.
 Each file's steps run on the bodies of its own interpreter run, so the steps are real and the write is write_report.py (the write step
 of the file, morning-check-write-report-with-ledger, is a stand-in on these harnesses: ledger_step.py needs a ledger database, and
 test_offline.py's refused_build_case runs write_report.py the same way on the body that the interpreter sent, without the two
-ledger keys). The one field that is not from the records is the clock: `now` of the approvals body and `run_at` of the write body are
-read when the step runs, so they differ between the two interpreter runs. The new body takes those two values from the whole one, and
-nothing else is copied over. Any other difference between the two bodies, outside the three trimmed inputs, fails the test on its own.
+ledger keys). The one thing that is not from the records is the clock: `now` of the approvals body and `run_at` of the write body are
+read when the step runs, and the approvals answer inside the write body holds the times made from that `now`, so they differ between
+the two interpreter runs. The new body takes those three values (CLOCK) from the whole one, and nothing else is copied over. Any other difference between the two bodies, outside the three trimmed inputs, fails the test on its own.
 """
 
 import json
@@ -40,29 +40,16 @@ FIVE = {"build": BUILD, "variants_input": VARIANTS, "approvals": APPROVALS, "his
 # The command of each of the five, as the runner's own steps.json gives it (the write is the report step under the ledger step).
 WRITE_REPORT = "morning-check-write-report"
 TRIMMED_INPUTS = ("servers", "investigations", "logs")
-# Read from the clock when the step runs: the only two values taken from the whole body into the new one.
-CLOCK = {"approvals": ("now",), "write": ("run_at",)}
+# Read from the clock: the values taken from the whole body into the new one. `now` of the approvals body and `run_at` of the write
+# body are read when the step runs. The `approvals` input of the write is the answer of the approvals step, whose created_at and
+# expires_at come from that `now`, so they differ between the two runs (the answer of the approvals step is compared on its own).
+CLOCK = {"approvals": ("now",), "write": ("run_at", "approvals")}
 LEDGER_KEYS = ("ledger_run_key", "rerun")
 # A path up to the folder of one run's copy of the runner root (the temp folders that this file and test_trimmed_night.py make).
 RUN_FOLDER = re.compile(r"[^\"]*?lg-(?:trim|eq)-[^\\/\"]+(?:\\\\|\\|/)+repo")
 
 
-def whole_copy(path):
-    """The shipped workflow file with every trimmed form put back to its plain loop id, and `logs` in build's input again: the
-    file as it was before the trim."""
-    doc = json.loads(off.WORKFLOW.read_text(encoding="utf-8"))
-    for section in ("parts", "report"):
-        for entry in doc[section]:
-            given = entry.get("in")
-            if not isinstance(given, dict):
-                continue
-            for key, value in list(given.items()):
-                if isinstance(value, dict) and "path" in value:
-                    given[key] = value["path"]
-            if entry["id"] == "build":
-                given["logs"] = "logs"
-    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
-    return path
+whole_copy = tn.whole_copy
 
 
 def synthetic_night(workflow):
