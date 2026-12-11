@@ -343,7 +343,7 @@ The change review of `engines/change-review` runs from `workflows/change-review.
 
     LITE_MCP_TOKEN=... python engines/langgraph/interpreter.py --workflow workflows/change-review.json run --checkpoints ~/.langgraph/change-review.sqlite --thread <new id> --lite-url <Lite MCP address> --request <request file>
 
-`python -B engines/langgraph/tests/test_change_review_file.py` plays each case of `engines/change-review/tests/parity.json` through the driver's environment, with a run of the file in place of the driver's run. It compares the whole row. A body key that is null reads as an absent key, and the driver's `message` is not compared. The one allowed difference is the engine prefix of the run key. It also runs the schedule case. `--plants` runs defects of the file, each a text change, against the case that must catch it.
+`python -B engines/langgraph/tests/test_change_review_file.py` plays each case of `engines/change-review/tests/parity.json` through the driver's environment, with a run of the file in place of the driver's run. It compares the whole row. A body key that is null reads as an absent key, and the driver's `message` is not compared. The one allowed difference is the engine prefix of the run key. It also runs the schedule case. `--plants` runs defects of the file, each a text change, against the case that must catch it. `python -B engines/langgraph/tests/test_change_review_file_plants.py` runs all of them with no argument, so CI runs the plants.
 
 ## On-call
 

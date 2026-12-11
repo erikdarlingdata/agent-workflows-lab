@@ -39,6 +39,10 @@ Server, the test approver's key), with nights of its own, each with its own chec
   max_body_bytes of a second runner (its check proxy sends the night's check-resume calls there), then the end. The
   runner answers that check 413 with `refused` and the listener answers 403. The 413 is no check, so decide's
   resume_check is the refused call's check, and the fixes report has the refused line with its reasons.
+- stop-record-runner-413 (C77.1): the stop record that interpreter.stop_of makes of that real 413 answer has status error
+  and outcome null, not body_too_large (the word of a body the interpreter did not send).
+- resume-check-runner-413-cut (C77.1): the same night with the check proxy cutting the 413's body (cutcall): the cut 413 is
+  no check either, so decide's resume_check is the refused call's check and the report has the refused line.
 - call-log-append (#719): two calls that append to calls.jsonl at once, with the append made as Windows makes it (a
   move to the end, then the write, held between the two by the test), both reach the log: the steps take the call log's
   lock (call_log.py) around each append, so the second waits for the first and writes after its line.
@@ -77,6 +81,9 @@ Plants, each caught by the cases named:
   `LOCKFILE_EXCLUSIVE_LOCK`): call-log-append.
 - the check of a call refused for its size kept for decide (` and not no_check(c)` taken out of wait_for_approval in
   morning_check.py, as before #243): resume-check-runner-413.
+- the `refused` of the 413 left out of the answer for a 413 whose body was cut (`**({"refused": TOO_LARGE} if e.code == 413
+  else {}),` taken out of morning_check.py): resume-check-runner-413-cut.
+- the runner writing `outcome` in place of `refused` in its 413 answer: stop-record-runner-413 and resume-check-runner-413.
 
 It prints one FLAG line for each point and exits 1 if one fails.
 """
@@ -106,15 +113,19 @@ import write_report as wr  # noqa: E402
 MINE = {"waitend": "2026-12-01T06:00:00Z", "listen": "2026-12-02T06:00:00Z", "listenend": "2026-12-03T06:00:00Z",
         "precall": "2026-12-04T06:00:00Z", "prewake": "2026-12-05T06:00:00Z", "nocall": "2026-12-06T06:00:00Z",
         "goodafter": "2026-12-07T06:00:00Z", "emptycall": "2026-11-28T06:00:00Z", "dropcall": "2026-11-29T06:00:00Z",
-        "bodytoken": "2026-11-27T06:00:00Z", "headertoken": "2026-11-26T06:00:00Z", "sizecall": "2026-11-25T06:00:00Z"}
+        "bodytoken": "2026-11-27T06:00:00Z", "headertoken": "2026-11-26T06:00:00Z", "sizecall": "2026-11-25T06:00:00Z",
+        "cutcall": "2026-11-24T06:00:00Z"}
 # The check-resume answers that the proxy changes, by night: the first `calls` calls that came in, and the wake (the
 # call with neither header nor body that the listener makes at wait_until) when `wake` is true, answer precondition
 # with reasons of their own, so a case can tell which check reached decide.
 PLAN = {"precall": {"calls": 1, "wake": False}, "prewake": {"calls": 1, "wake": True},
         "nocall": {"calls": 0, "wake": True}, "goodafter": {"calls": 1, "wake": False},
         "emptycall": {"calls": 1, "wake": False}, "dropcall": {"calls": 1, "wake": False},
-        "sizecall": {"calls": 1, "wake": False}}
-# sizecall's checks go to a second runner whose max_body_bytes is under the body of its sized call only (GW29 of #243).
+        "sizecall": {"calls": 1, "wake": False}, "cutcall": {"calls": 1, "wake": False}}
+# sizecall's and cutcall's checks go to a second runner whose max_body_bytes is under the body of their sized call only
+# (GW29 of #243). The check proxy cuts the body of cutcall's 413 (CUT_NIGHTS), as the reset of an unread request body does on
+# Windows.
+CUT_NIGHTS = {"cutcall"}
 SMALL_MAX_BODY = 20000
 SIZED_PAD = 30000
 SHORT = 0.5  # minutes: a test value, so that wait_until is 30 + 60 seconds after the build
@@ -865,6 +876,7 @@ class CheckProxy(http.server.BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         is_check = self.path.rsplit("/", 1)[-1] == CHECK
         sent = (json.loads(raw or b"null") or {}) if is_check else {}
+        night = None
         mine = json.dumps(sent.get("requests"))
         if is_check and sent.get("authorization") is None and sent.get("body") is None:
             woke = next((n for n in MINE if t.key_of(MINE[n]) in mine), None)
@@ -885,6 +897,8 @@ class CheckProxy(http.server.BaseHTTPRequestHandler):
             night = next((n for n in PLAN if t.key_of(MINE[n]) in json.dumps(sent.get("requests"))), None)
             if night is not None:
                 self.server.answers.setdefault(night, []).append((code, refused_word(body)))
+                if code == 413:
+                    self.server.refused_bodies.setdefault(night, []).append(body)
             reasons = None
             if night is not None and sent.get("authorization") is None and sent.get("body") is None:
                 reasons = [wake_reason(night)] if PLAN[night]["wake"] else None
@@ -906,6 +920,12 @@ class CheckProxy(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        if code == 413 and night in self.server.cut_nights:
+            # The answer ends before the length it states, as the 413 of a reset connection does (#243): the caller reads
+            # the status and no body.
+            body = body[:len(body) // 2]
+            self.server.cut_count[night] = self.server.cut_count.get(night, 0) + 1
+            self.close_connection = True
         self.wfile.write(body)
 
     def log_message(self, *args):
@@ -925,6 +945,7 @@ def check_proxy(port, check_port=None):
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CheckProxy)
     srv.target, srv.calls, srv.holds, srv.held, srv.wakes, srv.wake_mono = port, {}, {}, {}, {}, {}
     srv.check_target, srv.answers = check_port, {}
+    srv.refused_bodies, srv.cut_nights, srv.cut_count = {}, set(), {}
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
@@ -1221,19 +1242,21 @@ def main():
         # the run key fields, so that message is no call of nocall (of-own-key). Each night's POSTs follow its own listener.
         short = {}
         used = {port, lport, small_port}
-        for thread in ("precall", "prewake", "emptycall", "dropcall", "sizecall", "nocall"):
+        size_proxy.cut_nights = set(CUT_NIGHTS)
+        for thread in ("precall", "prewake", "emptycall", "dropcall", "sizecall", "cutcall", "nocall"):
             sport = t.free_port()
             while sport in used:
                 sport = t.free_port()
             used.add(sport)
             sbase = f"http://127.0.0.1:{sport}/langgraph/morning-check/resume"
             src, sst, _ = graph(d, port, thread, "run", "--resume-url", sbase)
-            rport = {"dropcall": drop.port, "sizecall": size_proxy.server_address[1]}.get(thread, pport)
+            rport = {"dropcall": drop.port, "sizecall": size_proxy.server_address[1],
+                                                  "cutcall": size_proxy.server_address[1]}.get(thread, pport)
             short[thread] = {"rc": src, "next": sst.get("next"), "lport": sport, "m": len(of(t.calls(d), thread)),
                              "lis": start_listener(d, rport, thread, sbase, sport)}
             listeners.append(short[thread]["lis"])
             spath = f"/langgraph/morning-check/resume/{thread}"
-            if thread in ("precall", "prewake", "dropcall", "sizecall"):
+            if thread in ("precall", "prewake", "dropcall", "sizecall", "cutcall"):
                 short[thread]["posted"] = signer_post(sport, spath, token_of(t.approve(d, thread, name=f"{thread}-unsigned",
                                                                                        signed=False)))
             if thread == "emptycall":
@@ -1244,10 +1267,10 @@ def main():
                     sport, spath, token_of(t.approve(d, "dropcall", name="dropcall-unsigned-2", signed=False)))
                 short[thread]["drops_left"] = drop.drops.get(CHECK)
                 short[thread]["m2"] = len(of(t.calls(d), "dropcall"))
-            if thread == "sizecall":
+            if thread in ("sizecall", "cutcall"):
                 # The signer's POST of the signed token, with a pad that puts the check's body over SMALL_MAX_BODY and
                 # leaves the POST under LISTEN_BODY_MAX: the small runner answers the check 413, with its refused.
-                signed = token_of(t.approve(d, "sizecall", name="sizecall-sized"))
+                signed = token_of(t.approve(d, thread, name=f"{thread}-sized"))
                 raw = json.dumps({"token": signed, "pad": "x" * SIZED_PAD}).encode("ascii")
                 short[thread]["sized"] = send(sport, spath, body=raw, headers={
                     "Authorization": "Bearer " + signed, "Content-Type": "application/json", "Content-Length": str(len(raw))})
@@ -1366,6 +1389,37 @@ def main():
         print(f"FLAG resume-check-runner-413 {status}: {clock} sized={s.get('sized')} runner_answers={answers_z} "
               f"{why_z} {listener_end(d, 'sizecall')} {when_z}")
 
+        # 5b3a. stop-record-runner-413 (C77.1): the stop record of a step the runner answered 413 is the step's status with
+        # outcome null, since the 413 has `refused` and no output (GW9, GW29 of #243): `outcome` is the word of a body the
+        # interpreter did not send, and a runner that wrote it would put body_too_large on a stop of its own. The answer is
+        # the real runner's, as the small runner sent it to sizecall's check.
+        sys.path.insert(0, str(HERE.parent))
+        import interpreter  # noqa: E402
+        bodies_z = size_proxy.refused_bodies.get("sizecall") or [b"null"]
+        answer_z = json.loads(bodies_z[0])
+        stop_z = interpreter.stop_of("stop-step", answer_z)
+        results["stop-record-runner-413"] = (len(bodies_z) == 1 and isinstance(answer_z, dict) and "output" not in answer_z
+                                             and answer_z.get("refused") == "body_too_large"
+                                             and stop_z == {"step": "stop-step", "status": "error", "outcome": None})
+        print(f"FLAG stop-record-runner-413 {'PASS' if results['stop-record-runner-413'] else 'FAIL'}: "
+              f"answer={json.dumps(answer_z)[:160]} stop={stop_z}")
+
+        # 5b3b. resume-check-runner-413-cut (C77.1): the same night with the 413's body cut by the check proxy (the status
+        # and the start of the body arrive, as the reset of an unread request body gives them on Windows). The cut 413
+        # carries `refused` on the listener's side (morning_check.py), so it is no check either: the refused call before it
+        # stays decide's resume_check, and the fixes report has the refused line.
+        s = short["cutcall"]
+        good_c, why_c = refused_end(d, "cutcall", s["lis"], s.get("posted"), [call_reason("cutcall", 1)])
+        early_c, when_c = woke_in_time(size_proxy, "cutcall", built(d, "cutcall").get("wait_until"))
+        answers_c = size_proxy.answers.get("cutcall")
+        results["resume-check-runner-413-cut"] = (s["rc"] == 0 and s["next"] == ["wait_for_approval"]
+                                                  and s.get("sized") == 403
+                                                  and answers_c == [(200, None), (413, "body_too_large"), (200, None)]
+                                                  and size_proxy.cut_count.get("cutcall") == 1 and good_c and early_c)
+        status, clock = judge(log, results, unjudged, "resume-check-runner-413-cut", wake_gap(size_proxy, "cutcall"))
+        print(f"FLAG resume-check-runner-413-cut {status}: {clock} sized={s.get('sized')} runner_answers={answers_c} "
+              f"cut={size_proxy.cut_count.get('cutcall')} {why_c} {listener_end(d, 'cutcall')} {when_c}")
+
         # 5c. goodafter: a call refused for precondition, then the signed one: resume_check is the signed call's check.
         rc_g, st_g, err_g = graph(d, port, "goodafter", "run", "--resume-url", base)
         unsigned_g = t.approve(d, "goodafter", name="goodafter-unsigned", signed=False)
@@ -1454,7 +1508,7 @@ def main():
             if one is not None:
                 one.terminate()
                 one.wait(timeout=15)
-    code = 0 if all(v for n, v in results.items() if n not in unjudged) and len(results) == 20 else 1
+    code = 0 if all(v for n, v in results.items() if n not in unjudged) and len(results) == 22 else 1
     return finish(code, unjudged, json.loads(os.environ.get(RERUN_ENV) or "null"), rerun_file)
 
 
