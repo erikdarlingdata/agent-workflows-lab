@@ -1159,7 +1159,14 @@ def checkpoint_file(path, command):
       line. `state` writes nothing and does not take it.
     Anything that is not a regular file (a folder given by a slip) is left to SQLite, which fails with its own line."""
     mode = "rwc" if command == "run" else "rw"
-    target = Path(path).expanduser().resolve()
+    try:
+        target = Path(path).expanduser().resolve()
+    except (OSError, RuntimeError) as e:
+        # A symlink loop in the path (#123, C92.2): inside_repo lets it through as not in the repository, so the line is here.
+        # Python 3.10 to 3.12 raise RuntimeError for a loop, and Windows 3.13 raises OSError. On POSIX 3.13 resolve() raises
+        # nothing for a loop: it hands back a path, and the sqlite3.Error branch of main prints the one stopped line instead.
+        raise CheckpointRefused(f"Checkpoint file not opened: {path} cannot be resolved ({type(e).__name__}). "
+                                "Give --checkpoints a file in a folder under your own profile")
     folder_refused(target, command)
     # #107: from here to the return, a command that writes holds the lock of the folder (checkpoint_lock), so that the move
     # of another command (new_night_file) cannot fall between this one's connect and its first read. `state` writes nothing,
@@ -1189,8 +1196,11 @@ def folder_refused(target, command):
                 # The 0700 hint only for a folder that this user owns (#103, N2 of the review of #97): the mode of a folder
                 # that another account owns (/tmp, or a 0775 folder of someone else) is not the user's to change, so the
                 # hint there would name a step that cannot be done, and the mode reason is checked before the owner.
+                # Under root a root-owned /tmp matches the uid of the user, and the hint would tell root to chmod /tmp, so
+                # a folder of uid 0 never gets the hint (#123, C6.1).
                 try:
-                    mine = os.stat(target.parent).st_uid == os.geteuid()
+                    owner = os.stat(target.parent).st_uid
+                    mine = owner == os.geteuid() and owner != 0
                 except OSError:
                     mine = False
                 fix = ", or set the folder to 0700" if reason.startswith("its mode") and mine else ""
@@ -1964,7 +1974,11 @@ def inside_repo(path):
     try:
         Path(path).expanduser().resolve().relative_to(ROOT)
         return True
-    except ValueError:
+    except (ValueError, OSError, RuntimeError):
+        # A symlink loop is a RuntimeError (3.10 to 3.12) or an OSError (Windows 3.13), and on POSIX 3.13 resolve() raises nothing
+        # for it (relative_to then raises ValueError). A path that cannot be read is an
+        # OSError: none of these may end in a traceback here (#123, C92.2). The path is then not known to be in the
+        # repository, and the checkpoint open that follows decides what it can use.
         return False
 
 
