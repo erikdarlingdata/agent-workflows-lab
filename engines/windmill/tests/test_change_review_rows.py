@@ -614,11 +614,9 @@ class ChangeReviewRows(unittest.TestCase):
         self.assertEqual(sorted(FIXTURE["cases"]), sorted([c.name for c in d.CASES] + [SECOND_RUN]))
         self.assertEqual(len(FIXTURE["cases"]), 45)
 
-    def test_the_cases_of_the_fixture(self):
-        for name in FIXTURE["cases"]:
-            with self.subTest(name):
-                problem, FILE_ROWS[name] = check(self.node, name)
-                self.assertIsNone(problem)
+    # One test method for each case of the fixture (test_the_case_<name>) and for each file plant (test_the_plant_<name>), made after
+    # the class: a loop in one method put all 45 cases in a case of 156 s and the plants in one of 71 s, next to the 150 s limit of
+    # a case in tools/ci_case_runner.py, and a slow box went over it (#320).
 
     def test_a_run_from_the_schedule_path_sends_scheduled_for_at_the_start_of_the_hour_and_started_by_schedule(self):
         self.assertIsNone(schedule_problem(self.node))
@@ -638,10 +636,29 @@ class ChangeReviewRows(unittest.TestCase):
                 self.assertEqual(STEP_OF["run_report"] in seen, report)
                 self.assertEqual(bool(row["run_report"]), report)
 
-    def test_every_file_plant_is_caught_by_its_case(self):
-        for name in FILE_PLANTS:
-            with self.subTest(plant=name):
-                self.assertIsNone(plant_problem(self.node, name))
+
+def case_test(name):
+    def test(self):
+        problem, FILE_ROWS[name] = check(self.node, name)
+        self.assertIsNone(problem)
+    return test
+
+
+def plant_test(name):
+    def test(self):
+        self.assertIsNone(plant_problem(self.node, name))
+    return test
+
+
+def add_tests(prefix, names, make):
+    for name in names:
+        method = prefix + re.sub(r"\W+", "_", name).strip("_")
+        assert not hasattr(ChangeReviewRows, method), f"two names make the test {method}"
+        setattr(ChangeReviewRows, method, make(name))
+
+
+add_tests("test_the_case_", FIXTURE["cases"], case_test)
+add_tests("test_the_plant_", FILE_PLANTS, plant_test)
 
 
 class ScheduleFile(unittest.TestCase):
