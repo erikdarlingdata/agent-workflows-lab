@@ -23,7 +23,7 @@ KNOWN_DIFFERENCES lists a row that differs, with the reason. It is empty.
 Also here, run on the export: the static rules of n8n_cases.static_problems (adapted to the generated trigger names Run by webhook and
 Schedule) with the webhook path and key, the switched off hourly schedule, the Lite credential, the name and the inactive flag (Static);
 the CR5 start at the schedule trigger, which sends the trigger `schedule` and the start of the hour to the run window and start_run
-(a schedule start has no body, so the walk gives the run window the replay's window_end and the gate input step the configured collectors); the attempts of a takeover that the note step
+(a schedule start has no body, so the walk gives the run window the replay's window_end, and the gate input step gets the collectors of config.json from the export); the attempts of a takeover that the note step
 sends to finish_step; and a claim that answers bad_input. The export has one start_run node, so the three cases of SCHEDULED reach it
 by different stops, where the hand export had three. The refusals of the ledger are not cases here: they are rows of parity.json (#147), so every engine runs them.
 
@@ -195,10 +195,9 @@ def run_end(offline, ends, window):
 
 SEEN = []  # the `trigger` of each run window body that the export sent, in order (play empties it)
 # A schedule start has no body, so the run would end its window at the clock, and the replay holds a night of March. The walk gives the
-# run window step the same window_end that the webhook hands over. It sends no change_log_collectors either, so the gate input step
-# (morning-check-lite-to-gate) would get none and use its own default list, which expects other gaps than the configured list does
-# (max_gap_seconds 900 for 7500 in the first collector's row). The walk hands that step the configured list so that the rest of the
-# schedule run is compared with the fixture's row. The difference itself is not tested here: see the pull request of #147.
+# run window step the same window_end that the webhook hands over. Nothing else is handed over: the change_log_collectors of a schedule
+# run come from the export itself (GW39, #148: its schedule node holds the list of engines/change-review/config.json), so the schedule
+# rows compare the export as generated.
 
 
 def run_flow(export, env, ledger, execution_id, order, start=START):
@@ -223,8 +222,6 @@ def run_flow(export, env, ledger, execution_id, order, start=START):
             SEEN.append(body.get("trigger"))
             if start != START and not body.get("window_end"):
                 body = {**body, "window_end": d.lite_replay_as_of()}
-        if name == "morning-check-lite-to-gate" and start != START and "collectors" not in body:
-            body = {**body, "collectors": list(d.GATE_COLLECTORS)}
         sent = body
         edit = env["case"].body_edit
         if edit and edit[0] == name:
@@ -256,7 +253,8 @@ def run_flow(export, env, ledger, execution_id, order, start=START):
     # PausableRun clears the nodes of a loop at each pass, as n8n pairs `$('X').item` with the pass: a node of the loop that did not run in
     # a pass (a `when` that skipped it) reads as not run, and not as its answer in the set before
     offline = n8n_offline.PausableRun(export, step, lite, execution_id)
-    offline.run(start=start, item={"body": {"window_end": d.lite_replay_as_of(), "change_log_collectors": list(d.GATE_COLLECTORS)}})
+    # a webhook run carries its inputs in the body, a schedule run has none
+    offline.run(start=start, item={"body": {"window_end": d.lite_replay_as_of(), "change_log_collectors": list(d.GATE_COLLECTORS)}} if start == START else None)
     run.update(run_end(offline, ends, kept.get("window")))
     return run
 
@@ -448,7 +446,16 @@ class Rows(unittest.TestCase):
     def test_the_note_step_sends_the_attempts_of_a_takeover_to_finish_step(self):
         self.assertIsNone(takeover_problem())
 
-    def test_a_claim_that_answers_bad_input_ends_the_run_with_one_claim(self):
+    def test_a_schedule_run_hands_the_gate_input_step_the_collectors_of_config_json(self):
+        """GW39 (#148): a schedule run has no body, so the export holds the list of engines/change-review/config.json. Before, the gate
+        input step got no collectors and used its own default list (max_gap_seconds 900 where the configured list gives 7500)."""
+        got, _ = play(EXPORT, case_named("noted"), start=SCHEDULE)
+        gates = [c for c in got["calls"] if c["step"] == "morning-check-lite-to-gate"]
+        self.assertTrue(gates, "the schedule run never reached the gate input step")
+        for gate in gates:
+            self.assertEqual(gate["body"].get("collectors", "not sent"), d.cr.load_config()["change_log_collectors"])
+
+    def test_a_claim_that_answers_bad_input_ends_the_run_with_the_drivers_row_of_two_claims(self):
         self.assertIsNone(claim_bad_input_problem())
 
 
