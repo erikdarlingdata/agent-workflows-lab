@@ -13,7 +13,7 @@
    {"id": "log", "step": "morning-check-read-collection-log", "in": {"server": "row.server", "collector": "row.collector", "window_end": "window.output.window_end", "window_hours": "window.output.window_hours"}}
   ]},
   {"id": "servers", "for_each": "listed.output.servers", "as": "srv", "when": "listed", "do": [
-   {"id": "to_gate", "step": "morning-check-lite-to-gate", "on_false": "go_on", "in": {"server": "srv.server", "display_name": "srv.display_name", "window_end": "window.output.window_end", "window_hours": "window.output.window_hours", "as_of": "$now", "collectors": "window.output.expected_collectors", "logs": "logs"}},
+   {"id": "to_gate", "step": "morning-check-lite-to-gate", "on_false": "go_on", "in": {"server": "srv.server", "display_name": "srv.display_name", "window_end": "window.output.window_end", "window_hours": "window.output.window_hours", "as_of": "$now", "collectors": "window.output.expected_collectors", "logs": {"path": "logs", "where": {"field": "row.server", "equals": "srv.server"}}}},
    {"id": "gate", "step": "collection-health-gate", "in": "to_gate.output.gate_input"},
    {"id": "blocking", "tool": "get_blocked_process_reports", "in": {"server_name": "srv.server", "hours_back": "window.output.window_hours", "as_of": "window.output.window_end"}},
    {"id": "deadlocks", "tool": "get_deadlocks", "in": {"server_name": "srv.server", "hours_back": "window.output.window_hours", "as_of": "window.output.window_end"}},

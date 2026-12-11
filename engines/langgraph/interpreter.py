@@ -187,11 +187,16 @@ def build_from(doc, sha, max_body_bytes):
             body = {}
             for key, value in given.items():
                 if isinstance(value, dict) and "path" in value:
-                    # The trimmed form of a loop (#276): the records the path gives, cut by keep and drop. project() copies,
-                    # so the state's records are never changed. An unresolved path leaves the key out, as a plain path does.
+                    # The trimmed form of a loop (#276): the records the path gives, those that match where, cut by keep and drop.
+                    # project() copies, so the state's records are never changed. An unresolved path leaves the key out, as a
+                    # plain path does. An `equals` that does not resolve is None, which keeps no record.
                     records = resolve(value["path"], s, local, now)
+                    where = value.get("where")
+                    if where is not None:
+                        equals = resolve(where["equals"], s, local, now)
+                        where = (where["field"].split("."), None if equals is MISSING else equals)
                     if records is not MISSING:
-                        body[key] = project_records.project(records, value.get("keep"), value.get("drop"))
+                        body[key] = project_records.project(records, value.get("keep"), value.get("drop"), where)
                 elif isinstance(value, dict):
                     body[key] = value["value"]
                 else:

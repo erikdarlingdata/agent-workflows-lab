@@ -6,8 +6,13 @@
  "parts": [
   {"id": "window", "step": "morning-check-run-window"},
   {"id": "list", "tool": "list_servers"},
+  {"id": "logs", "for_each": "list.output.servers", "as": "row", "do": [
+   {"id": "log", "tool": "get_collection_log", "in": {"server_name": "row.server"}}
+  ]},
   {"id": "servers", "for_each": "list.output.servers", "as": "srv", "do": [
-   {"id": "to_gate", "step": "morning-check-lite-to-gate", "in": "srv.server"},
+   {"id": "to_gate", "step": "morning-check-lite-to-gate", "in": {
+    "server": "srv.server",
+    "logs": {"path": "logs", "where": {"field": "row.server", "equals": "srv.server"}}}},
    {"id": "gate", "step": "collection-health-gate", "in": "to_gate.output"},
    {"id": "blocking", "tool": "get_blocked_process_reports", "in": {"server_name": "srv.server"}}
   ]},

@@ -45,6 +45,11 @@ step saw. It prints one FLAG line for each point and exits 1 if one fails:
   a loop that did not run (#276); a {"value": ...} is still a constant;
 - interp-trimmed-loop-limit: under one max_body_bytes, a step that takes a loop whole is body_too_large and the same step with the
   trimmed form of the loop is sent (#276);
+- interp-where-limit: three servers and a max_body_bytes between the body with one server's log record and the body with all three:
+  a step that takes the whole `logs` loop is body_too_large for each server, and the trimmed form with a `where` on row.server
+  equal to srv.server is sent with only that server's record (#276);
+- interp-where-rules: a `where` keeps the records whose field equals what `equals` reads, and gives [] for an `equals` that is
+  missing, null, a number or another case, and null for a loop that did not run (#276);
 - interp-plant-*: a plant for each point, a copy of interpreter.py with that rule broken, which the point must catch.
 """
 
@@ -704,6 +709,47 @@ def trimmed_loop_limit(module):
     return ok, f"sent and outcome of r: {got}"
 
 
+def where_limit(module):
+    """#276: three servers, a `logs` loop with a record for each, and a step in the `servers` loop that takes the logs. Under a
+    max_body_bytes between the body with one server's record and the body with all three, the whole loop makes every call
+    body_too_large, and the trimmed form with a `where` on row.server sends each call with only the records of its own server."""
+    servers = [{"server": "s1"}, {"server": "s2"}, {"server": "s3"}]
+    logs = {"id": "logs", "for_each": "w.output.sets", "as": "row", "do": [step_entry("a")]}
+    answers = {"step-w": {**OK, "output": {**OK["output"], "key": "k1", "sets": servers}},
+               "step-a": {**OK, "output": {**OK["output"], "text": "x" * 500}}}
+    own = {"path": "logs", "where": {"field": "row.server", "equals": "srv.server"}}
+    got = {}
+    for name, given in (("whole", "logs"), ("where", own)):
+        loop = {"id": "servers", "for_each": "w.output.sets", "as": "srv",
+                "do": [step_entry("g", **{"in": {"server": "srv.server", "logs": given}})]}
+        steps = Steps(answers)
+        run(module, doc_of([step_entry("w"), logs, loop], [step_entry("r")]), steps, max_body_bytes=1200)
+        bodies = [c[1] for c in steps.calls if c[0] == "step-g"]
+        got[name] = [(b.get("server"), [r["row"]["server"] for r in b.get("logs") or []]) for b in bodies]
+    ok = got == {"whole": [], "where": [("s1", ["s1"]), ("s2", ["s2"]), ("s3", ["s3"])]}
+    return ok, f"calls of g and the servers of the records in each: {got}"
+
+
+def where_rules(module):
+    """#276: a `where` keeps the records whose field equals what `equals` reads, in the loop's order and with their other parts,
+    and gives [] when `equals` reads a name that is missing, null or not text (an exact string match, so 5 is not "5"). A loop
+    that did not run gives null, with or without `where`."""
+    sets = [{"k": "a"}, {"k": "b"}, {"k": "a"}]
+    loop = {"id": "l", "for_each": "w.output.sets", "as": "s", "do": [step_entry("a")]}
+    mine = {"mine": {"path": "l", "where": {"field": "s.k", "equals": "w.output.want"}}}
+    got = {}
+    for name, want in (("text", {"want": "a"}), ("missing", {}), ("null", {"want": None}), ("number", {"want": 5}), ("other", {"want": "A"})):
+        steps = Steps({"step-w": {**OK, "output": {**OK["output"], "key": "k1", "sets": sets, **want}}})
+        run(module, doc_of([step_entry("w"), loop], [step_entry("r", **{"in": mine})]), steps, max_body_bytes=100000)
+        got[name] = next((c[1] for c in steps.calls if c[0] == "step-r"), {}).get("mine")
+    own = [{"s": {"k": "a"}, "a": OK}, {"s": {"k": "a"}, "a": OK}]
+    stopped = Steps({"step-s": ERROR})
+    run(module, doc_of([step_entry("w"), step_entry("s"), loop], [step_entry("r", **{"in": mine})]), stopped)
+    after_stop = next((c[1] for c in stopped.calls if c[0] == "step-r"), {})
+    ok = got == {"text": own, "missing": [], "null": [], "number": [], "other": []} and after_stop == {"mine": None}
+    return ok, f"mine for each equals {json.dumps(got)[:300]}, after a stop {after_stop}"
+
+
 POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-tries-not-on-answer", tries_not_on_answer),
           ("interp-now-per-step-run", now_per_step_run), ("interp-pickup-other-file-refused", pickup_other_file_refused),
           ("interp-body-too-large", body_too_large), ("interp-report-named-by-ledger", report_named_by_ledger),
@@ -715,7 +761,8 @@ POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-trie
           ("interp-effect-runs", effect_runs), ("interp-effect-when-skips", effect_when_skips),
           ("interp-effect-picked-up", effect_picked_up), ("interp-end-skips-report", end_skips_report),
           ("interp-start-run-decision", start_run_decision), ("interp-report-before-start", report_before_start),
-          ("interp-trimmed-loop-body", trimmed_loop_body), ("interp-trimmed-loop-limit", trimmed_loop_limit)]
+          ("interp-trimmed-loop-body", trimmed_loop_body), ("interp-trimmed-loop-limit", trimmed_loop_limit),
+          ("interp-where-limit", where_limit), ("interp-where-rules", where_rules)]
 
 # One plant for each point: the text of interpreter.py that the plant replaces (once), and what it puts there.
 PLANTS = [
@@ -841,17 +888,26 @@ PLANTS = [
      "                raise mc.StepStopped(refused + why)\n", "                raise mc.StepStopped(refused)\n"),
     # #276: the trimmed form gives the whole records, no keep and no drop
     ("interp-plant-trim-gives-whole-records", "interp-trimmed-loop-body",
-     'project_records.project(records, value.get("keep"), value.get("drop"))', "records"),
+     'project_records.project(records, value.get("keep"), value.get("drop"), where)', "records"),
     # #276: the drop paths are not read
     ("interp-plant-trim-ignores-drop", "interp-trimmed-loop-body",
-     'project_records.project(records, value.get("keep"), value.get("drop"))',
-     'project_records.project(records, value.get("keep"), None)'),
+     'project_records.project(records, value.get("keep"), value.get("drop"), where)',
+     'project_records.project(records, value.get("keep"), None, where)'),
     # #276: an unresolved path keeps its key, with null
     ("interp-plant-trim-unresolved-null", "interp-trimmed-loop-body",
      "                    if records is not MISSING:\n                        body[key] = project_records",
      "                    if True:\n                        body[key] = None if records is MISSING else project_records"),
     ("interp-plant-trim-limit-whole-records", "interp-trimmed-loop-limit",
-     'project_records.project(records, value.get("keep"), value.get("drop"))', "records"),
+     'project_records.project(records, value.get("keep"), value.get("drop"), where)', "records"),
+    # #276: the where is not read, so the filter keeps every record
+    ("interp-plant-where-keeps-every-record", "interp-where-limit",
+     'value.get("drop"), where)', 'value.get("drop"), None)'),
+    ("interp-plant-where-ignored", "interp-where-rules",
+     'value.get("drop"), where)', 'value.get("drop"), None)'),
+    # #276: an `equals` that does not resolve keeps every record, where it must keep none
+    ("interp-plant-where-unresolved-keeps-all", "interp-where-rules",
+     'where = (where["field"].split("."), None if equals is MISSING else equals)',
+     'where = None if equals is MISSING else (where["field"].split("."), equals)'),
 ]
 
 

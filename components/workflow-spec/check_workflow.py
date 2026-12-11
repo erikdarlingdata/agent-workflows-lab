@@ -82,8 +82,9 @@ WORD = re.compile(r"[a-z][a-z0-9_]{0,63}")  # an outcome word
 LEDGER_VALUE = re.compile(r"[A-Za-z0-9:._+-]{1,200}")  # VALUE_RULE of engines/morning-check/ledger_step.py: a step name, an effect key
 STALE_RANGE = (1, 86400)  # the ledger step's range for stale_after_seconds
 TRIM_RULE = "path-in-trim"  # the trimmed form of a loop in `in` (#276)
-TRIM_KEYS = ("path", "keep", "drop")
+TRIM_KEYS = ("path", "keep", "drop", "where")
 TRIM_LISTS = ("keep", "drop")
+WHERE_KEYS = ("field", "equals")  # the `where` of the trimmed form is an object with exactly these keys
 ON_FALSE_WORDS = ("stop", "go_on", "end")  # `end` is GW34 of #148
 
 # The order of rule 1 of #148: parts, report, finish_run, approval. A section reads the ids of the sections before it.
@@ -744,9 +745,9 @@ def check_in(entry, where, scope, ctx):
         return resolve_path(body, scope, ctx, f"{where} in", role)
     if not isinstance(body, dict):
         return [reason(role, where, f"in must be a path or a map of paths, got {shown(body)}")]
-    if "path" in body and any(isinstance(body.get(name), list) for name in TRIM_LISTS):
+    if "path" in body and (any(isinstance(body.get(name), list) for name in TRIM_LISTS) or isinstance(body.get("where"), dict)):
         return [reason(TRIM_RULE, f"{where} in", "the trimmed form of a loop is the value of a key of a map in, not the whole body: "
-                                                  'give {"<key>": {"path": ..., "keep": ..., "drop": ...}}')]
+                                                  'give {"<key>": {"path": ..., "keep": ..., "drop": ..., "where": ...}}')]
     problems = []
     for key, value in body.items():
         here = f"{where} in.{key}"
@@ -768,6 +769,26 @@ def trim_names(loop):
     if isinstance(loop.get("as"), str):
         names.append(loop["as"])
     return names
+
+
+def trim_where_problems(found, here, names, scope, ctx):
+    """The problems of the `where` of the trimmed form: {"field": <dotted path in a record>, "equals": <a path readable here>} (#276).
+    The field starts with the loop's `as` or the id of its `do` list. Equals is a path with a dot: no $ value and no loop id."""
+    if not isinstance(found, dict) or sorted(found) != sorted(WHERE_KEYS):
+        return [reason(TRIM_RULE, here, f"where is an object with the keys {' and '.join(WHERE_KEYS)} and no other, got {shown(found)}")]
+    problems = []
+    field = found["field"]
+    parts = field.split(".") if isinstance(field, str) else []
+    if len(parts) < 2 or not all(IDENT.fullmatch(part) for part in parts):
+        problems.append(reason(TRIM_RULE, here, f"where field is a dotted path of at least two names, got {shown(field)}"))
+    elif parts[0] not in names:
+        problems.append(reason(TRIM_RULE, here, f"where field {shown(field)} starts with {parts[0]}, which is not the as name or an id of the do list of the loop"))
+    equals = found["equals"]
+    if not isinstance(equals, str) or equals.startswith("$") or "." not in equals:
+        problems.append(reason(TRIM_RULE, here, f"where equals is a path with a dot that is not a $ value, got {shown(equals)}"))
+    else:
+        problems += resolve_path(equals, scope, ctx, here, TRIM_RULE)
+    return problems
 
 
 def trim_list_problems(label, items, here, names, allowed_first):
@@ -795,14 +816,15 @@ def trim_list_problems(label, items, here, names, allowed_first):
 
 
 def check_trim(value, where, scope, ctx):
-    """The trimmed form of a loop, a value of a map `in`: {"path": <loop id>, "keep": [...], "drop": [...]} (#276).
-    The path names a loop with no key and no collect, whose records the entry gets with each record cut to keep and drop."""
+    """The trimmed form of a loop, a value of a map `in`: {"path": <loop id>, "keep": [...], "drop": [...], "where": {...}} (#276).
+    The path names a loop with no key and no collect, whose records the entry gets without the records that fail where,
+    and each record that is left cut to keep and drop."""
     problems = []
     extra = [key for key in value if key not in TRIM_KEYS]
     if extra:
         problems.append(reason(TRIM_RULE, where, f"{', '.join(shown(key) for key in extra)} is not a key of the trimmed form: its keys are {', '.join(TRIM_KEYS)}"))
-    if not any(name in value for name in TRIM_LISTS):
-        problems.append(reason(TRIM_RULE, where, "the trimmed form needs keep, drop or both"))
+    if not any(name in value for name in TRIM_KEYS[1:]):
+        problems.append(reason(TRIM_RULE, where, "the trimmed form needs keep, drop or where"))
     path = value["path"]
     if not (isinstance(path, str) and IDENT.fullmatch(path)):
         return problems + [reason(TRIM_RULE, where, f"path must be the id of a loop, got {shown(path)}")]
@@ -818,6 +840,8 @@ def check_trim(value, where, scope, ctx):
     if problems:
         return problems
     names = trim_names(loop)
+    if "where" in value:
+        problems += trim_where_problems(value["where"], where, names, scope, ctx)
     kept = value.get("keep")
     if "keep" in value:
         problems += trim_list_problems("keep", kept, where, names, names)

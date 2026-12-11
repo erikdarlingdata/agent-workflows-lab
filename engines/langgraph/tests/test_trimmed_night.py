@@ -11,7 +11,10 @@ the stand-ins), four times, and prints one FLAG line for each point. It exits 1 
 - trimmed-night-build-size: build's body on the night is under BUILD_MAX bytes with the shipped file, and over it with the file
   as it was before the trim (whole records and the `logs` input);
 - trimmed-night-sizes: each of the four bodies of the copy is smaller than the file's own, and history and write (which hold
-  `servers`) are under a quarter of it.
+  `servers`) are under a quarter of it;
+- trimmed-night-to-gate-own: each of the 5 lite-to-gate bodies of the shipped file holds exactly the 4 log records whose
+  row.server is that body's server, and is under a third of the bytes of that server's body on whole_copy (the same file without
+  the `where`, which gives each call all 20 records).
 The shipped file has these trimmed forms itself (#276), so the run "of the whole file" is on whole_copy: the shipped file with the
 trimmed forms put back to the plain loop ids. test_trimmed_equivalence.py runs both files' steps and compares the answers.
 There is no run with a --max-body-bytes between the two write bodies: on this night the bodies of the build and of lite-to-gate
@@ -41,6 +44,8 @@ VARIANTS, APPROVALS = "morning-check-variants-input", "morning-check-build-appro
 HISTORY, WRITE = "morning-check-finding-history", "morning-check-write-report-with-ledger"
 FOUR = (VARIANTS, APPROVALS, HISTORY, WRITE)
 BUILD = "morning-check-build-findings"
+TO_GATE = "morning-check-lite-to-gate"
+NIGHT_SERVERS, NIGHT_COLLECTORS = 5, 4  # lab-night-1: five servers, and four collectors that each one reads
 BUILD_MAX = 20000  # bytes: build's body on lab-night-1 is under 17 thousand with the shipped file, 239 thousand without its trims (#276)
 SERVERS_TRIM = {"path": "servers", "keep": ["srv", "gate"]}
 INVESTIGATIONS_TRIM = {"path": "investigations",
@@ -208,6 +213,20 @@ def main():
     build_t, build_w = [size(b) for b in bodies(cs_t, BUILD)], [size(b) for b in bodies(cs_w, BUILD)]
     ok &= flag("trimmed-night-build-size", len(build_t) == 1 and len(build_w) == 1 and build_t[0] < BUILD_MAX < build_w[0],
                f"build body bytes {build_t} under {BUILD_MAX}, the file before the trim {build_w}")
+    # lite-to-gate (#276): each server's call gets only the records of its own server. The shipped file has the `where`, so cs_t
+    # runs it, and whole_copy (the same file without it) gives every call all the records.
+    gate_t, gate_w = bodies(cs_t, TO_GATE), bodies(cs_w, TO_GATE)
+    servers_t = [b.get("server") for b in gate_t]
+    own = (len(gate_t) == len(gate_w) == NIGHT_SERVERS and len(set(servers_t)) == NIGHT_SERVERS and None not in servers_t
+           and all(isinstance(b.get("logs"), list) and len(b["logs"]) == NIGHT_COLLECTORS
+                   and all(r["row"]["server"] == b["server"] for r in b["logs"]) for b in gate_t))
+    whole = all(isinstance(b.get("logs"), list) and len(b["logs"]) == NIGHT_SERVERS * NIGHT_COLLECTORS for b in gate_w)
+    by_server_w = {b.get("server"): size(b) for b in gate_w}
+    small = own and all(size(b) * 3 < by_server_w.get(b["server"], 0) for b in gate_t)
+    ok &= flag("trimmed-night-to-gate-own", own and whole and small,
+               f"{len(gate_t)} to_gate bodies, records of each {[len(b.get('logs') or []) for b in gate_t]} all of its own server {own}, "
+               f"whole copy {[len(b.get('logs') or []) for b in gate_w]} records, bytes {[size(b) for b in gate_t]} "
+               f"under a third of {[size(b) for b in gate_w]} {small}")
     return 0 if ok else 1
 
 
