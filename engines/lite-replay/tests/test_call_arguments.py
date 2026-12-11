@@ -67,6 +67,8 @@ class CallArguments(unittest.TestCase):
 
     @staticmethod
     def arguments(tool, window):
+        if tool == "get_object_locking":
+            return {}  # it takes no window, and Lite refuses one (#323)
         return {**window, "wait_type": "CXPACKET"} if tool == TREND else dict(window)
 
     def test_tools_json_requires_only_what_lite_requires(self):
@@ -526,7 +528,7 @@ class CallArguments(unittest.TestCase):
         tool = "get_object_locking"
         plain = lite.call(tool, {"server_name": "lab-b"})
         self.assertFalse(plain[1])
-        self.assertNotIn("hours_back", json.loads(plain[0]))
+        self.assertNotIn("hours_back", plain[0])
         tail = ("The call was refused rather than run without it, because an argument this tool does not declare would have been "
                 "dropped and the answer would have been to a different question.")
         for key in ("hours_back", "as_of"):
@@ -544,10 +546,10 @@ class CallArguments(unittest.TestCase):
         """database_name keeps the rows of that database, a blank is no filter, and a filter with no row is `empty` (#323)."""
         lite = self.lite(MANY)
         tool = "get_object_locking"
-        plain = json.loads(lite.call(tool, {"server_name": "lab-b"})[0])
-        self.assertEqual(json.loads(lite.call(tool, {"server_name": "lab-b", "database_name": plain["objects"][0]["database_name"]})[0]), plain)
-        self.assertEqual(json.loads(lite.call(tool, {"server_name": "lab-b", "database_name": "  "})[0]), plain)
-        other = json.loads(lite.call(tool, {"server_name": "lab-b", "database_name": "NoSuchDatabase"})[0])
+        plain = lite.call(tool, {"server_name": "lab-b"})[0]
+        self.assertEqual(lite.call(tool, {"server_name": "lab-b", "database_name": plain["objects"][0]["database_name"]})[0], plain)
+        self.assertEqual(lite.call(tool, {"server_name": "lab-b", "database_name": "  "})[0], plain)
+        other = lite.call(tool, {"server_name": "lab-b", "database_name": "NoSuchDatabase"})[0]
         self.assertEqual(other["status"], "empty")
         self.assertNotIn("objects", other)
 
