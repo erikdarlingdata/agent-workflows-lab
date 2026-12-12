@@ -1177,7 +1177,7 @@ class TheFixture(unittest.TestCase):
         # A run that sent no start_run (CR2: no change, only too recent sets, no server, and a plan that died) has no run status. A
         # server that is not watched sends one (CR2b), and the run ends failed.
         words = {"noted": "succeeded", "no_change": "succeeded", "already_reviewed": "succeeded", "already_noted": "succeeded", "too_recent": "succeeded",
-                 "changes_not_watched": "failed", "bad_input": "failed", "step_failed": "failed", "held": "failed", None: "failed"}
+                 "changes_not_watched": "failed", "bad_input": "failed", "step_failed": "failed", "held": "failed", "read_failed": "failed", None: "failed"}
         for name, row in self.doc["cases"].items():
             with self.subTest(case=name):
                 sent = [c["call"]["call"] for c in row["ledger"]]
