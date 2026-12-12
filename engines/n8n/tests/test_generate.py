@@ -2102,6 +2102,125 @@ class ScheduleInputs(unittest.TestCase):
         self.assertEqual(self.trigger_rows(EXPORT)["body"], "={{ " + json.dumps({"window_hours": config["window_hours"]}) + " }}")
 
 
+TWO_READS_DOC = {"schema": 1, "workflow": "two-reads", "trigger": {"poll_minutes": 5, "manual": True}, "input": [],
+                 "ledger": {"step": "run-ledger", "start_after": "w", "run_key": "$run_key"},
+                 "parts": [{"id": "w", "step": "oncall-window"},
+                           {"id": "first", "tool": "list_servers"},
+                           {"id": "second", "tool": "get_deadlocks"},
+                           {"id": "use", "step": "oncall-submit", "in": {"first": "first", "second": "second"}}],
+                 "report": [{"id": "rep", "step": "investigation-report"}]}
+
+
+def two_reads(second, passes_input):
+    """The body that the step after two reads got, when the first read answered `empty` and the second gave `second` (a text, or the
+    McpFailed class for a read that failed to connect). `passes_input` is what a failed read hands on: its input item, or only its error."""
+    calls = []
+
+    def step(name, body):
+        calls.append((name, copy.deepcopy(body)))
+        return copy.deepcopy(GO)
+
+    def lite(tool, arguments):
+        if tool == "list_servers":
+            return '{"status": "empty"}'
+        if second is n8n_offline.McpFailed:
+            raise n8n_offline.McpFailed()
+        return second
+
+    run = n8n_offline.Run(generate.generate(TWO_READS_DOC), step, lite, "42")
+    run.failed_node_passes_input = passes_input
+    run.run(start="Run by webhook", item={"body": {}})
+    return body_of(calls, "oncall-submit")
+
+
+class FailedReads(unittest.TestCase):
+    """A read that fails to connect is read as an error and never as the answer of the read before it."""
+    NOT_A_LIST = {"status": "error", "message": "the content in the result of get_deadlocks is not a list"}
+
+    def test_a_read_that_fails_to_connect_after_an_empty_answer_is_not_read_as_empty(self):
+        for passes_input in (True, False):
+            with self.subTest(passes_input=passes_input):
+                got = two_reads(n8n_offline.McpFailed, passes_input)
+                self.assertEqual(got, {"first": {"status": "empty"}, "second": self.NOT_A_LIST})
+
+    def test_a_read_that_connects_after_an_empty_answer_gives_its_own_answer(self):
+        got = two_reads('{"status": "ok", "rows": [1]}', True)
+        self.assertEqual(got, {"first": {"status": "empty"}, "second": {"status": "ok", "rows": [1]}})
+
+
+REFUSED_ANSWER = next(n for n in EXPORT["nodes"] if n["name"] == REFUSED)["parameters"]["responseBody"]
+
+
+def refused_body(answer_):
+    """The body that the refused answer to the approver holds when the node before it gave `answer_`."""
+    ev = n8n_offline.Evaluator()
+    try:
+        return json.loads(ev.value(REFUSED_ANSWER, answer_, {}, "x", "1"))
+    finally:
+        ev.close()
+
+
+class RefusedApproverAnswer(unittest.TestCase):
+    """The 403 answer carries the error text of a call that threw, and never n8n's whole error object (it can hold the request that was made)."""
+    OBJECT = {"message": "connect refused", "name": "NodeApiError", "description": "x", "request": {"headers": {"authorization": "Bearer SECRETVALUE"}}}
+
+    def test_an_error_object_gives_its_message_only(self):
+        got = refused_body({"error": self.OBJECT})
+        self.assertEqual(got["reasons"], ["connect refused"])
+        self.assertNotIn("SECRETVALUE", json.dumps(got))
+
+    def test_an_error_text_is_the_text(self):
+        self.assertEqual(refused_body({"error": "the runner gave no answer"})["reasons"], ["the runner gave no answer"])
+
+    def test_an_error_with_no_message_and_no_error_give_the_fixed_text(self):
+        for answer_ in ({"error": {"name": "NodeApiError"}}, {"error": 5}, {}):
+            with self.subTest(answer=answer_):
+                self.assertEqual(refused_body(answer_)["reasons"], ["the check gave no answer"])
+
+    def test_the_reasons_of_the_check_come_first(self):
+        self.assertEqual(refused_body({"output": {"reasons": ["no"]}, "error": self.OBJECT})["reasons"], ["no"])
+
+
+class PathsAndKeys(unittest.TestCase):
+    """The reads of a path and the key of a loop, as the interpreter makes them (engines/langgraph/interpreter.py resolve and the loop key)."""
+
+    @staticmethod
+    def doc(a_in=None, b_in=None):
+        doc = copy.deepcopy(LOOP_DOC)
+        if a_in is not None:
+            doc["parts"][1]["do"][0]["in"] = a_in
+        if b_in is not None:
+            doc["parts"][1]["do"][1]["in"] = b_in
+        return doc
+
+    def test_a_whole_body_that_reads_nothing_is_an_empty_object(self):
+        whole, _ = loop_bodies([{"id": 3}], self.doc(a_in="x.nothing"))
+        self.assertEqual(whole, [{}])
+
+    def test_a_whole_body_that_reads_null_is_null_and_one_that_reads_a_value_is_the_value(self):
+        whole, _ = loop_bodies([{"id": None}, {"id": 4}], self.doc(a_in="x.id"))
+        self.assertEqual(whole, [None, 4])
+
+    def test_length_is_a_field_of_an_object_and_nothing_of_a_list_or_a_text(self):
+        _, field = loop_bodies([{"items": [1, 2], "length": 4}, "abc", {"items": {"length": 7}}, {"items": "abc"}],
+                               self.doc(b_in={"n": "x.length", "m": "x.items.length"}))
+        self.assertEqual(field, [{"n": 4}, {}, {"m": 7}, {}])
+
+    @staticmethod
+    def keyed(items, key):
+        doc = copy.deepcopy(LoopRecords.KEYED)
+        doc["parts"][1]["key"] = key
+        return each_run(items, doc)
+
+    def test_a_key_that_is_no_text_is_its_json_text(self):
+        for element, want in (({"id": 3}, "3"), ({"id": True}, "true"), ({"id": None}, "null"), ({}, "null"), ({"id": "p"}, "p")):
+            with self.subTest(element=element):
+                self.assertEqual(list(self.keyed([element], "x.id")), [want])
+
+    def test_a_key_that_is_a_list_length_reads_nothing(self):
+        self.assertEqual(list(self.keyed([{"id": [1, 2]}], "x.id.length")), ["null"])
+
+
 class RefusedStatus(unittest.TestCase):
     def test_the_status_of_a_refused_answer_is_the_one_of_the_output_then_the_top_one_then_error(self):
         # #123 C63.1: generate.REFUSED_STATUS is pinned here itself, and not only by the committed files that hold its text
