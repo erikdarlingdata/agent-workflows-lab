@@ -415,6 +415,42 @@ class DenyCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("Nothing is staged", result.stdout)
 
+    def test_nothing_staged_and_no_file_named_is_not_reported_as_clean(self):
+        # The check read nothing, so a zero exit and a "Clean" line would say that a check happened.
+        self.write_deny("Contoso\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("Nothing is staged", result.stdout)
+        self.assertNotIn("Clean", result.stdout)
+
+    def test_nothing_staged_with_a_named_file_still_checks_the_file(self):
+        self.write_deny("Contoso\n")
+        body = os.path.join(self.temp.name, "body.md")
+        with open(body, "w", encoding="utf-8") as f:
+            f.write("runs on Contoso\n")
+        hit = self.run_check(body)
+        self.assertEqual(hit.returncode, 1, hit.stdout + hit.stderr)
+        with open(body, "w", encoding="utf-8") as f:
+            f.write("nothing here\n")
+        clean = self.run_check(body)
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        self.assertIn("Clean", clean.stdout)
+
+    def test_utf16_deny_list_with_no_bom_and_a_name_outside_latin1_finds_the_name(self):
+        # A name in Cyrillic puts a non-NUL high byte in the first hundred characters, so the head check of decode_text does not
+        # call the list UTF-16, and the old load read it as garbage that matched nothing.
+        name = chr(0x41f) + chr(0x440) + chr(0x438) + chr(0x43c) + chr(0x435) + chr(0x440)
+        for encoding in ("utf-16-le", "utf-16-be"):
+            for text in ("Contoso\n" + name + "\n", name + "\r\n"):
+                with self.subTest(encoding=encoding, text=repr(text)):
+                    with open(self.deny, "wb") as f:
+                        f.write(text.encode(encoding))
+                    self.stage("notes.md", "runs on " + name + "\n")
+                    result = self.run_check()
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("deny list entry", result.stdout)
+                    self.assertNotIn(name, result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

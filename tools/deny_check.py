@@ -14,7 +14,7 @@ The output names the place and the line number of each hit and the number of the
 deny list entry, never the name itself, so the output is safe to paste.
 
 Exit codes: 0 clean, 1 a name was found, 2 the deny list is missing, unreadable or empty,
-or a git command failed.
+a git command failed, or nothing was checked (nothing staged and no file named).
 """
 import re
 import subprocess
@@ -88,9 +88,24 @@ def read_text(path):
     return decode_text(read_bytes(path))
 
 
+def decode_deny_list(raw):
+    """The text of a deny list. decode_text reads UTF-16 with no BOM only when the first hundred characters are all Latin-1, so a
+    list with a Cyrillic, Greek or CJK name read as garbage: the NULs were dropped, the rest was read as cp1252, no name matched
+    anything, and every file passed. A list is short and is read whole, so a list with no BOM is read as UTF-16 when its NULs sit
+    mostly in one byte position of each pair (the high byte of the Latin-1 characters and of each line break)."""
+    if not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        low_nuls = raw[0::2].count(0)
+        high_nuls = raw[1::2].count(0)
+        if high_nuls > 2 * low_nuls:
+            return raw.decode("utf-16-le", errors="replace")
+        if low_nuls > 2 * high_nuls:
+            return raw.decode("utf-16-be", errors="replace")
+    return decode_text(raw)
+
+
 def load_names(path):
     names = []
-    for line in read_text(path).splitlines():
+    for line in decode_deny_list(read_bytes(path)).splitlines():
         name = line.strip()
         if name and not name.startswith("#"):
             names.append(name.casefold())
@@ -194,7 +209,9 @@ def main(argv):
 
     files, anything_staged = staged_files()
     if not anything_staged and len(argv) == 2:
-        print("Nothing is staged. Stage your changes, then run the check again.")
+        # Nothing was read, so a clean answer would say a check happened that did not.
+        print("Nothing is staged and no file is named, so nothing was checked. Stage your changes, then run the check again.")
+        return 2
     hits = 0
     for number, (path, raw) in enumerate(files, start=1):
         # A path that holds a name is never printed, so the output stays safe to paste.

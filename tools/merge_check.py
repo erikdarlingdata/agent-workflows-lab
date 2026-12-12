@@ -13,6 +13,12 @@ pull request whose head shares no history with main gets the row "no merge base"
 A head that cannot be fetched (it fails, or takes over FETCH_SECONDS) gets the row "not fetched" and is in no pair. At most MAX_PAIRS
 pairs are merged in one run, and the report says so when that cuts.
 
+Each merge has its own limit of MERGE_SECONDS, and all the merges of a run have MERGE_TOTAL_SECONDS between them, so that the fetches
+and the merges end inside the 15 minutes of the job (a job that runs out is cancelled and writes no report). A pull request whose merge
+with main runs over its limit, or that is reached when the total is used, gets the row "not merged" and is in no pair. When a pair
+merge runs over its limit, or the total is used, the pairs after it are not checked, and the report says how many were (the same line
+as a cut by MAX_PAIRS).
+
 The report is a table for the job summary and never a failure by itself. The exit code is 1 only when the check could not run: a
 list or a merge-tree that did not answer, or no head fetched at all (an expired token fails every fetch), so a green job is never
 shown for a check that did not happen. One failed fetch among fetched heads is a row and exit 0. When a head is in no pair (not
@@ -42,10 +48,18 @@ FETCH_TOTAL_SECONDS = 600
 # The most pairs of pull requests merged in one run. Each pair is one `git merge-tree`, and the pairs grow with the square of the
 # pull requests that merge cleanly with main. When it cuts, the summary says how many were checked of how many.
 MAX_PAIRS = 500
+# Each merge is stopped after MERGE_SECONDS, and once the merges of one run have used MERGE_TOTAL_SECONDS the merges still to do are
+# not done. The fetches can use 600 seconds, so the 180 here leave the rest of the 15 minutes to the checkout and the list.
+MERGE_SECONDS = 60
+MERGE_TOTAL_SECONDS = 180
 
 # A merge commit made here needs a name and an address, and the runner has none configured. Nothing is pushed.
 IDENTITY = {"GIT_AUTHOR_NAME": "merge-check", "GIT_AUTHOR_EMAIL": "merge-check@localhost",
             "GIT_COMMITTER_NAME": "merge-check", "GIT_COMMITTER_EMAIL": "merge-check@localhost"}
+
+
+class GitTimeout(RuntimeError):
+    """A git command that ran over its time limit and was killed."""
 
 
 def git(repo, *args, env=None, ok=(0,), timeout=None):
@@ -63,18 +77,19 @@ def git(repo, *args, env=None, ok=(0,), timeout=None):
         else:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
         proc.communicate()
-        raise RuntimeError(f"git {' '.join(args[:2])} did not finish in {timeout} seconds") from None
+        raise GitTimeout(f"git {' '.join(args[:2])} did not finish in {timeout} seconds") from None
     if proc.returncode not in ok:
         raise RuntimeError(f"git {' '.join(args[:2])} exited {proc.returncode}: {stderr.strip() or stdout.strip()}")
     return stdout, proc.returncode
 
 
-def merge_tree(repo, ours, theirs):
+def merge_tree(repo, ours, theirs, timeout=None):
     """(the tree of the merge, the conflicted files) of two commits. The files are empty for a clean merge. `git merge-tree
     --write-tree` exits 0 for a clean merge and 1 for a conflict, and anything else (a name that is no commit, histories that
     share nothing) is an error and raises, and so is an answer whose first line is no tree, so neither is read as a clean merge.
-    It runs with -z, so that a file name with a character outside ASCII is the name itself and not git's quoted form."""
-    out, code = git(repo, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs, ok=(0, 1))
+    It runs with -z, so that a file name with a character outside ASCII is the name itself and not git's quoted form. With a `timeout`
+    in seconds, a merge that runs longer raises GitTimeout."""
+    out, code = git(repo, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs, ok=(0, 1), timeout=timeout)
     # With -z the answer is the tree and then each conflicted file, each ended by NUL, and an empty field where the messages would
     # begin. A git that ends the tree with a line break and not a NUL gives "tree<LF>file" as its first field, so both are read.
     fields = out.split("\0")
@@ -106,29 +121,54 @@ def has_merge_base(repo, ours, theirs):
     return bool(out.strip())
 
 
-def check(repo, base, heads, max_pairs=MAX_PAIRS):
+def check(repo, base, heads, max_pairs=MAX_PAIRS, clock=time.monotonic, unmerged=None):
     """({number: conflicted files, [] when clean, None when it shares no history with the base}, {(a, b): conflicted files} for each
     conflicting pair, [numbers not in a pair because they conflict with the base], None or (pairs checked, pairs there are) when
-    `max_pairs` stopped the pair loop, which runs in the order of the numbers).
+    `max_pairs` or the time of the merges stopped the pair loop, which runs in the order of the numbers).
 
     `heads` is {number: commit}. A pull request that conflicts with the base against main is left out of every pair, and so is one
     with no merge base: `git merge-tree` exits 128 for it, and one such pull request (anyone can open one) must not stop the table
-    for the rest. Each pair is the merge results of the two pull requests, so the files of a pair are what the two make between them."""
+    for the rest. Each pair is the merge results of the two pull requests, so the files of a pair are what the two make between them.
+
+    Each merge has MERGE_SECONDS, and the merges together have MERGE_TOTAL_SECONDS (counted by `clock`, which is time.monotonic and
+    which a case replaces). A pull request whose merge with the base runs over its time, or is not started because the total is used,
+    is not in the answer: its number is appended to the list `unmerged` (a list that the caller passes), and it is in no pair. A pair
+    whose merge runs over its time, or is not started because the total is used, stops the pair loop, and `cut` says how far it got."""
+    if unmerged is None:
+        unmerged = []
     against_main, merged = {}, {}
+    started = clock()
     for number in sorted(heads):
+        left = MERGE_TOTAL_SECONDS - (clock() - started)
+        if left <= 0:
+            print(f"#{number}: not merged, the {MERGE_TOTAL_SECONDS} seconds for the merges are used", file=sys.stderr)
+            unmerged.append(number)
+            continue
         if not has_merge_base(repo, base, heads[number]):
             against_main[number] = None
             continue
-        tree, files = merge_tree(repo, base, heads[number])
+        try:
+            tree, files = merge_tree(repo, base, heads[number], timeout=min(MERGE_SECONDS, left))
+        except GitTimeout as error:
+            print(f"#{number}: not merged, {error}", file=sys.stderr)
+            unmerged.append(number)
+            continue
         against_main[number] = files
         if not files:
             merged[number] = merge_commit(repo, base, heads[number], tree)
     pairs, cut = {}, None
+    total = len(merged) * (len(merged) - 1) // 2
     for done, (a, b) in enumerate(itertools.combinations(sorted(merged), 2)):
-        if done == max_pairs:
-            cut = (max_pairs, len(merged) * (len(merged) - 1) // 2)
+        left = MERGE_TOTAL_SECONDS - (clock() - started)
+        if done == max_pairs or left <= 0:
+            cut = (done, total)
             break
-        _, files = merge_tree(repo, merged[a], merged[b])
+        try:
+            _, files = merge_tree(repo, merged[a], merged[b], timeout=min(MERGE_SECONDS, left))
+        except GitTimeout as error:
+            print(f"pair #{a} and #{b}: not merged, {error}", file=sys.stderr)
+            cut = (done, total)
+            break
         if files:
             pairs[(a, b)] = files
     return against_main, pairs, sorted(n for n, files in against_main.items() if files), cut
@@ -157,17 +197,21 @@ def cell(text):
     return WWW.sub(lambda found: found.group()[:-1] + "\\.", escaped)
 
 
-def render(base, against_main, pairs, left_out, cut=None, not_fetched=()):
+def render(base, against_main, pairs, left_out, cut=None, not_fetched=(), unmerged=()):
     """The report as Markdown: a table of each pull request against the base, then one row for each conflicting pair. `cut` is what
-    check() gave when MAX_PAIRS stopped it, and `not_fetched` the numbers of the pull requests whose head could not be fetched."""
+    check() gave when MAX_PAIRS or the time of the merges stopped it, `not_fetched` the numbers of the pull requests whose head could
+    not be fetched, and `unmerged` the numbers of those whose merge with the base ran out of time (check() filled the list)."""
     lines = [f"### Open pull requests against {base}", ""]
     # A head with no merge base is not in left_out (check() lists only the ones that conflict), and is in no pair all the same (#79).
     no_base = sorted(n for n, files in against_main.items() if files is None)
-    if against_main or not_fetched:
+    if against_main or not_fetched or unmerged:
         lines += ["| PR | against main | conflicted files |", "|---|---|---|"]
-        for number in sorted(set(against_main) | set(not_fetched)):
+        for number in sorted(set(against_main) | set(not_fetched) | set(unmerged)):
             if number in not_fetched:
                 lines.append(f"| #{number} | not fetched |  |")
+                continue
+            if number in unmerged:
+                lines.append(f"| #{number} | not merged |  |")
                 continue
             files = against_main[number]
             state = "no merge base" if files is None else "conflicts" if files else "clean"
@@ -179,15 +223,20 @@ def render(base, against_main, pairs, left_out, cut=None, not_fetched=()):
         lines += ["| PR | PR | conflicted files |", "|---|---|---|"]
         for (a, b), files in sorted(pairs.items()):
             lines.append(f"| #{a} | #{b} | {cell(', '.join(files))} |")
-    elif not_fetched or cut or left_out or no_base:
+    elif not_fetched or unmerged or cut or left_out or no_base:
         lines.append("No pair that was checked conflicts. This covers only the pairs that were checked, and the lines below say what was not.")
     else:
         lines.append("No pair of pull requests conflicts.")
     if cut:
         lines += ["", f"Only {cut[0]} of the {cut[1]} pairs were checked, the first by pull request number, because a run checks at most "
-                      f"{cut[0]} pairs (MAX_PAIRS in tools/merge_check.py). The other {cut[1] - cut[0]} are not reported."]
+                      f"{MAX_PAIRS} pairs (MAX_PAIRS in tools/merge_check.py), gives all its merges {MERGE_TOTAL_SECONDS} seconds "
+                      f"(MERGE_TOTAL_SECONDS) and stops a merge after {MERGE_SECONDS} seconds (MERGE_SECONDS). "
+                      f"The other {cut[1] - cut[0]} are not reported."]
     if not_fetched:
         lines += ["", "Not checked at all, because the head fetch failed or ran out of time: " + ", ".join(f"#{n}" for n in sorted(not_fetched)) + "."]
+    if unmerged:
+        lines += ["", "Not checked at all, because the merge with main ran over its time or the time for the merges was used: "
+                      + ", ".join(f"#{n}" for n in sorted(unmerged)) + "."]
     if left_out:
         lines += ["", "Not checked in a pair, because it conflicts with main: " + ", ".join(f"#{n}" for n in left_out) + "."]
     if no_base:
@@ -250,8 +299,9 @@ def main(argv=None):
     opened = list_open_pull_requests(args.repository)
     not_fetched = fetch_heads(args.repo, opened)
     heads = {n: git(args.repo, "rev-parse", f"refs/merge-check/{n}^{{commit}}")[0].strip() for n in opened if n not in not_fetched}
-    against_main, pairs, left_out, cut = check(args.repo, args.base, heads)
-    report = render(args.base, against_main, pairs, left_out, cut, not_fetched)
+    unmerged = []
+    against_main, pairs, left_out, cut = check(args.repo, args.base, heads, unmerged=unmerged)
+    report = render(args.base, against_main, pairs, left_out, cut, not_fetched, unmerged)
     print(report)
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as f:

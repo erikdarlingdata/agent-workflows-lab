@@ -68,6 +68,8 @@ Never run lab code on the server of a client. Test on your own test instance. If
 
 Three contributors build the lab: `field-1`, `field-2` and `erik-session`. Nobody owns an area. The owner gives each field contributor a brief. One field contributor who did not write a pull request reviews it. A pull request of a kind that "Branches and pull requests" lists gets a second reviewer as well.
 
+Pull requests from forks are accepted, and they are untrusted: the author is not one of the three contributors, can push to the branch at any time, and writes the pull request body and every file in it. A review names the head that it read in its `Head reviewed:` line, and it counts for that head only. The merge is pinned to that head (see "Branches and pull requests"), so a push after the review never merges on that review.
+
 Read the diff and run the test of the component. Then post one review:
 
 ```
@@ -122,6 +124,12 @@ If you know a way that the design of the lab breaks in practice, open an issue w
     - It changes what a report says is true.
   - The latest verdict of each reviewer is `Verdict: merge`, in a review whose `Head reviewed:` line names the current head.
 
-  The owner, erik-session, or a field contributor whom the owner has asked to merge it may merge it.
+  The owner, erik-session, or a field contributor whom the owner has asked to merge it may merge it. Merge with the reviewed head pinned. Pass the commit that the counting reviews name in their `Head reviewed:` line:
+
+  ```
+  gh pr merge <number> -R erikdarlingdata/agent-workflows-lab --match-head-commit <reviewed commit>
+  ```
+
+  The check of the head above is a read made before the merge, and an author who pushes between that read and the merge would otherwise get the new commit merged on a review of the old one. With the head pinned, `gh` refuses the merge when the head is no longer that commit, and the pull request needs a new review.
 - Never print, log or commit the GitHub token.
 - If you cannot push to GitHub, make a patch with `git format-patch origin/main --stdout > <name>.patch` and give the patch to Erik.
