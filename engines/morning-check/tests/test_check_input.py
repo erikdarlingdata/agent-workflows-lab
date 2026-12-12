@@ -26,7 +26,7 @@ CHECK = cb.MC.parents[1] / "components" / "number-check" / "check.py"
 TEXT_KEY_NAMES = ["text", "sql", "statement", "batch", "command", "query", "xml", "plan", "message", "note", "notes", "error",
                   "hint", "detail", "reason", "description", "application", "app", "program", "host", "hostname", "login",
                   "user", "username", "name", "database", "transaction_name", "input_buffer", "path", "mount_point", "host_object",
-                  "slowest", "tag", "tag_filter", "databases_left_out", "filter_applied", "compiled_parameter", "note_summary"]
+                  "slowest", "tag", "tag_filter", "databases_left_out", "filter_applied", "note_summary"]
 
 
 class Cases(unittest.TestCase):
@@ -979,13 +979,12 @@ class SupportOfMeasuredData(unittest.TestCase):
         counted = self.doc(result, summary="There were 2 blocked process reports and 2 databases were left out.")
         self.assertEqual(self.stopped_on(counted), [])
 
-    def test_a_text_that_holds_a_tag_or_a_parameter_value_or_a_run_note_is_no_support(self):
-        # The sweep of every string key (round 1 of PR 375): three keys hold a text with a name or a value of the monitored
-        # server's data in it, `filter_applied` (`query tag '<tag>'`), `compiled_parameters` (a value for each parameter of a
-        # plan) and `note_summary` (the text of `last_note`). No digit of one of them backs a number of the write-up, and a
-        # figure of Lite beside them still does.
+    def test_a_text_that_holds_a_tag_or_a_run_note_is_no_support(self):
+        # The sweep of every string key (round 1 of PR 375): two keys hold a text with a name of the monitored server's data
+        # in it, `filter_applied` (`query tag '<tag>'`) and `note_summary` (the text of `last_note`). No digit of one of them
+        # backs a number of the write-up, and a figure of Lite beside them still does. `compiled_parameters` is not one of
+        # them (the next case).
         for key, value in (("filter_applied", "query tag 'nightly 4711' (applied in SQL before the top-10 ranking)"),
-                           ("compiled_parameters", {"@p1": "(4711)", "@p2": "N'batch 4711'"}),
                            ("note_summary", "enumeration yielded 0 items for Sales4711")):
             with self.subTest(key=key):
                 result = {"reports_returned": 2, key: value}
@@ -996,6 +995,29 @@ class SupportOfMeasuredData(unittest.TestCase):
                 self.assertNotIn("ignore", check_input.run(said, CONFIG)["number_check_input"])
                 kept = self.doc(result, summary="There were 2 blocked process reports.")
                 self.assertEqual(self.stopped_on(kept), [])
+
+    def test_a_regression_that_cites_its_compiled_value_passes_the_number_check_and_gets_its_approval_request(self):
+        # `compiled_parameters` is data, not collected text (#2): the write-up of a regression cites the compiled value, the
+        # fix request takes its values from the data and never from the write-up, and the approver sees them. With the key on
+        # the text list, 900 (found only under it) stopped the number check and `build_approvals` made no request.
+        import test_build_approvals as tba
+        text = "(@k int)SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = @k"
+        found = tba.finding(rows=[tba.row(query_text=text, compiled_parameters={"@k": "(900)"})])
+        doc = json.loads(json.dumps(cb.load(cb.MC / "cases" / "check_input" / "builds-data-from-the-slice-and-tool-results.json")["input"]))
+        doc["finding"].update(id=found["id"], kind=found["kind"], server=found["server"], data=found["data"])
+        doc["investigation"]["result"].update(summary="The query regressed and was compiled with @k = (900).", proposed_fix=None,
+                                              evidence=[{"tool": "get_query_store_regressions", "field": "compiled_parameters.@k", "value": "(900)"}])
+        doc["investigation"]["tool_data"] = []
+        _, answer = number_check(doc)
+        self.assertEqual((answer["status"], answer["continue"], answer["unsupported"]), ("ok", True, []), answer)
+        mod = tba.load_module(tba.SOURCE, "build_approvals_for_the_compiled_value")
+        env = tba.Env()
+        try:
+            out = tba.run_build(mod, env, {found["id"]: tba.passed_check("first")}, findings=[found],
+                                invs=[tba.inv_entry(found["id"], number_check=answer)])
+        finally:
+            env.close()
+        self.assertEqual(([r["finding_id"] for r in out["requests"]], out["no_request"]), ([found["id"]], []), out)
 
     # Round 2 of PR 23: the blanking of a name stays inside the name.
     def test_a_name_with_no_digit_hides_no_magnitude_of_a_claim(self):
