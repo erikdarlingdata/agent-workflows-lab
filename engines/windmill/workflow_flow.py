@@ -1,4 +1,4 @@
-"""Builds a Windmill flow from a workflow file (schema 1, components/workflow-spec/README.md) (part 6a of #148). build(doc) returns the flow
+"Builds a Windmill flow from a workflow file (schema 1, components/workflow-spec/README.md) (part 6a of #148). build(doc) returns the flow
 in the shape of a flow.json of the wmill CLI (summary, description, value.modules, schema), with the text of no script in it: each module names a script of engines/windmill/scripts as "!inline <file>", and
 push.py puts the text in. The file must pass components/workflow-spec/check_workflow.py first. This module decides nothing
 about the morning check and holds no logic of it: a step is a call of runner_step.py, a Lite read a call of lite_call.py.
@@ -14,7 +14,10 @@ The shapes, from #148 section 4 and the rulings GW13 to GW16:
   arm, the ids of its own nest, and the stop. A path reads an id where it is (results.<id>) or through the nest that holds it.
 - for_each is a forloopflow that does not stop at an item (skip_failures false). Each arm of an item ends with a record
   (loop_record.py), so the loop's result is the list of records. key and collect are one script after the loop.
-- The approval wait is a whileloopflow, `wait_loop`: the suspend step, the answer, the check, the end of the round.
+- The approval wait is a whileloopflow, `wait_loop`: the suspend step, the answer, the check, the end of the round. It is asked for only when
+  the run made no stop (run_stop's stop is null): a run that ended at a clean stop ends there, as on LangGraph and n8n.
+- The input of each script module that is computed from earlier answers is one JSON text (data()), which the script parses: no collected
+  string is then an argument that the worker could read as a reference to a variable or a resource.
 - $now is read once per step run, in a module of its own before the step (`<id>_now`). $run_at and $run_key come from engine_run.
 - ledger.report_before_start true (GW37 of #148, the rule of engines/langgraph/interpreter.py): the arm of a stop with the default
   on_false at or before start_after makes the stop record, which raises for a failure (GW37a: no report, no ledger call). For a
@@ -31,9 +34,9 @@ THE PATH RULE, written once (field-2's rule, GW13). A value that a module takes 
   - as a value of that object literal, the trimmed form of a loop (#276): TRIM_HEAD called with a plain path, keep (null or a list of
     names), drop (a list of lists of names) and where (null, or [the names of a field, a plain path]), which cuts the records as project_records.py does;
 and nothing else. plain_problems(expr) says what is wrong with an expression. The only other expressions are the fixed templates:
-a branch test (a plain path === true, branch_problems), a loop iterator (a plain path), the clock of $now (NOW), and the end of
+a branch test (a plain path === true, or === null for the run's stop, branch_problems), a loop iterator (a plain path), the clock of $now (NOW), and the end of
 the wait (STOP_AFTER_IF) and its retry (RETRY_IF).
-"""
+"
 import importlib.util
 import json
 import re
@@ -68,7 +71,8 @@ PATH_RE = re.compile(PATH)
 OBJECT_RE = re.compile(rf"\(\{{(?: {ENTRY}(?:, {ENTRY})* )?\}}\)")
 # A whole body read from a step that goes on: the path, then `?? {}` for a step that stopped and left no object (GW20).
 WHOLE_RE = re.compile(rf"{PATH} \?\? \{{\}}")
-BRANCH_RE = re.compile(rf"(?:{PATH} === null \|\| )?{PATH} === true")
+# A branch test is a plain path === true (a step that goes on), or a plain path === null (no stop: the run ends at any stop, clean or not).
+BRANCH_RE = re.compile(rf"(?:{PATH} === null \|\| )?{PATH} === true|{PATH} === null")
 
 NOW = r"({ now: new Date().toISOString().replace(/\.\d+Z$/, 'Z') })"
 STOP_AFTER_IF = "result.resumed === true || result.deadline_passed === true"
@@ -92,11 +96,11 @@ AROUND_KEY = "around"
 LITE = {"lite_url": "$var:f/lab/lite_mcp_url", "lite_token": "$var:f/lab/lite_mcp_token"}
 # Names the builder makes for itself. A file id may not use them: a module id is one name in the whole flow.
 RESERVED = {"engine_run", "start_run", "finish_run", "run_stop", "run_failed", "wait_loop", "wait_for_approval", "answer",
-            "check_resume", "wait_end", "decide_input", "stop"}
+            "check_resume", "wait_end", "decide_input", "stop", "approval_runs"}
 
 
 def checker():
-    """The module of components/workflow-spec/check_workflow.py, loaded from its path so that no import path is changed."""
+    "The module of components/workflow-spec/check_workflow.py, loaded from its path so that no import path is changed."""
     path = Path(__file__).resolve().parents[2] / "components" / "workflow-spec" / "check_workflow.py"
     spec = importlib.util.spec_from_file_location("check_workflow_of_the_builder", path)
     module = importlib.util.module_from_spec(spec)
@@ -105,17 +109,18 @@ def checker():
 
 
 def plain_problems(expr):
-    """What is wrong with the expression of an input transform, as a list of texts: empty when it is a plain path or one
-    object literal of plain paths and constants (or the clock of $now)."""
+    "What is wrong with the expression of an input transform, as a list of texts: empty when it is a plain path or one
+    object literal of plain paths and constants (or the clock of $now), alone or inside data()'s JSON.stringify( )."
     if not isinstance(expr, str):
         return [f"{expr!r} is not text"]
+    expr = unwrapped(expr)
     if expr == NOW or expr == "({})" or PATH_RE.fullmatch(expr) or OBJECT_RE.fullmatch(expr) or WHOLE_RE.fullmatch(expr):
         return []
     return [f"{expr[:80]!r} is not a plain path, an object literal of plain paths, or the clock of $now"]
 
 
 def branch_problems(expr):
-    return [] if isinstance(expr, str) and BRANCH_RE.fullmatch(expr) else [f"{str(expr)[:80]!r} is not a plain path === true"]
+    return [] if isinstance(expr, str) and BRANCH_RE.fullmatch(expr) else [f"{str(expr)[:80]!r} is not a plain path === true or === null"]
 
 
 def static(value):
@@ -126,14 +131,30 @@ def js(expr):
     return {"type": "javascript", "expr": expr}
 
 
+def data(expr):
+    "The input of a script module that is computed from earlier answers: the value of the expression as one JSON text, which the
+    script parses (json.loads). The worker replaces a string of the form of a variable or resource reference ($var:..., $res:...)
+    in the arguments of a job, at the top level and inside an object or a list. A collected string that had that form would
+    become the value of a variable, such as the runner key or the Lite token. As a JSON text the whole argument starts with a brace,
+    a bracket, a quote or a digit and not with `$`, and the strings inside it are not arguments, so nothing in it is replaced,
+    whether or not the worker resolves a computed input. Only the constants of the flow (static) hold references."
+    return js(f"JSON.stringify({expr})")
+
+
+def unwrapped(expr):
+    "The expression inside data(): what the path rule (plain_problems) reads. Any other text is returned as it is."""
+    head, tail = "JSON.stringify(", ")"
+    return expr[len(head):-len(tail)] if isinstance(expr, str) and expr.startswith(head) and expr.endswith(tail) else expr
+
+
 class Scope:
-    """One list of modules (the flow, a branch arm or a loop body): the ids it defines, its nest, and the ids that nest exports."""
+    "One list of modules (the flow, a branch arm or a loop body): the ids it defines, its nest, and the ids that nest exports."""
 
     def __init__(self, parent=None, as_name=None, suffix=None):
         self.parent, self.as_name = parent, as_name
         # GW37: the end of each module id made in this list, `_at_<id>` in the copy of `report` for a stop before start_run, else
         # empty. A list inside takes its parent's. The ids in defs are the file's (and the builder's own), with no suffix.
-        self.suffix = suffix if suffix is not None else (parent.suffix if parent is not None else "")
+        self.suffix = suffix if suffix is not None else (parent.suffix if parent is not None else )
         # (nest module id, ids it exports): a list may hold two, the nest of `parts` and the nest of `report`.
         self.defs, self.nests = [], []
         # nest module id -> the key of its answer that holds the exported ids (#255): an effect's unit keeps its around answers
@@ -158,8 +179,8 @@ class Builder:
         # The ids of the steps with on_false go_on: a step that stopped leaves no output, so a path through it can be missing.
         self.go_on = set()
         # GW37: while the copy of `report` for a stop before start_run is built, the end of each module id it makes, and the ids
-        # of `parts` (an id of them that is not readable there did not run: did_not_run). Else "" and None.
-        self.suffix, self.not_run = "", None
+        # of `parts` (an id of them that is not readable there did not run: did_not_run). Else  and None.
+        self.suffix, self.not_run = , None
 
         def collect(entries):
             for e in entries:
@@ -204,8 +225,8 @@ class Builder:
     # ---- paths
     @staticmethod
     def nest_path(scope, nest_id):
-        """The path of the object that holds the ids a nest exports: its answer, or the key of it that holds them (Scope.under)."""
-        return f"results.{nest_id}" + (f"?.{scope.under[nest_id]}" if nest_id in scope.under else "")
+        "The path of the object that holds the ids a nest exports: its answer, or the key of it that holds them (Scope.under)."""
+        return f"results.{nest_id}" + (f"?.{scope.under[nest_id]}" if nest_id in scope.under else )
 
     def locate(self, name, scope):
         for s in scope.chain():
@@ -233,14 +254,14 @@ class Builder:
             # the wait builds the input of `approval.after` again from a list further out).
             return f"{self.locate(now_id, scope)}?.now"
         head, *rest = text.split(".")
-        suffix = "".join("?." + field for field in rest)
+        suffix = .join("?." + field for field in rest)
         if any(s.as_name == head for s in scope.chain()):
             return "flow_input.iter.value" + suffix
         return self.locate(head, scope) + suffix
 
     def trimmed(self, v, scope, now_id):
-        """The trimmed form of a loop (#276): the records the path gives, read as any path is, then cut by TRIM_HEAD (the rules of
-        project_records.py). keep and drop are the file's own constants, drop with each dotted path split into its parts."""
+        "The trimmed form of a loop (#276): the records the path gives, read as any path is, then cut by TRIM_HEAD (the rules of
+        project_records.py). keep and drop are the file's own constants, drop with each dotted path split into its parts."
         keep = "null" if v.get("keep") is None else json.dumps(v["keep"])
         drop = json.dumps([path.split(".") for path in v.get("drop") or []])
         where = v.get("where")
@@ -259,9 +280,9 @@ class Builder:
         return self.path(v, scope, now_id)
 
     def did_not_run(self, text, scope):
-        """GW37: True for a path of the copy of `report` (for a stop before start_run) whose head is an id of `parts` that is not
+        "GW37: True for a path of the copy of `report` (for a stop before start_run) whose head is an id of `parts` that is not
         readable there. Such an entry comes after the stop and did not run. The interpreter reads it as null, and a path into it
-        as nothing (resolve in engines/langgraph/interpreter.py). False everywhere else, where such a path raises in locate."""
+        as nothing (resolve in engines/langgraph/interpreter.py). False everywhere else, where such a path raises in locate."
         if self.not_run is None or not isinstance(text, str) or text.startswith("$"):
             return False
         head = text.split(".")[0]
@@ -284,7 +305,7 @@ class Builder:
                 return "({})"  # a path into an entry that did not run gives nothing, and the interpreter sends {}
             # A whole body read from a step that goes on is {} when that step stopped and left no object (ruling GW20 on #148: the
             # gate gets {} after a to_gate stop, as the interpreter sends), since a body of null is no object for the runner.
-            return self.path(spec, scope, now_id) + (" ?? {}" if spec.split(".")[0] in self.go_on else "")
+            return self.path(spec, scope, now_id) + (" ?? {}" if spec.split(".")[0] in self.go_on else )
         pairs = []
         for key, v in spec.items():
             if not re.fullmatch(NAME, key) or key == "__proto__":
@@ -306,7 +327,7 @@ class Builder:
 
     # ---- entries
     def runner(self, mid, step, body, tries=1, seconds=None):
-        transforms = {"step": static(step), "body": js(body), "timeout_seconds": static(seconds or STEP_SECONDS.get(step, 60)),
+        transforms = {"step": static(step), "body": data(body), "timeout_seconds": static(seconds or STEP_SECONDS.get(step, 60)),
                       **{k: static(v) for k, v in RUNNER.items()}, "max_body_bytes": static(MAX_BODY_BYTES)}
         extra = {"continue_on_error": True}
         if tries > 1:
@@ -317,7 +338,7 @@ class Builder:
     def call(self, e, mid, scope, now_id):
         if "step" in e:
             return self.runner(mid, e["step"], self.body(e.get("in"), scope, now_id), e.get("tries", 1))
-        transforms = {"tool": static(e["tool"]), "arguments": js(self.body(e.get("in"), scope, now_id)),
+        transforms = {"tool": static(e["tool"]), "arguments": data(self.body(e.get("in"), scope, now_id)),
                       "timeout_seconds": static(TOOL_SECONDS), **{k: static(v) for k, v in LITE.items()},
                       # GW36 (#148): a tool answers its parsed answer, as LangGraph's lite() does, and not the MCP result
                       "answer_only": static(True)}
@@ -330,7 +351,7 @@ class Builder:
         return "step" in e and e.get("on_false", "stop") in ("stop", "end")
 
     def entry(self, e, scope):
-        """The modules of one entry, without the nest that its stop makes."""
+        "The modules of one entry, without the nest that its stop makes."""
         if "effect" in e:
             raise ValueError(f"{e['id']}: an effect is not built by this part")
         eid, out = e["id"], []
@@ -345,7 +366,7 @@ class Builder:
             now_id = None
             if self.uses_now(e.get("in")):
                 now_id = f"{eid}_now"
-                out.append(self.script(now_id, f"Clock of {eid}", "set_fields.py", {"value": js(NOW)}))
+                out.append(self.script(now_id, f"Clock of {eid}", "set_fields.py", {"value": data(NOW)}))
                 scope.defs.append(now_id)
             if e.get("when"):
                 test = f"{self.locate(e['when'], scope)}?.output?.continue === true"
@@ -370,8 +391,8 @@ class Builder:
             answers = ("({ " + ", ".join(f"{i}: results.{i}{s.suffix}" for i in do_ids if i in seen) + " })" if seen & set(do_ids)
                        else "({})")
             return [self.script(self.numbered(f"{eid}_record"), f"Record of an item of {eid}", "loop_record.py",
-                                {"as_name": static(item), "item": js("flow_input.iter.value"), "ids": static(do_ids),
-                                 "answers": js(answers)})]
+                                {"as_name": static(item), "item": data("flow_input.iter.value"), "ids": static(do_ids),
+                                 "answers": data(answers)})]
 
         modules, _ = self.build_list(e["do"], inner, "record", record)
         keyed = "key" in e or "collect" in e
@@ -381,7 +402,7 @@ class Builder:
                             "parallel": False, "modules": modules})
         arm = [loop]
         if keyed:
-            transforms = {"records": js(f"results.{loop['id']}"), "key_path": static(e.get("key"))}
+            transforms = {"records": data(f"results.{loop['id']}"), "key_path": static(e.get("key"))}
             if "collect" in e:
                 transforms["collect"] = static(e["collect"])
             arm.append(self.script(f"{eid}_keyed" if e.get("when") else eid, f"Keyed records of {eid}", "loop_collect.py", transforms))
@@ -398,29 +419,29 @@ class Builder:
             pairs += [f"{i}: {self.nest_path(scope, nest)}?.{i}" for i in exported if i not in scope.defs]
             pairs.append(f"stop: results.{nest}?.stop")
         return self.script(f"{nest_id}_export", f"Ids of the arm after {nest_id}", "set_fields.py",
-                           {"value": js("({ " + ", ".join(pairs) + " })" if pairs else "({})")})
+                           {"value": data("({ " + ", ".join(pairs) + " })" if pairs else "({})")})
 
     def stop_record(self, step_id, scope, raise_when_failed):
-        transforms = {"step": static(step_id), "answer": js(self.locate(step_id, scope)),
+        transforms = {"step": static(step_id), "answer": data(self.locate(step_id, scope)),
                       "raise_when_failed": static(raise_when_failed)}
         return self.script(self.numbered(f"{step_id}_stopped"), f"{step_id} stopped the list", "stop_record.py", transforms)
 
     def effect_unit(self, effect, around, scope, kind):
-        """The modules of an effect (GW31) and the entries it runs around, as one unit that answers {..., stop, stopped, go_on}
+        "The modules of an effect (GW31) and the entries it runs around, as one unit that answers {..., stop, stopped, go_on}
         (effect_end.py) under the id of the effect entry. begin_step runs before the first around entry, with the key made by
         effect_key.py (a path rule value has no concatenation). A begin_step that does not say go ends the unit with its stop.
         After the last around entry finish_step is sent `finished`. A stop at an around entry sends `failed` when its outcome is in
-        release_on (effect_release.py) and nothing for any other stop. A `when` skips the whole unit: no call and no entry of it."""
+        release_on (effect_release.py) and nothing for any other stop. A `when` skips the whole unit: no call and no entry of it."
         eid, spec, ledger = effect["id"], effect["effect"], self.doc["ledger"]
         raising = kind == "raise"
         run_key = self.path(ledger["run_key"], scope)
         key = f"{eid}_key"
         key_module = self.script(key, f"Key of {eid}", "effect_key.py",
-                                 {"prefix": static(spec.get("prefix", "")), "value": js(self.path(spec["key"], scope))})
+                                 {"prefix": static(spec.get("prefix", )), "value": data(self.path(spec["key"], scope))})
         step_name = spec.get("step_name") or around[-1]["step"]
 
         def ledger_call(mid, call, paths, **constants):
-            """The body of the on-call driver's ledger_call: the call, its own keys, then run_key (LangGraph's ledger_body)."""
+            "The body of the on-call driver's ledger_call: the call, its own keys, then run_key (LangGraph's ledger_body)."""
             pairs = [("call", json.dumps(call))] + [(k, json.dumps(v)) for k, v in constants.items()] + list(paths.items())
             body = "({ " + ", ".join(f"{k}: {v}" for k, v in pairs + [("run_key", run_key)]) + " })"
             return self.runner(mid, ledger["step"], body, 1)
@@ -432,9 +453,9 @@ class Builder:
         around_ids = [a["id"] for a in around]
 
         def read(sc):
-            """The around entries that a path can read from the arm `sc` (the ones that ran, and those the arm holds), as an object
+            "The around entries that a path can read from the arm `sc` (the ones that ran, and those the arm holds), as an object
             literal of paths. An entry that did not run (a stop before it, begin_step's stop, a `when` skip) is not in the answer, and a
-            later path reads it as null, as the interpreter reads an entry that did not run (M1 of PR 252)."""
+            later path reads it as null, as the interpreter reads an entry that did not run (M1 of PR 252)."
             pairs = []
             for aid in around_ids:
                 try:
@@ -444,13 +465,13 @@ class Builder:
             return "({ " + ", ".join(pairs) + " })" if pairs else None
 
         def end(mode, answer, step=None, finish_answer=None, stops=None, sc=None):
-            transforms = {"mode": static(mode), "effect": static(eid), "step": static(step or eid), "answer": js(answer),
+            transforms = {"mode": static(mode), "effect": static(eid), "step": static(step or eid), "answer": data(answer),
                           "raise_when_failed": static(raising)}
             ids = read(sc) if sc is not None else None
             if ids:
-                transforms["ids"] = js(ids)
+                transforms["ids"] = data(ids)
             if finish_answer:
-                transforms["finish"] = js(finish_answer)
+                transforms["finish"] = data(finish_answer)
             if stops:
                 transforms["stops"] = static(stops)
             return self.script(self.numbered(f"{eid}_end"), f"End of {eid}", "effect_end.py", transforms)
@@ -463,7 +484,7 @@ class Builder:
             if not spec.get("release_on"):
                 return [end("around", answer, aid, sc=sc)]
             check = self.script(self.numbered(f"{eid}_release"), f"Does the stop of {aid} free the key of {eid}?", "effect_release.py",
-                                {"answer": js(answer), "release_on": static(spec["release_on"])})
+                                {"answer": data(answer), "release_on": static(spec["release_on"])})
             sent = self.numbered(f"{eid}_finish_failed")
             skipped = self.script(f"{sent}_skipped", f"No finish_step for the stop of {aid}", "set_fields.py", {"value": static(None)})
             branch = self.branch(f"{sent}_if", f"Send finish_step failed for the stop of {aid}?", f"results.{check['id']}?.release === true",
@@ -494,10 +515,10 @@ class Builder:
         return modules
 
     def build_list(self, entries, scope, kind, leaf=None, nest_arm=False, on_stop=None):
-        """The modules of a list of entries, and the path of its stop (kind export only, else None). kind is `raise` (a stop ends
+        "The modules of a list of entries, and the path of its stop (kind export only, else None). kind is `raise` (a stop ends
         the run: before start_run, and in approval.then), `export` (a stop is carried to the report), `record` (a stop ends
         one item: a record is made at the end of each arm) or `group` (the around entries of an effect: on_stop(id, scope) gives the
-        modules of a stop). leaf(scope) gives the modules at the end of an arm that went on."""
+        modules of a stop). leaf(scope) gives the modules at the end of an arm that went on."
         modules = []
         for n, e in enumerate(entries):
             if kind != "group" and e["id"] in self.starts:
@@ -511,7 +532,7 @@ class Builder:
                 eid, nest_id = effect["id"], f"{effect['id']}_continues"
                 arm = Scope(scope)
                 arm_modules, _ = self.build_list(entries[n + count + 1:], arm, kind, leaf, nest_arm=kind == "export")
-                stop = js(f"({{ stop: results.{eid}?.stop, stopped: results.{eid}?.stopped }})")
+                stop = data(f"({{ stop: results.{eid}?.stop, stopped: results.{eid}?.stopped }})")
                 default = [self.script(f"{eid}_stopped", f"{eid} stopped the list", "set_fields.py", {"value": stop})]
                 modules.append(self.branch(nest_id, f"{eid} continues?", f"results.{eid}?.go_on === true", arm_modules, default))
                 scope.nests.append((nest_id, arm.exports()))
@@ -550,8 +571,8 @@ class Builder:
 
 
 def build(doc):
-    """The flow (summary, description, value, schema) of a workflow file. Raises ValueError, with the reasons of the checker, for a
-    file that components/workflow-spec/check_workflow.py refuses (#222: a build reads a file only after the checker passes it)."""
+    "The flow (summary, description, value, schema) of a workflow file. Raises ValueError, with the reasons of the checker, for a
+    file that components/workflow-spec/check_workflow.py refuses (#222: a build reads a file only after the checker passes it)."
     check = checker()
     steps, tools = check.load_names()
     reasons = check.evaluate(doc, steps, tools)
@@ -590,7 +611,7 @@ def build(doc):
             # GW34: the stop of an entry with on_false end goes straight to finish_run, so `report` is built as one arm that a run
             # with such a stop skips. The arm exports its ids and its stop as a nest does, so report_stop and ledger.report read them.
             check = b.script("parts_end", "Did an end entry stop the list?", "end_check.py",
-                             {"stop": js(parts_stop), "ends": static(ends)})
+                             {"stop": data(parts_stop), "ends": static(ends)})
             inner = Scope(scope)
             report_modules, _ = b.build_list(doc["report"], inner, "export", nest_arm=True)
             out.append(check)
@@ -602,23 +623,27 @@ def build(doc):
             out += more
         transforms = {}
         if parts_stop:
-            transforms["parts_stop"] = js(parts_stop)
+            transforms["parts_stop"] = data(parts_stop)
         if report_stop:
-            transforms["report_stop"] = js(report_stop)
+            transforms["report_stop"] = data(report_stop)
         # GW22a: finish_run sends the whole answer of the report step that the file names, and no report when it names none.
         if ledger.get("report"):
-            transforms["report"] = js(b.locate(ledger["report"], scope))
+            transforms["report"] = data(b.locate(ledger["report"], scope))
         out.append(b.script("run_stop", "The stop of the run, if any", "first_stop.py", transforms))
         out.append(ledger_call("finish_run", scope, True))
         after = []
-        failed = b.script("run_failed_stop", "End the run as failed", "stop_run.py", {"message": js("results.run_stop?.message")})
+        failed = b.script("run_failed_stop", "End the run as failed", "stop_run.py", {"message": data("results.run_stop?.message")})
         after.append(b.branch("run_failed", "Did a stop fail the run?", "results.run_stop?.failed === true", [failed], []))
         if "approval" in doc:
-            after.append(approval(doc["approval"], scope))
+            # LangGraph and n8n end the run at any stop, so the approval is asked for only when the run made no stop. A clean stop (a
+            # `write` that finds the night's files already on disk answers one) leaves run_failed untouched and would ask a person to
+            # approve fixes and test them.
+            after.append(b.branch("approval_runs", "Did the run end with no stop?", "results.run_stop?.stop === null",
+                                  [approval(doc["approval"], scope)], []))
         out.append(b.branch("finish_run_continues", "Run finished?", "results.finish_run?.output?.continue === true", after,
                             [b.script("finish_run_stopped", "The ledger did not finish the run", "stop_record.py",
-                                      {"step": static("finish_run"), "answer": js("results.finish_run"),
-                                       "raise_when_failed": static(True), "earlier": js("results.run_stop?.stop")})]))
+                                      {"step": static("finish_run"), "answer": data("results.finish_run"),
+                                       "raise_when_failed": static(True), "earlier": data("results.run_stop?.stop")})]))
         return out
 
     def approval(spec, scope):
@@ -630,22 +655,22 @@ def build(doc):
         rebuild = b.body(entry["in"], scope, now_id, drop=("resume_url",))
         first = f"({{ requests: {where}?.output?.requests, wait_until: {where}?.output?.wait_until }})"
         wait = b.script("wait_for_approval", "Wait for approval", "wait_step.py",
-                        {"rebuild": js(rebuild), "first": js(first), "timeout_seconds": static(60), **{k: static(v) for k, v in RUNNER.items()},
+                        {"rebuild": data(rebuild), "first": data(first), "timeout_seconds": static(60), **{k: static(v) for k, v in RUNNER.items()},
                          "max_body_bytes": static(MAX_BODY_BYTES)},
                         suspend=SUSPEND, retry={"constant": {"attempts": 2, "seconds": RETRY_SECONDS}, "retry_if": {"expr": RETRY_IF}})
-        answer = b.script("answer", "Answer", "set_fields.py", {"value": js("({ body: resume })")})
+        answer = b.script("answer", "Answer", "set_fields.py", {"value": data("({ body: resume })")})
         check = b.runner("check_resume", spec["check"], "({ authorization: null, body: results.answer?.body, "
                                                          "requests: results.wait_for_approval?.requests })")
         end = b.script("wait_end", "Answer counts or wait_until passed?", "wait_end.py", {
-            "answer_body": js("results.answer?.body"), "check_resume": js("results.check_resume"),
-            "requests": js("results.wait_for_approval?.requests"), "resume_url": js("results.wait_for_approval?.resume_url"),
-            "wait_until": js(f"{where}?.output?.wait_until")},
+            "answer_body": data("results.answer?.body"), "check_resume": data("results.check_resume"),
+            "requests": data("results.wait_for_approval?.requests"), "resume_url": data("results.wait_for_approval?.resume_url"),
+            "wait_until": data(f"{where}?.output?.wait_until")},
             stop_after_if={"expr": STOP_AFTER_IF, "skip_if_stopped": False})
         loop = b.module("wait_loop", "Wait until an answer counts or wait_until passes",
                         {"type": "whileloopflow", "skip_failures": False, "modules": [wait, answer, check, end]})
         inner = Scope(scope)
         inner.defs += ["wait_loop"]
-        decide_input = b.script("decide_input", "Decide input", "decide_input.py", {"rounds": js("results.wait_loop")})
+        decide_input = b.script("decide_input", "Decide input", "decide_input.py", {"rounds": data("results.wait_loop")})
         decide = b.runner("decide", spec["decide"], "results.decide_input?.body")
         inner.defs += ["decide_input", "decide"]
         b.resume = "results.decide_input?.resume_url"
@@ -658,30 +683,30 @@ def build(doc):
         arm = Scope(scope)
         return [start, b.branch("start_run_continues", "Run started?", "results.start_run?.output?.continue === true", after_start(arm),
                                 [b.script("start_run_stopped", "The ledger did not start the run", "stop_record.py",
-                                          {"step": static("start_run"), "answer": js("results.start_run"),
+                                          {"step": static("start_run"), "answer": data("results.start_run"),
                                            "raise_when_failed": static(True), "decision_outcome": static(True)})])]
 
     def never_started(eid, scope):
-        """GW37: the arm of a stop with the default on_false at or before start_after. The stop record raises for a failure (GW37a),
+        "GW37: the arm of a stop with the default on_false at or before start_after. The stop record raises for a failure (GW37a),
         so a failure runs no report. A clean stop (GW37b) runs a copy of `report` with no start_run and no finish_run, whose
         module ids end in `_at_<eid>`. Then the run ends with the first stop of the two (GW23): it raises for a failure of the
-        report, else its answer is {stop, stopped}, as the stop record of a stop before start_run answers."""
+        report, else its answer is {stop, stopped}, as the stop record of a stop before start_run answers."
         record = b.stop_record(eid, scope, True)
         copy = Scope(scope, suffix=f"_at_{eid}")
         b.suffix, b.not_run = copy.suffix, {e["id"] for e in doc["parts"]}
         try:
             report, report_stop = b.build_list(doc["report"], copy, "export")
-            given = {"parts_stop": js(f"results.{record['id']}?.stop")}
+            given = {"parts_stop": data(f"results.{record['id']}?.stop")}
             if report_stop:
-                given["report_stop"] = js(report_stop)
+                given["report_stop"] = data(report_stop)
             stop = b.script("run_stop", "The stop of a run that never started", "first_stop.py", given)
             where = f"results.{stop['id']}"
-            failed = b.script("run_failed_stop", "End the run as failed", "stop_run.py", {"message": js(f"{where}?.message")})
+            failed = b.script("run_failed_stop", "End the run as failed", "stop_run.py", {"message": data(f"{where}?.message")})
             end = b.script("run_end", "The run ends with its stop", "set_fields.py",
-                           {"value": js(f"({{ stop: {where}?.stop, stopped: {where}?.stop?.outcome }})")})
+                           {"value": data(f"({{ stop: {where}?.stop, stopped: {where}?.stop?.outcome }})")})
             ended = b.branch("run_failed", "Did a stop fail the run?", f"{where}?.failed === true", [failed], [end])
         finally:
-            b.suffix, b.not_run = "", None
+            b.suffix, b.not_run = , None
         return [record] + report + [stop, ended]
 
     # GW37 holds only for a file with a report to run, as in the interpreter (report_first)

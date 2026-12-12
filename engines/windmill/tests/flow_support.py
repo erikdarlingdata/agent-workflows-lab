@@ -114,6 +114,14 @@ def transforms(m):
     return m["value"].get("input_transforms", {}) if m["value"]["type"] == "rawscript" else {}
 
 
+def decoded(m, given):
+    """The input of a script module as the script reads it: each value that the flow computes is one JSON text (workflow_flow.data) and
+    is parsed here, and a constant of the flow is kept. The harnesses give the scripts that parse their input the text (`given`) and
+    read the rest through this."""
+    kinds = transforms(m)
+    return {k: json.loads(v) if kinds.get(k, {}).get("type") == "javascript" and isinstance(v, str) else v for k, v in given.items()}
+
+
 def expressions(flow):
     """(module id, where, expression) for every JavaScript expression of the flow: input transforms, branch tests and loop
     iterators."""
@@ -392,7 +400,7 @@ class Walk:
                  for k, t in transforms(m).items()}
         script = inline_file(m)
         if script == "set_fields.py":
-            return given["value"]
+            return decoded(m, given)["value"]
         if script == "lite_call.py":
             return self.lite.main(given["tool"], given["arguments"], self.lite_url, "test-lite-token", 5,
                                   **{k: given[k] for k in ("is_error_fails", "answer_only") if k in given})

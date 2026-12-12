@@ -57,7 +57,7 @@ import unittest
 import uuid
 from datetime import datetime, timezone
 
-from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, inline_file, load, transforms
+from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, decoded, inline_file, load, transforms
 
 sys.path.insert(0, str(ROOT / "engines" / "change-review" / "tests"))
 import flow_driver as d  # noqa: E402
@@ -241,11 +241,11 @@ class ChangeReviewWalk(Walk):
         file = inline_file(m)
         try:
             if file == "runner_step.py":
-                return self.step(given["step"], given["body"])
+                return self.step(given["step"], decoded(m, given)["body"])
             if file == "lite_call.py":
-                return self.lite_read(given)
+                return self.lite_read(decoded(m, given))
             if file == "stop_run.py":
-                raise Stopped(given["message"])
+                raise Stopped(decoded(m, given)["message"])
             if file == "engine_run.py":
                 # the job id of Windmill, with its hyphens: engine_run.py takes them out for the execution id. The flow reads
                 # no resume link, so the base is a placeholder and no address.

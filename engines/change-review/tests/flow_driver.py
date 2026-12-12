@@ -103,7 +103,7 @@ FLOW = {
          "in": {"window_end": "$run.window_end", "trigger": "$run.trigger", "execution_id": "$execution_id", "engine": "$engine"}},
         {"id": "list", "tool": "list_servers"},
         {"id": "listed", "step": "morning-check-list-servers", "on_false": "go_on", "in": {"list": "list"}},
-        {"id": "servers", "for_each": "listed.output.servers", "as": "srv", "do": [
+        {"id": "servers", "for_each": "listed.output.servers", "as": "srv", "when": "listed", "do": [
             {"id": "changes", "step": "change-review-read-changes",
              "in": {"server": "srv.server", "as_of": "window.output.as_of", "window_hours": "window.output.window_hours"}},
             {"id": "to_gate", "step": "morning-check-lite-to-gate",

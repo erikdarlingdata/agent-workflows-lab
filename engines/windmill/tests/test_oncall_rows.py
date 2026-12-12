@@ -36,7 +36,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, inline_file, load, transforms
+from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, decoded, inline_file, load, transforms
 
 sys.path.insert(0, str(ROOT / "engines" / "oncall" / "tests"))
 import flow_driver as d  # noqa: E402
@@ -200,11 +200,11 @@ class OnCallWalk(Walk):
         file = inline_file(m)
         try:
             if file == "runner_step.py":
-                return self.step(given["step"], given["body"])
+                return self.step(given["step"], decoded(m, given)["body"])
             if file == "lite_call.py":
-                return self.lite_read(given)
+                return self.lite_read(decoded(m, given))
             if file == "stop_run.py":
-                raise Stopped(given["message"])
+                raise Stopped(decoded(m, given)["message"])
             if file == "engine_run.py":
                 import os
                 os.environ.update({"WM_ROOT_FLOW_JOB_ID": self.execution_id, "WM_BASE_URL": "http://127.0.0.1:1", "WM_WORKSPACE": "lab"})

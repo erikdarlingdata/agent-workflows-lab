@@ -22,7 +22,7 @@ import subprocess
 import types
 import unittest
 
-from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, expressions, inline_file, load, planted, transforms
+from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, decoded, expressions, inline_file, load, planted, transforms
 
 WINDMILL = ROOT / "engines" / "windmill"
 BUILDER = load(WINDMILL / "workflow_flow.py", "workflow_flow")
@@ -401,21 +401,22 @@ class Smoke(Walk):
             raise
 
     def script(self, m, file, given):
+        seen = decoded(m, given)
         if file == "set_fields.py":
-            return given["value"]
+            return seen["value"]
         if file == "engine_run.py":
             return {"execution_id": "abc", "resume_url": "wm/resume", "run_key": "windmill:abc", "run_at": "2026-12-05T06:00:00Z"}
         if file == "runner_step.py":
-            self.calls.append((given["step"], given["body"]))
+            self.calls.append((given["step"], seen["body"]))
             answer = self.answers.get(given["step"], {"status": "ok", "continue": True, "output": {"continue": True}})
-            return answer(given["body"]) if callable(answer) else answer
+            return answer(seen["body"]) if callable(answer) else answer
         if file == "lite_call.py":
             return {"content": [{"text": {}}]}
         if file == "wait_step.py":
-            self.waits.append(given)
+            self.waits.append(seen)
             return {"requests": [{"request": {"request_id": "r1"}}], "resume_url": "wm/resume/1", "wait_until": "2999-01-01T00:00:00Z"}
         if file == "stop_run.py":
-            raise Stopped(given["message"])
+            raise Stopped(seen["message"])
         return load(FLOW_DIR / file, file[:-3]).main(**given)
 
 

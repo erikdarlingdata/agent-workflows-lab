@@ -190,7 +190,10 @@ def fields_that_differ(again, before):
     return ", ".join(json.dumps(name) for name in names)
 
 
-def main(rebuild: dict, first: dict, runner_url: str, runner_key: str, timeout_seconds: int = 60, max_body_bytes: int = None):
+def main(rebuild: str, first: str, runner_url: str, runner_key: str, timeout_seconds: int = 60, max_body_bytes: int = None):
+    # Both come as one JSON text (workflow_flow.data), so that no collected string is an argument the worker could read as a reference
+    # to a variable.
+    rebuild, first = json.loads(rebuild), None if first is None else json.loads(first)
     workspace, job = os.environ["WM_WORKSPACE"], os.environ["WM_JOB_ID"]
     links = json.loads(windmill("GET", f"/api/w/{workspace}/jobs/resume_urls/{job}/0"))
     resume_url, cancel_url = links.get("resume"), links.get("cancel")
