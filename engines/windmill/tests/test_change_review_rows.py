@@ -13,7 +13,7 @@ handed over whatever the runner's HTTP status, as runner_step.py hands it over),
 process over the driver's LedgerStub. The flow's ledger step goes to that stub too, so the ledger calls are the row's `ledger` and
 never its `calls`. The stub reads finish_run as the ledger step reads it, by ledger_step.pick_run_status from `stop` and `report`.
 
-The rows are the 45 of engines/change-review/tests/parity.json: the cases of flow_driver.CASES and the second run of the night
+The rows are the 46 of engines/change-review/tests/parity.json: the cases of flow_driver.CASES and the second run of the night
 after a first one (flow_driver.second_run_setup). The whole row is compared: the calls with step, body, answer and continue in order,
 the notes, the run report, the ledger calls and answers, the outcome, the run status and the run key. The fixture holds a digest in
 place of each long part, and a digest cannot read numbers by value, so the flow's row is compared with the driver's row of the case,
@@ -612,7 +612,7 @@ class ChangeReviewRows(unittest.TestCase):
 
     def test_the_fixture_holds_the_cases_of_the_driver_and_the_second_run(self):
         self.assertEqual(sorted(FIXTURE["cases"]), sorted([c.name for c in d.CASES] + [SECOND_RUN]))
-        self.assertEqual(len(FIXTURE["cases"]), 45)
+        self.assertEqual(len(FIXTURE["cases"]), 46)
 
     # One test method for each case of the fixture (test_the_case_<name>) and for each file plant (test_the_plant_<name>), made after
     # the class: a loop in one method put all 45 cases in a case of 156 s and the plants in one of 71 s. CI has no limit for one
