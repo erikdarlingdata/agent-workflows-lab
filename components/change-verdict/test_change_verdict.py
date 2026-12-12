@@ -36,7 +36,7 @@ CASES_PATH = os.path.join(HERE, "cases.json")
 VERDICTS = ("regression", "watch", "no effect", "could not check")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 56
+CASE_COUNT = 57
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -351,6 +351,8 @@ def only_set_state_matters(facts):
 
 
 DEFECTS = [
+    ("a ready set of another source needs gates, samples and a start time", "reads_needed", lambda change: bool(change) and change["state"] == "ready",
+     "a-database-change-that-is-ready-needs-no-gates-samples-or-start-time"),
     ("a set that is not placed is judged from its samples", "rule_not_placed", only_set_state_matters, "a-set-too-old-is-could-not-check"),
     ("only the current_confirm gate is read", "rule_gate_failed", gates_without("baseline"), "the-baseline-gate-failed"),
     ("only the baseline gate is read", "rule_gate_failed", gates_without("current_confirm"), "the-current-and-confirm-gate-failed-with-a-regression-read"),
@@ -454,7 +456,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 69)
+        self.assertEqual(len(DEFECTS), 70)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.

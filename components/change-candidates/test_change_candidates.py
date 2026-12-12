@@ -396,6 +396,22 @@ def skipped_without_value(source, rows, skipped):
     return groups
 
 
+def overlap_variant(start=timedelta(hours=-24), start_included=True, shown=3, more_from=3, sort_names=True, sources=None):
+    """overlap_problem with one decision changed. With no argument it is the rule itself (a test below holds it to the real one)."""
+    def planted(change_time, changes):
+        first, last = change_time + start, change_time + cc.WINDOWS["confirm"][1]
+        found = [(moment, name) for name, moment in changes if (sources is None or name in sources) and moment != change_time
+                 and (first <= moment if start_included else first < moment) and moment <= last]
+        near = sorted(found) if sort_names else found
+        if not near:
+            return None
+        named = ", ".join(f"{name} at {cc.utc_text(moment)}" for moment, name in near[:shown])
+        more = f" and {len(near) - more_from} more" if len(near) > shown else ""
+        return (f"another change of this server falls between the start of the baseline and the end of the confirm window ({named}{more}), "
+                f"so the effect cannot be told apart from that change")
+    return planted
+
+
 DEFECTS = [
     # the states
     ("a change waits 12 hours and not 12 hours 15 minutes", "SETTLE", timedelta(hours=12)),
@@ -512,6 +528,14 @@ DEFECTS = [
     ("two changes in one span are each judged on their own", "overlap_problem", lambda change_time, changes: None),
     ("a change exactly 12 hours after a set is outside its span", "overlap_problem",
      lambda change_time, changes: ORIGINAL["overlap_problem"](change_time, [c for c in changes if c[1] != change_time + timedelta(hours=12)])),
+    # the decisions of the span, one at a time (the review of PR 366)
+    ("the span starts 12 hours before the set, not 24", "overlap_problem", overlap_variant(start=timedelta(hours=-12))),
+    ("a change exactly 24 hours before a set is outside its span", "overlap_problem", overlap_variant(start_included=False)),
+    ("the span starts one second early", "overlap_problem", overlap_variant(start=timedelta(hours=-24, seconds=-1))),
+    ("a reason names two changes", "overlap_problem", overlap_variant(shown=2, more_from=2)),
+    ("a reason counts the changes it does not name wrongly", "overlap_problem", overlap_variant(more_from=2)),
+    ("a reason names the changes in the order they were read", "overlap_problem", overlap_variant(sort_names=False)),
+    ("only the changes of the server source count", "overlap_problem", overlap_variant(sources=("server_config",))),
 ]
 
 
@@ -542,7 +566,16 @@ class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defects_are_all_named_once(self):
         names = [description for description, _, _ in DEFECTS]
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(len(DEFECTS), 86)
+        self.assertEqual(len(DEFECTS), 93)
+
+    def test_the_template_of_the_span_plants_is_the_rule_when_nothing_is_planted(self):
+        # The span plants change one decision of a copy of overlap_problem. A copy that drifted would fail its case for another reason.
+        moment = cc.parse_time("2026-03-09T13:00:00Z", require_offset=True)
+        others = [("server_config", moment + timedelta(hours=hours)) for hours in (-5, -20, -24, 3, 11, -1, 8)]
+        for count in range(len(others) + 1):
+            changes = [("server_config", moment)] + others[:count]
+            with self.subTest(others=count):
+                self.assertEqual(overlap_variant()(moment, changes), ORIGINAL["overlap_problem"](moment, changes))
 
     def test_every_planted_defect_names_a_rule_of_the_module(self):
         for description, target, _ in DEFECTS:

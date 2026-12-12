@@ -1,0 +1,24 @@
+{
+  "description": "A server change at 13:00 and a second one exactly 24 hours before it, at the start of the span. The start is included, so the first is cannot_place.",
+  "input": {
+    "server": "lab-j", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {
+        "server": "lab-j", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 2,
+        "changes": [
+          {"change_time": "2026-03-09T13:00:00.0000000", "configuration_name": "cost threshold for parallelism", "old_value_in_use": 0, "new_value_in_use": 4, "previous_capture_time": "2026-03-09T12:00:00.0000000"},
+          {"change_time": "2026-03-08T13:00:00.0000000", "configuration_name": "max degree of parallelism", "old_value_in_use": 0, "new_value_in_use": 4, "previous_capture_time": "2026-03-08T12:30:00.0000000"}
+        ]
+      },
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "ok", "continue": true, "outcome": "candidates",
+    "sets": [
+      {"source": "server_config", "change_time": "2026-03-08T13:00:00Z", "state": "too_old", "rows": 1},
+      {"source": "server_config", "change_time": "2026-03-09T13:00:00Z", "state": "cannot_place", "rows": 1}
+    ],
+    "counts": {"ready": 0, "too_recent": 0, "too_old": 1, "cannot_place": 1}, "reason_count": 2,
+    "reasons_contain": ["server_config at 2026-03-08T13:00:00Z"]}
+}
