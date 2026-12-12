@@ -2719,9 +2719,11 @@ INSTALL_PLANTS = [
     ("the revert loop never keeps the error of REVERT", "install", "BEGIN CATCH SELECT @revert_error = ERROR_MESSAGE(); END CATCH;", "BEGIN CATCH SELECT @revert_error = NULL; END CATCH;"),
     ("the message of 50113 leaves out the error of REVERT", "install", "ISNULL(N' The error of REVERT: ' + @revert_error, N'')", "N''"),
     # The job, the schedule, the proxy login and the output path that the script must not take over or cut (the review wave of 12-09).
-    ("the stop for a job of this name leaves out the owner", "install", "AND ( j.owner_sid <> 0x01 OR j.start_step_id", "AND ( j.start_step_id"),
-    ("the stop for a job of this name leaves out the start step", "install", "OR j.start_step_id <> 1 OR j.delete_level", "OR j.delete_level"),
-    ("the stop for a job of this name leaves out the delete level", "install", "OR j.delete_level <> 0 OR EXISTS", "OR EXISTS"),
+    ("the stop for a job of this name leaves out the owner", "install", "N'missed-run-alarm' AND ( j.owner_sid <> 0x01 OR j.start_step_id", "N'missed-run-alarm' AND ( j.start_step_id"),
+    ("the stop for a job of this name leaves out the start step", "install", "N'missed-run-alarm' AND ( j.owner_sid <> 0x01 OR j.start_step_id <> 1 OR j.delete_level",
+     "N'missed-run-alarm' AND ( j.owner_sid <> 0x01 OR j.delete_level"),
+    ("the stop for a job of this name leaves out the delete level", "install", "OR j.delete_level <> 0 OR EXISTS ( SELECT 1/0 FROM msdb.dbo.sysjobsteps AS js WHERE js.job_id = j.job_id AND js.step_id <> 1 ) ) ) BEGIN THROW 50114",
+     "OR EXISTS ( SELECT 1/0 FROM msdb.dbo.sysjobsteps AS js WHERE js.job_id = j.job_id AND js.step_id <> 1 ) ) ) BEGIN THROW 50114"),
     ("the stop for a job of this name leaves out the other steps", "install", "AND js.step_id <> 1 ) ) ) BEGIN THROW 50114", "AND js.step_id <> 99 ) ) ) BEGIN THROW 50114"),
     # Round 1 of PR 42 (findings 1 and 2): the stop is "a schedule of the name that the alarm job does not hold", with no test of the owner.
     ("the stop for a schedule of this name leaves out the test that the job holds it", "install",
@@ -2733,7 +2735,7 @@ INSTALL_PLANTS = [
      "WHERE jsc.schedule_id = s.schedule_id AND j.name <> N'x'"),
     ("the stop for a schedule of this name tests the owner again", "install", "WHERE s.name = N'missed-run-alarm hourly' AND NOT EXISTS",
      "WHERE s.name = N'missed-run-alarm hourly' AND s.owner_sid <> 0x01 AND s.owner_sid <> SUSER_SID() AND NOT EXISTS"),
-    ("the id of an existing schedule is read from any schedule", "install", "WHERE s.name = @schedule_name ); IF @schedule_id IS NULL", "WHERE 1 = 1 ); IF @schedule_id IS NULL"),
+    ("the id of an existing schedule is read from any schedule", "install", "WHERE s.name = @schedule_name ); IF @schedule_id IS NOT NULL", "WHERE 1 = 1 ); IF @schedule_id IS NOT NULL"),
     ("sp_add_schedule runs when the schedule exists", "install", "IF @schedule_id IS NULL BEGIN EXECUTE msdb.dbo.sp_add_schedule", "IF 1 = 1 BEGIN EXECUTE msdb.dbo.sp_add_schedule"),
     ("sp_add_schedule never runs", "install", "IF @schedule_id IS NULL BEGIN EXECUTE msdb.dbo.sp_add_schedule", "IF @schedule_id IS NOT NULL BEGIN EXECUTE msdb.dbo.sp_add_schedule"),
     ("the attach test does not look for the schedule", "install", "AND js.schedule_id = @schedule_id ) BEGIN EXECUTE msdb.dbo.sp_attach_schedule",
