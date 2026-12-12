@@ -358,8 +358,8 @@ STATEMENT_END = re.compile(r";(?!\s*[0-9])")
 # each start inside a long run of @ and took time in step with the square of the run (round 2 of PR 361). No lookbehind for
 # word characters: the digits of a procedure number can stand right before the variable.
 VARIABLE_NAME = re.compile(r"@[\w$#@]*")
-# The same run, for the scan, which takes a variable name whole (_scan).
-VARIABLE_RUN = re.compile(r"@[\w$#@]*")
+# For the scan (_scan), which takes a variable name that holds a $, # or @ whole, and the @ alone for any other name.
+VARIABLE_RUN = re.compile(r"@(?:\w*[$#@][\w$#@]*)?")
 NAMED_ARGUMENT = re.compile(r"\s*=")
 NAME_MARKS = re.compile(r"\x01[^\x02]*\x02")
 
@@ -607,8 +607,8 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
             shape += "''"
             i = word.end()
         elif sql[i] == "@":
-            # A variable name is read whole, so the part of it after a $ or # is no word that the read of a call is asked about
-            # (@a$b: b is no argument). The characters are the ones that the else branch below gives it one at a time.
+            # A variable name that holds a $, # or @ is read whole, so the part of it after one is no word that the read of a call is
+            # asked about (@a$b: b is no argument). Any other name is read as before, one character at a time.
             name = VARIABLE_RUN.match(sql, i)
             out.append(name.group(0))
             shape += name.group(0)
