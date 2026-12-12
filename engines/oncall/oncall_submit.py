@@ -13,6 +13,11 @@ mcp_allow_investigations is true and mcp_allow_writes is false.
 Output: status, lite_status, continue, outcome, request_id, answer, reasons.
     reported          ok, continue true, outcome submitted. The local copy of this claim (oncall_write_report, temporary names)
                       replaces the final files reports/oncall/<request_id>.md and .json, and `promoted` lists their names.
+                      `local_copy` says how that went: `moved`, `split` (one file moved and one did not, so the final pair holds
+                      two reports, and a reason line says so), `not_moved` or `none` (no temporary file). It is null on an
+                      already_reported answer, and the key is absent from every other answer (refused, invalid, lease_lost,
+                      not served, failed, bad_input). The outcome stays `submitted`, because Lite holds the report and the ledger ends the run
+                      the same way in every engine.
     already_reported  ok, continue true, outcome already_submitted. The request holds a report already (this run's own earlier
                       submit, or another run's), and Lite's own key makes a second submit safe. Lite's answer does not say
                       whose report it holds, so no final local file is made or replaced. A temporary file of this claim is
@@ -64,6 +69,16 @@ def settle_local_copy(request_id, claim_id, reported, report_dir, reasons):
     return promoted
 
 
+def local_copy_state(request_id, claim_id, report_dir, promoted):
+    """Where the local copy of a `reported` answer stands: `moved` (every temporary file replaced its final file), `split` (some
+    did and some did not, so the final pair holds files of two reports), `not_moved` (none did) or `none` (this claim has no
+    temporary file: the write step did not run). Read from the disk, so a failed move of any kind shows."""
+    left = [path for path in oc.local_paths(request_id, claim_id, report_dir).values() if path.exists()]
+    if not left:
+        return "moved" if promoted else "none"
+    return "split" if promoted else "not_moved"
+
+
 def run(doc, config, call=None, list_tools=None, get_token=None, lite_config=None, report_dir=None):
     problem = oc.check_fields(doc, ("submit",))
     if problem:
@@ -98,8 +113,16 @@ def run(doc, config, call=None, list_tools=None, get_token=None, lite_config=Non
     if payload.get("status") in ANSWERED:
         status, cont, outcome = ANSWERED[payload["status"]]
         reasons = [f"Lite answered {word} for request {request_id}"]
-        promoted = settle_local_copy(request_id, submit["claim_id"], payload["status"] == "reported", report_dir, reasons)
-        return oc.result(status, cont, outcome, word, reasons, request_id=request_id, answer=answer, promoted=promoted)
+        reported = payload["status"] == "reported"
+        promoted = settle_local_copy(request_id, submit["claim_id"], reported, report_dir, reasons)
+        # The report is in Lite, so the step still goes on with `submitted`, and every engine ends the run the same way. A final pair
+        # that holds files of two reports is said here, in the output and in a reason, and not left to the line of one failed move.
+        local_copy = local_copy_state(request_id, submit["claim_id"], report_dir, promoted) if reported else None
+        if local_copy == "split":
+            reasons.append("the local copy is split: " + ", ".join(promoted) + " now holds this report, and the other final file still "
+                           "holds an earlier report or is missing, so a person must not read the two files as one report")
+        return oc.result(status, cont, outcome, word, reasons, request_id=request_id, answer=answer, promoted=promoted,
+                         local_copy=local_copy)
     return oc.result("error", False, "submit_refused", word, [f"Lite answered {word} to the report of request {request_id}"],
                      request_id=request_id, answer=answer)
 
