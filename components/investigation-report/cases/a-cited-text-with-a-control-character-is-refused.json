@@ -112,7 +112,7 @@
     "status": "ok",
     "continue": true,
     "summary_contains": [
-      "a value of top_database from get_blocking_stats has a control character"
+      "a value of top_database from get_blocking_stats has a control or format character"
     ]
   }
 }

@@ -14,8 +14,9 @@ Output: status, lite_status, continue, outcome, request_id, answer, reasons.
     reported          ok, continue true, outcome submitted. The local copy of this claim (oncall_write_report, temporary names)
                       replaces the final files reports/oncall/<request_id>.md and .json, and `promoted` lists their names.
                       `local_copy` says how that went: `moved`, `split` (one file moved and one did not, so the final pair holds
-                      two reports, and a reason line says so), `not_moved` or `none` (no temporary file). It is null on any
-                      other answer. The outcome stays `submitted`, because Lite holds the report and the ledger ends the run
+                      two reports, and a reason line says so), `not_moved` or `none` (no temporary file). It is null on an
+                      already_reported answer, and the key is absent from every other answer (refused, invalid, lease_lost,
+                      not served, failed, bad_input). The outcome stays `submitted`, because Lite holds the report and the ledger ends the run
                       the same way in every engine.
     already_reported  ok, continue true, outcome already_submitted. The request holds a report already (this run's own earlier
                       submit, or another run's), and Lite's own key makes a second submit safe. Lite's answer does not say

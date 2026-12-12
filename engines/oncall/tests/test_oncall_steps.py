@@ -9,6 +9,7 @@ defective copy of one rule, made by patching the step: the case of that rule mus
 """
 import http.client
 import importlib.util
+import itertools
 import json
 import subprocess
 import sys
@@ -279,6 +280,13 @@ class TheSubmit(ReplayCase):
         self.assertEqual(json.loads(final["json"].read_text(encoding="utf-8"))["report"], submit_args())
         self.assertIn(REQUEST_ID, final["md"].read_text(encoding="utf-8"))
 
+    def test_a_reported_answer_with_no_temporary_file_says_the_local_copy_is_none(self):
+        # The write step did not run, so there is nothing to move: `none`, and no final file is made.
+        self.claimed()
+        out = self.submit()
+        self.assertEqual((out["outcome"], out["promoted"], out["local_copy"]), ("submitted", [], "none"))
+        self.assertFalse(any(p.exists() for p in oc.local_paths(REQUEST_ID, folder=self.tmp / "reports").values()))
+
     def test_an_already_reported_answer_keeps_the_final_files_and_removes_the_temporary_ones(self):
         self.claimed()
         self.submit()  # the report that Lite holds
@@ -520,6 +528,13 @@ class TheReport(unittest.TestCase):
         self.assertIn("- Server: ``lab`f``", text)
         self.assertIn("- Verdict: `real`", text)
         self.assertIn("- `get_x`: ``name=\"a`b\", n=3`` (`verified`)", text)
+
+    def test_a_name_that_starts_or_ends_with_a_backtick_is_padded_in_its_code_span(self):
+        # A span of two backticks that holds a name starting with a backtick would read as a longer fence, so a space pads each end.
+        self.write(submit_args(), request={"server": "`lab", "family": "lab`"})
+        text = self.md.read_text(encoding="utf-8")
+        self.assertIn("- Server: `` `lab ``", text)
+        self.assertIn("- Family: `` lab` ``", text)
 
     def test_a_folder_that_cannot_be_made_is_an_error_that_stops(self):
         blocker = Path(self._tmp.name) / "file"
@@ -786,6 +801,24 @@ class Plants(unittest.TestCase):
         return mock.patch.object(oc, "ask", ask)
 
     @staticmethod
+    def a_code_span_is_not_padded():
+        def code(text):
+            shown = mc.shown(text) or "(empty)"
+            fence = "`" * (max((len(list(run)) for char, run in itertools.groupby(shown) if char == "`"), default=0) + 1)
+            return f"{fence}{shown}{fence}"
+        return mock.patch.object(oncall_write_report, "code", code)
+
+    @staticmethod
+    def no_temporary_file_is_moved():
+        """local_copy_state as the first version read it: a pair that is gone counts as moved, even when nothing was promoted."""
+        def state(request_id, claim_id, report_dir, promoted):
+            left = [p for p in oc.local_paths(request_id, claim_id, report_dir).values() if p.exists()]
+            if not left:
+                return "moved"
+            return "split" if promoted else "not_moved"
+        return mock.patch.object(oncall_submit, "local_copy_state", state)
+
+    @staticmethod
     def caught(case_class, method, patch):
         """True when the case fails or errors with the plant applied."""
         result = unittest.TestResult()
@@ -818,8 +851,10 @@ class Plants(unittest.TestCase):
             ("a refused submit ends the run as a success", self.a_refused_submit_ends_the_run_as_succeeded(), TheEnds, "test_each_stop_has_the_ledger_end_of_r5"),
             ("the check stops for unavailable and not_collected", self.stops_for_every_word_but_ok(), TheInvestigationCheck, "test_each_status_word_with_continue_false_stops_only_for_error_and_precondition"),
             ("the check stops for error only", self.stops_for_error_only(), TheInvestigationCheck, "test_each_status_word_with_continue_false_stops_only_for_error_and_precondition"),
+            ("a code span is not padded for a name that starts or ends with a backtick", self.a_code_span_is_not_padded(), TheReport, "test_a_name_that_starts_or_ends_with_a_backtick_is_padded_in_its_code_span"),
+            ("a report with no temporary file counts as moved", self.no_temporary_file_is_moved(), TheSubmit, "test_a_reported_answer_with_no_temporary_file_says_the_local_copy_is_none"),
         ]
-        self.assertEqual(len(plants), 23)
+        self.assertEqual(len(plants), 25)
         for description, patch, case_class, method in plants:
             with self.subTest(plant=description):
                 self.assertTrue(self.caught(case_class, method, patch), f"the planted defect '{description}' passed its case")
