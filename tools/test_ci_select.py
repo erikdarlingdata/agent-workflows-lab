@@ -1976,7 +1976,8 @@ exit 0
 # A curl that writes what the mode in CURL_MODE says to the file named after its -o, as the real one does, and refuses a file
 # outside RUNNER_TEMP so a step that wrote to the machine's /tmp fails its try. Modes: ok (a key and a list with a deb line), page
 # (the list is an error page, as a package server that answers 200 with one would give), fail22 (nothing written, exit 22 as curl -f
-# exits on an HTTP error) (#368).
+# exits on an HTTP error), page_once (the first fetch of the list is an error page and every later one a list with a deb line, so
+# only a step that fetches again on a later try passes) (#368).
 CURL_STUB = """#!/bin/sh
 out=""
 prev=""
@@ -1988,6 +1989,12 @@ case "$out" in "$RUNNER_TEMP"/*) ;; *) echo "curl: $out is outside RUNNER_TEMP" 
 case "$CURL_MODE" in
   fail22) exit 22 ;;
   page) case "$out" in *.list) echo "<html><body>503 Service Unavailable</body></html>" > "$out" ;; *) echo "key" > "$out" ;; esac ;;
+  page_once) case "$out" in
+    *.list)
+      echo x >> "$STUB_DIR/list_fetches"
+      if [ "$(wc -l < "$STUB_DIR/list_fetches")" -le 1 ]; then echo "<html><body>503 Service Unavailable</body></html>" > "$out"
+      else echo "deb [arch=amd64] https://packages.example.invalid/ubuntu/24.04/prod noble main" > "$out"; fi ;;
+    *) echo "key" > "$out" ;; esac ;;
   *) case "$out" in *.list) echo "deb [arch=amd64] https://packages.example.invalid/ubuntu/24.04/prod noble main" > "$out" ;; *) echo "key" > "$out" ;; esac ;;
 esac
 exit 0
@@ -1999,7 +2006,7 @@ def run_sqlcmd_step(script, fails, curl_mode="ok"):
     """(the sudo calls of the step that installs sqlcmd in order, as update, install, dpkg, cp or rm, the sleeps, the exit code and
     the standard output) under bash -e -o pipefail with a sudo that fails the first `fails` apt-get updates and every dpkg call, a
     sleep that waits for nothing (#123), a curl in the given mode and RUNNER_TEMP set to a folder of its own. The check at the end of
-    the step looks for sqlcmd under /opt, which the stubs do not install, so every scenario ends with the step's error."""
+    the step looks for sqlcmd at the path its script names, which the stubs do not install, so every scenario ends with the step's error."""
     with tempfile.TemporaryDirectory() as folder:
         root = pathlib.Path(folder)
         (root / "bin").mkdir()
@@ -2036,7 +2043,9 @@ def case_the_step_that_installs_sqlcmd_runs_dpkg_configure_before_each_retry_and
     seconds before the second try, and two failed tries run dpkg after each of them and not after the third (a dpkg that fails
     does not stop the step, #123). Each try fetches the key and the list into RUNNER_TEMP and copies both into place, and a try that
     fails removes the list again. A list with no deb line (an error page) and a curl that exits 22 fail every try before any copy,
-    so the step makes three tries and ends with its error and exit 1 (#368)."""
+    so the step makes three tries and ends with its error and exit 1. A list that is an error page on the first fetch only gives a
+    second try that fetches it again and installs, after one rm, one dpkg and one sleep (#368). The check for sqlcmd under /opt
+    is pointed at a path under the case's own folder, so a machine that has mssql-tools18 does not change the result."""
     if os.name == "nt":
         found = shutil.which("bash")
         if found is None or "system32" in found.lower():
@@ -2056,7 +2065,15 @@ def case_the_step_that_installs_sqlcmd_runs_dpkg_configure_before_each_retry_and
         ("every try fails", "ok", 3, 2 * (fetched + ["rm", "dpkg"]) + fetched + ["rm"], ["20", "20"], True),
         ("the list is an error page", "page", 0, ["rm", "dpkg", "rm", "dpkg", "rm"], ["20", "20"], True),
         ("curl exits 22", "fail22", 0, ["rm", "dpkg", "rm", "dpkg", "rm"], ["20", "20"], True),
+        # Only a step that fetches the list again on the second try gets the deb list, so one that fetched once before the loop fails.
+        ("the list is an error page on the first fetch only", "page_once", 0, ["rm", "dpkg"] + fetched + ["install"], ["20"], False),
     )
+    # The check at the end of the step looks under /opt, so a machine that has mssql-tools18 would end the three failed tries with exit
+    # 0 and no error line. The case points it at a path under its own RUNNER_TEMP that is never created, as the folder is its own (#368).
+    check = "[ ! -x /opt/mssql-tools18/bin/sqlcmd ]"
+    if check not in script:
+        return [f"the step has no line {check!r}, which the case points at a path that does not exist"]
+    script = script.replace(check, '[ ! -x "$RUNNER_TEMP/no-such-folder/sqlcmd" ]')
     problems = []
     for label, curl_mode, fails, want_calls, want_sleeps, want_error in scenarios:
         calls, sleeps, code, out = run_sqlcmd_step(script, fails, curl_mode)
