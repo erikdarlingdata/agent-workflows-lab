@@ -73,7 +73,9 @@ class ThePlan(unittest.TestCase):
         doc = plan(record())
         self.assertEqual(end(doc), ("ok", True, None))
         self.assertEqual(doc["sets"], [{"server": "lab-f", "set": READY}])  # the set as it is: change-verdict refuses another key
-        self.assertEqual(doc["too_recent"], [{"server": "lab-f", "change_key": RECENT["change_key"], "state": "too_recent", "outcome": "too_recent"}])
+        # The change time goes with the waiting set: the run report names it when a later run cannot find the set any more.
+        self.assertEqual(doc["too_recent"], [{"server": "lab-f", "change_key": RECENT["change_key"], "state": "too_recent",
+                                              "outcome": "too_recent", "change_time": RECENT["change_time"]}])
         self.assertEqual(doc["skipped"], [{"server": "lab-f", "source": "server_config", "change_time": SKIPPED["change_time"],
                                            "reason": SKIPPED["reason"]}])
         self.assertEqual(doc["servers"], [{"server": "lab-f", "outcome": "reviewed"}])

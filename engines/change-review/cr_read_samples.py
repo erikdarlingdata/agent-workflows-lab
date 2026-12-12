@@ -35,7 +35,10 @@ Output: status, lite_status, continue, outcome, server, answers, server_start, g
                    with an object, except get_server_properties (the verdict judges a restart from the rows alone), and any read of a
                    collection log that ended with status error or unavailable (a call that raised, a refusal of Lite, or a log that
                    could not be read whole). A word that Lite answered (empty, not_collected, precondition) is no failed call, and nor
-                   is a gate that judged a log of a window that is over: a later run reads the same log. It is never ok.
+                   is a gate that judged a log of a window that is over: a later run reads the same log. A first page of a collection log
+                   that Lite refused (its word `invalid`) is not retried either: Lite says an unchanged request answers the same way,
+                   so the set goes on (continue true, word unavailable), the gate says it could not check and the note is written at
+                   once. It is never ok.
     precondition   the input is not valid. Outcome bad_input, continue false.
     error          the client of Lite could not start. Outcome step_failed, continue false.
 """
@@ -57,6 +60,9 @@ WINDOW_NAMES = ("baseline", "current", "confirm")
 # The status words of read_collection_log that say the log was not read (a call that failed, a refusal, a log that is not whole). The
 # words that Lite answers (empty, not_collected, precondition) are not here: a later run would read the same answer.
 LOG_NOT_READ = ("error", "unavailable")
+# Lite's word for a refused request (get_collection_log on its first page). The step's own status for it is `error`, but the envelope of
+# the log keeps Lite's word. Lite says a retry of an unchanged request answers the same way, so the set is not retried (#365 round 2).
+REFUSED = "invalid"
 
 
 def read_windows(raw):
@@ -126,7 +132,7 @@ def run(doc, config, call=None, get_token=None, lite_config=None):
             call, token = cr.client(get_token, lite_config)
         except (RuntimeError, ValueError) as e:
             return cr.result("error", False, "step_failed", server=server, reasons=["Lite could not be reached: " + cr.setup_text(e)])
-    reasons, failures = [], []
+    reasons, failures, refused = [], [], []
     base = {"server_name": server, "hours_back": hours, "as_of": doc["as_of"]}
 
     def read(name, arguments):
@@ -161,7 +167,14 @@ def run(doc, config, call=None, get_token=None, lite_config=None):
                                           log_config, call=injected, get_token=get_token, lite_config=lite_config)
             logs[collector] = got["collection_log"] if isinstance(got.get("collection_log"), dict) else \
                 {"status": "error", "message": "the log of the collector was not read"}
-            if got.get("status") in LOG_NOT_READ:
+            if got.get("status") in LOG_NOT_READ and logs[collector].get("status") == REFUSED:
+                # Lite's own word `invalid` on the first page: "retrying unchanged answers the same way" (Lite's tool guide, status
+                # words). The same request goes out each run, so a retry cannot change it: no retry, and the gate gets the error
+                # envelope and says it could not check, so the set ends noted at once (#365 round 2).
+                refused.append(f"get_collection_log ({collector})")
+                reasons.append(f"get_collection_log for {collector}, gate {gate}, was refused by Lite (invalid), which a retry cannot change: "
+                               + mc.shown(str(logs[collector].get("message")), 200))
+            elif got.get("status") in LOG_NOT_READ:
                 # The same retry path as any other failed call (the gate gets the error envelope, as before).
                 failures.append(f"get_collection_log ({collector})")
                 reasons.append(f"get_collection_log for {collector}, gate {gate}, did not read the log: "
@@ -175,7 +188,7 @@ def run(doc, config, call=None, get_token=None, lite_config=None):
     retryable = [name for name in failures if name != "get_server_properties"]
     if retryable:
         return retry_later(server, retryable, reasons)
-    word = "unavailable" if failures else "ok"
+    word = "unavailable" if failures or refused else "ok"
     return cr.result(word, True, None, server=server,
                      answers={"wait_stats": wait_stats, "wait_trend": waits, "query_store_duration_trend": query_store},
                      server_start=start, gate_entries=entries, reasons=reasons or [f"read the samples of {server}"])
