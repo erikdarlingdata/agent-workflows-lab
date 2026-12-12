@@ -619,6 +619,9 @@ CASES = [
     Case("read-changes-no-output", step_edit=("change-review-read-changes", with_no_output)),
     Case("candidates-no-output", step_edit=("change-candidates", with_no_output)),
     Case("server-list-failed", body_edit=("morning-check-list-servers", with_a_failed_list)),
+    # The server list step ends with no answer at all (the `when` of the `servers` loop, which reads listed.output.servers): the loop
+    # does not run, the plan reads no servers, and the run fails with one failed row, as with a failed list.
+    Case("server-list-no-output", step_edit=("morning-check-list-servers", with_no_output)),
     # A night of three servers (#147 part 10a): the first and the last have no change, the one between has the set.
     Case("three-servers-the-middle-has-a-set", mutate=with_a_set_between_servers_without_a_change),
     # The agent cases of #147 section 7 (part 10b). "noted" is the case of an agent text that the note keeps (the regression row, whose
