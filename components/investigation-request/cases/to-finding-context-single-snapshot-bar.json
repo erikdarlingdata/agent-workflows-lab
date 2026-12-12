@@ -1,5 +1,5 @@
 {
-  "description": "The Single-Snapshot Bar label of the blocking wait item holds the bar in whole seconds and a fixed text of Lite's with two constants, `90s (3x threshold; below it, 3 consecutive collections)` with a times sign (U+00D7). That exact value stays as data, so a write-up that quotes the bar is not stopped, and the label is read with the spaces and the capitals around it. Any other value under the label is null: the same text with more after it, a bare 90s, a different text, a digit that is not ASCII, and a name in place of the seconds. The text is no format of a figure label, so another figure label that holds it is null too.",
+  "description": "The Single-Snapshot Bar label of the blocking wait item holds the bar in whole seconds and a fixed text of Lite's with two constants, `90s (3x threshold; below it, 3 consecutive collections)` with a times sign (U+00D7). That exact value stays as data, so a write-up that quotes the bar is not stopped, and the label is read with the spaces and the capitals around it. Any other value under the label is null: the same text with more after it (a plain trailing newline too), a bare 90s, a different text, a digit that is not ASCII, letters in place of the multiplier, and a name in place of the seconds. The text is no format of a figure label, so another figure label that holds it is null too.",
   "step": "to-finding",
   "input": {
     "claim": {
@@ -32,7 +32,9 @@
               {"heading": "f", "fields": {"Single-Snapshot Bar": "orders4242s (3× threshold; below it, 3 consecutive collections)"}},
               {"heading": "g", "fields": {"Single-Snapshot Bar": "90s (3× threshold; below it, 3 consecutive collections)\n4242"}},
               {"heading": "h", "fields": {"Single-Snapshot Bar": "90s (3× threshold; below it, ٣ consecutive collections)"}},
-              {"heading": "i", "fields": {"Total Blocked Wait": "90s (3× threshold; below it, 3 consecutive collections)"}}
+              {"heading": "i", "fields": {"Total Blocked Wait": "90s (3× threshold; below it, 3 consecutive collections)"}},
+              {"heading": "j", "fields": {"Single-Snapshot Bar": "90s (3× threshold; below it, 3 consecutive collections)\n"}},
+              {"heading": "k", "fields": {"Single-Snapshot Bar": "90s (abc× threshold; below it, 3 consecutive collections)"}}
             ]
           }
         ],
@@ -59,7 +61,9 @@
       {"heading": null, "fields": {"Single-Snapshot Bar": null}},
       {"heading": null, "fields": {"Single-Snapshot Bar": null}},
       {"heading": null, "fields": {"Single-Snapshot Bar": null}},
-      {"heading": null, "fields": {"Total Blocked Wait": null}}
+      {"heading": null, "fields": {"Total Blocked Wait": null}},
+      {"heading": null, "fields": {"Single-Snapshot Bar": null}},
+      {"heading": null, "fields": {"Single-Snapshot Bar": null}}
     ]
   }
 }
