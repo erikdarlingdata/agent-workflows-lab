@@ -122,7 +122,8 @@ FLOW = {
             {"id": "ready", "step": "change-review-ready", "on_false": "go_on", "in": {"set": "set.set"}},
             {"id": "reads", "step": "change-review-read-samples", "when": "ready",
              "in": {"server": "set.server", "as_of": "window.output.as_of", "window_hours": "window.output.window_hours",
-                    "windows": "set.set.windows"}},
+                    "windows": "set.set.windows", "ledger_run_key": "window.output.ledger_run_key", "attempts": "claim.output.attempts",
+                    "change_key": "set.set.change_key"}},
             {"id": "gates", "step": "change-review-gates", "when": "reads", "on_false": "go_on",
              "in": {"gate_entries": "reads.output.gate_entries"}},
             {"id": "samples", "step": "change-samples", "when": "gates",
@@ -412,6 +413,12 @@ def with_no_trace_flag_read(night_dir):
     (night_dir / "get_trace_flag_changes.json").unlink()
 
 
+def with_no_query_store_read(night_dir):
+    """A sample read that has no recording, so Lite answers an error for the call: the set is ready, and one of its reads failed."""
+    without_marker(night_dir)
+    (night_dir / "get_query_store_duration_trend.json").unlink()
+
+
 def with_log_gap(collector, first, last):
     """Runs of the collector's log from `first` to `last` (collection times as text, inclusive) are missing: a gap that the gate sees."""
     def mutate(night_dir):
@@ -608,6 +615,9 @@ CASES = [
     Case("cannot-place", mutate=with_trace_flag("2026-03-09T20:00:00.0000000Z")),
     Case("ready-beside-too-recent", mutate=with_trace_flag("2026-03-10T02:00:00.0000000Z")),
     Case("current-gate-fails", mutate=with_log_gap("wait_stats", "2026-03-09T22:00:00", "2026-03-10T03:00:00")),
+    # A sample read that fails while the set is still ready: the set stops before any model call and no note is written, the claim ends
+    # failed, and the run fails. A later run reads the set again (test_change_review_flow.py plays that run).
+    Case("sample-read-fails", mutate=with_no_query_store_read),
     # The three paths to changes_not_watched that CR2b on #147 names, beside the two above (a failed read and a failed gate): a window
     # that was cut (the candidates answer), a client of Lite that cannot start (the read-changes answer), a missing gate_input.
     Case("changes-not-watched-window", mutate=with_a_cut_window),

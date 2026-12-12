@@ -65,12 +65,52 @@ class TheReads(unittest.TestCase):
                 self.assertEqual((out["status"], out["continue"]), ("ok", True))
                 self.assertTrue(any("start time is not known" in r for r in out["reasons"]), out["reasons"])
 
-    def test_a_failed_properties_read_is_null_and_unavailable_and_still_goes_on(self):
+    def test_a_failed_properties_read_while_the_set_is_still_ready_stops_the_set_for_a_later_run(self):
         out = read(cc.FakeLite(ANSWERS, raises=("get_server_properties",)))
-        self.assertEqual((out["status"], out["continue"], out["server_start"]), ("unavailable", True, None))
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("unavailable", False, "read_failed"))
 
-    def test_a_failed_read_is_an_error_envelope_for_change_samples(self):
-        out = read(cc.FakeLite(ANSWERS, raises=("get_query_store_duration_trend", "get_wait_stats")))
+    def test_a_failed_read_while_the_set_is_still_ready_stops_it_and_ends_the_claim_failed_so_the_next_run_reads_again(self):
+        sent = []
+
+        def effect_call(body, call, run_key, settings):
+            sent.append((call, body, run_key))
+            return {"status": "ok"}
+        doc = {**DOC, "ledger_run_key": "n8n:a1", "attempts": 2, "change_key": cc.KEY}
+        with mock.patch.object(cr_read_samples.ledger_step, "effect_call", effect_call):
+            out = read(cc.FakeLite(ANSWERS, raises=("get_query_store_duration_trend", "get_wait_stats")), doc)
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("unavailable", False, "read_failed"))
+        self.assertEqual(sent, [("finish_step", {"effect_key": "change-review:" + cc.KEY, "attempt": 2, "step_status": "failed"}, "n8n:a1")])
+        self.assertTrue(any("get_wait_stats" in r and "no note is written now" in r for r in out["reasons"]), out["reasons"])
+
+    def test_a_failed_finish_step_after_a_failed_read_is_ledger_failed(self):
+        doc = {**DOC, "ledger_run_key": "n8n:a1", "attempts": 2, "change_key": cc.KEY}
+        refused = lambda body, call, run_key, settings: {"status": "error", "messages": ["50022 refused"]}
+        with mock.patch.object(cr_read_samples.ledger_step, "effect_call", refused):
+            out = read(cc.FakeLite(ANSWERS, raises=("get_wait_stats",)), doc)
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("error", False, "ledger_failed"))
+
+    def test_a_failed_read_on_the_last_run_that_finds_the_set_ready_goes_on_to_the_note_that_says_could_not_check(self):
+        # The change is at 2026-03-09T20:00Z. At 19:30 the next day the next run (20:30) would find it older than 24 hours.
+        sent = []
+        with mock.patch.object(cr_read_samples.ledger_step, "effect_call", lambda *a: sent.append(a) or {"status": "ok"}):
+            for as_of, goes_on in (("2026-03-10T19:30:00Z", True), ("2026-03-10T18:59:00Z", False)):
+                with self.subTest(as_of=as_of):
+                    doc = {**DOC, "as_of": as_of, "ledger_run_key": "n8n:a1", "attempts": 1, "change_key": cc.KEY}
+                    out = read(cc.FakeLite(ANSWERS, raises=("get_query_store_duration_trend",)), doc)
+                    self.assertEqual((out["status"], out["continue"]), ("unavailable", goes_on))
+                    self.assertEqual(out["outcome"], None if goes_on else "read_failed")
+        self.assertEqual(len(sent), 1)
+
+    def test_the_ledger_fields_go_together_and_must_be_valid(self):
+        for extra in ({"attempts": 1}, {"ledger_run_key": "n8n:a1", "attempts": 1}, {"ledger_run_key": "n8n:a1", "attempts": 0, "change_key": cc.KEY},
+                      {"ledger_run_key": "n8n:a1", "attempts": 1, "change_key": "x"}):
+            with self.subTest(extra=extra):
+                out = read(cc.FakeLite(ANSWERS), {**DOC, **extra})
+                self.assertEqual((out["status"], out["outcome"]), ("precondition", "bad_input"))
+
+    def test_a_failed_read_is_an_error_envelope_for_change_samples_on_the_last_ready_run(self):
+        doc = {**DOC, "as_of": "2026-03-10T19:30:00Z"}
+        out = read(cc.FakeLite(ANSWERS, raises=("get_query_store_duration_trend", "get_wait_stats")), doc)
         self.assertEqual((out["status"], out["continue"]), ("unavailable", True))
         self.assertEqual(out["answers"]["query_store_duration_trend"]["status"], "error")
         self.assertEqual(out["answers"]["wait_stats"]["status"], "error")
@@ -129,7 +169,7 @@ class Plants(unittest.TestCase):
                 cr_read_samples, "gate_windows", lambda windows: {"baseline": ("2026-03-10T08:00:00Z", 12), "current_confirm": ("2026-03-10T08:00:00Z", 12)}),
              "test_each_gate_has_its_own_window_logs_and_the_schedules_of_the_sample_collectors"),
             ("a failed read ends the step as ok", mock.patch.object(cr_read_samples.cr, "result", lambda status, *a, **f: real_result("ok", *a, **f)),
-             "test_a_failed_read_is_an_error_envelope_for_change_samples"),
+             "test_a_failed_read_is_an_error_envelope_for_change_samples_on_the_last_ready_run"),
         ]
         for description, patch, method in plants:
             with self.subTest(plant=description):
