@@ -1,0 +1,81 @@
+{
+  "description": "The context of an alert as Lite writes it: a list of items, each with a heading and `fields`, label to string. Every value is a string. A figure label (Blocked sessions, Total Blocked Wait, Wait Range) keeps a value that reads as a number with an optional unit (3, 74 s, 74s), so a write-up that quotes the figure of the alert from the context is data. A figure label whose value is anything else (57 orders, 4242 4242) is null. The values of the name labels (Database, Client Host, Program, File) leave the data and are listed under context_names of the object that held them, where check-input reads them as names. Any other label (Blocked Query, Longest wait, and a label that a later Lite adds) is null, query text included. The page and the detail text keep the context as Lite wrote it.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c5000000-0000-0000-0000-000000000002",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {
+          "id": "c5000000-0000-0000-0000-000000000002",
+          "server": "test-server-1",
+          "family": "blocking",
+          "first_metric": "Blocking Detected",
+          "alert_count": 1
+        },
+        "alerts": [
+          {
+            "alert_time": "2026-01-15T10:19:00Z",
+            "metric": "Blocking Detected",
+            "current_value": 3,
+            "threshold_value": 2,
+            "muted": false,
+            "detail_text": "3 sessions blocked by session 57",
+            "context": [
+              {
+                "heading": "Blocking",
+                "fields": {
+                  "Blocked sessions": "3",
+                  "Head blocker session": "57 orders",
+                  "Longest wait": "74 s",
+                  "Total Blocked Wait": "74s",
+                  "Threshold": "4242 4242",
+                  "Database": "orders 4242",
+                  "Client Host": "WS-4545",
+                  "Program": "app 5151",
+                  "File": "d:\\data 7777.mdf",
+                  "Blocked Query": "SELECT 9191 FROM t",
+                  "Wait Range": "5s-12s"
+                }
+              }
+            ]
+          }
+        ],
+        "findings": [],
+        "hints": []
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "cut": false,
+    "page_keys": [
+      "alerts",
+      "findings",
+      "hints",
+      "request"
+    ],
+    "check_context": [
+      {
+        "heading": null,
+        "fields": {
+          "Blocked sessions": "3",
+          "Head blocker session": null,
+          "Longest wait": null,
+          "Total Blocked Wait": "74s",
+          "Threshold": null,
+          "Blocked Query": null,
+          "Wait Range": "5s-12s",
+          "context_names": [
+            "orders 4242",
+            "WS-4545",
+            "app 5151",
+            "d:\\data 7777.mdf"
+          ]
+        }
+      }
+    ]
+  }
+}

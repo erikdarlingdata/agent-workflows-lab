@@ -878,7 +878,10 @@ class EchoRuleParityTests(unittest.TestCase):
         (24, "24"), ("24", 24), (24, "24.0"), (24.0, 24), (24, 24.5), ("24", "24.0"), ("37", "37h"), ("37", "37 h"),
         (37, "37h"), ("37h", 37), ("37", "37  h"), ("37", "h37"), ("1.5", "1.5 hours"), (1.5, "1.5hours"), ("1e3", 1000),
         ("1e3", "1e3s"), ("+5", 5), ("-5", "5"), (" 7 ", 7), ("7", " 7 "), ("7.", 7), ("", ""), ("", 0), ("abc", "abc"),
-        ("abc", "abd"), (9007199254740993, 9007199254740992), (9007199254740993, "9007199254740993"),
+        ("abc", "abd"),
+        # the unit rule reads from the start of the stripped text: a padded 37h is 37, a37h and 37h37 are not
+        ("37", " 37h "), (" 37h ", 37), (37, "37h "), ("37", "a37h"), ("a37h", 37), ("37", " a37h"), ("37", "37h37"), (37, "x 37h"),
+        (9007199254740993, 9007199254740992), (9007199254740993, "9007199254740993"),
         ("9007199254740993", "9007199254740992"), (9007199254740993.0, 9007199254740992), (float("inf"), "inf"),
         (float("nan"), float("nan")), ([1], [1]), ({"a": 1}, {"a": 1}), ([1], 1), ("db1", "DB1"), ("db1", "db1"),
     ]
@@ -900,7 +903,9 @@ class EchoRuleParityTests(unittest.TestCase):
             given = {"echo": left, "server_name": "s"}
             with self.subTest(left=left, right=right):
                 self.assertEqual(report.without_echoed_inputs(result, given), self.engine.without_echoed_inputs(result, given))
-        for result, given in (([1], {"a": 1}), ({"a": 1}, [1]), ("a", {"a": 1}), ({"a": {"b": 1}}, {"a": {"b": 1}}), ({}, {}), (None, None)):
+        for result, given in (([1], {"a": 1}), ({"a": 1}, [1]), ("a", {"a": 1}), ({"a": {"b": 1}}, {"a": {"b": 1}}), ({}, {}), (None, None),
+                              # a given that is not a dict leaves the result as it is, even when it holds the key (a list, a text)
+                              ({"a": 1}, ["a"]), ({"a": 1}, "a"), ({"a": 1}, None), ({"a": 1}, 1)):
             with self.subTest(result=result, given=given):
                 self.assertEqual(report.without_echoed_inputs(result, given), self.engine.without_echoed_inputs(result, given))
 

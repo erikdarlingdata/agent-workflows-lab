@@ -35008,6 +35008,206 @@
    },
    "run_status": "failed"
   },
+  "server-list-no-output": {
+   "calls": [
+    {
+     "answer": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "continue": true,
+      "ledger_run_key": "n8n:<execution_id>",
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "the window ends at 2026-03-10T12:00:00Z"
+      ],
+      "scheduled_for": null,
+      "started_by": "manual",
+      "status": "ok",
+      "window_hours": 48
+     },
+     "body": {
+      "execution_id": "<execution_id>",
+      "window_end": "2026-03-10T12:00:00Z"
+     },
+     "continue": true,
+     "step": "change-review-run-window"
+    },
+    {
+     "answer": {
+      "servers": [
+       {
+        "display_name": null,
+        "enabled": true,
+        "engine": "SQL Server",
+        "server_name": "lab-f"
+       }
+      ]
+     },
+     "body": {},
+     "continue": null,
+     "step": "lite:list_servers"
+    },
+    {
+     "answer": null,
+     "body": {
+      "list": {
+       "servers": [
+        {
+         "display_name": null,
+         "enabled": true,
+         "engine": "SQL Server",
+         "server_name": "lab-f"
+        }
+       ]
+      }
+     },
+     "continue": false,
+     "step": "morning-check-list-servers"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "list_outcome": "step_failed",
+      "lite_status": null,
+      "outcome": null,
+      "outcomes": [
+       "step_failed"
+      ],
+      "reasons": [
+       "the server list failed",
+       "the run needs a ledger row"
+      ],
+      "servers": [],
+      "sets": [],
+      "skipped": [],
+      "status": "ok",
+      "too_recent": []
+     },
+     "body": {
+      "listed": {
+       "continue": false,
+       "error": "the step wrote no JSON object (exit code 3)",
+       "exit_code": 3,
+       "output": null,
+       "status": "error",
+       "stderr_tail": ""
+      },
+      "servers": []
+     },
+     "continue": true,
+     "step": "change-review-plan"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "lite_status": null,
+      "outcome": null,
+      "outcomes": [
+       "step_failed"
+      ],
+      "reasons": [
+       "wrote n8n%3A<execution_id>.md, n8n%3A<execution_id>.json"
+      ],
+      "run_key": "n8n:<execution_id>",
+      "status": "ok",
+      "written": [
+       "n8n%3A<execution_id>.md",
+       "n8n%3A<execution_id>.json"
+      ]
+     },
+     "body": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "plan": {
+       "continue": true,
+       "exit_code": 0,
+       "output": {
+        "continue": true,
+        "list_outcome": "step_failed",
+        "lite_status": null,
+        "outcome": null,
+        "outcomes": [
+         "step_failed"
+        ],
+        "reasons": [
+         "the server list failed",
+         "the run needs a ledger row"
+        ],
+        "servers": [],
+        "sets": [],
+        "skipped": [],
+        "status": "ok",
+        "too_recent": []
+       },
+       "status": "ok",
+       "stderr_tail": ""
+      },
+      "run_key": "n8n:<execution_id>",
+      "sets": []
+     },
+     "continue": true,
+     "step": "change-review-write-run-report"
+    }
+   ],
+   "ledger": [
+    {
+     "answer": {
+      "decision": "started",
+      "status": "ok"
+     },
+     "call": {
+      "call": "start_run",
+      "run_key": "n8n:<execution_id>",
+      "scheduled_for": null,
+      "started_by": "manual",
+      "workflow_name": "change-review"
+     }
+    },
+    {
+     "answer": {
+      "changed": 1,
+      "run_status": "failed",
+      "status": "ok"
+     },
+     "call": {
+      "call": "finish_run",
+      "report": {
+       "continue": true,
+       "exit_code": 0,
+       "output": {
+        "continue": true,
+        "lite_status": null,
+        "outcome": null,
+        "outcomes": [
+         "step_failed"
+        ],
+        "reasons": [
+         "wrote n8n%3A<execution_id>.md, n8n%3A<execution_id>.json"
+        ],
+        "run_key": "n8n:<execution_id>",
+        "status": "ok",
+        "written": [
+         "n8n%3A<execution_id>.md",
+         "n8n%3A<execution_id>.json"
+        ]
+       },
+       "status": "ok",
+       "stderr_tail": ""
+      },
+      "run_key": "n8n:<execution_id>",
+      "stop": null,
+      "workflow_name": "change-review"
+     }
+    }
+   ],
+   "notes": {},
+   "outcome": "step_failed",
+   "run_key": "n8n:<execution_id>",
+   "run_report": {
+    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": \"step_failed\",\n  \"unread\": null,\n  \"servers\": [],\n  \"sets\": [],\n  \"skipped\": []\n}\n",
+    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: step_failed\n\n## Servers\n\n- none\n\n## Sets\n\n- none\n\n## Skipped (no note)\n\n- none\n"
+   },
+   "run_status": "failed"
+  },
   "skipped-row": {
    "calls": [
     {

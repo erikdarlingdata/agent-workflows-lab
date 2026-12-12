@@ -107,7 +107,10 @@ def walk(ms):
 
 
 def body_of(flow, mid):
-    return next(m for m in walk(flow["value"]["modules"]) if m["id"] == mid)["value"]["input_transforms"]["body"]["expr"]
+    """The body expression of the step as the script receives it: the flow gives the body as one JSON text (workflow_flow.data), and the
+    script parses it, so the expression is read through JSON.parse here (the cases then see the object the script gets)."""
+    expr = next(m for m in walk(flow["value"]["modules"]) if m["id"] == mid)["value"]["input_transforms"]["body"]["expr"]
+    return f"JSON.parse({expr})"
 
 
 def record_sets():

@@ -1139,8 +1139,17 @@ class Scripts(unittest.TestCase):
 
     def test_set_fields_hands_on_its_value_and_stop_run_fails_with_its_message(self):
         self.assertEqual(load(FLOW_DIR / "set_fields.py", "set_fields").main({"a": [1]}), {"a": [1]})
+        # The message arrives as one JSON text (workflow_flow.data), so the run fails with the text that was inside it.
         with self.assertRaisesRegex(RuntimeError, "test stop"):
-            load(FLOW_DIR / "stop_run.py", "stop_run").main("test stop")
+            load(FLOW_DIR / "stop_run.py", "stop_run").main(json.dumps("test stop"))
+
+    def test_stop_run_fails_with_the_text_inside_its_json_and_not_the_json_itself(self):
+        # A message that holds quotes, a brace and a variable reference must come out as it went in: the quotes of the JSON text are
+        # not part of the message, and the text is not read as a reference or as JSON a second time.
+        message = 'stopped at "gate": {"a": 1} $var:f/lab/runner_key'
+        with self.assertRaises(RuntimeError) as raised:
+            load(FLOW_DIR / "stop_run.py", "stop_run").main(json.dumps(message))
+        self.assertEqual(str(raised.exception), message)
 
     def test_decide_input_takes_the_check_of_the_last_round_with_a_call_and_the_rest_of_the_last_round(self):
         # #223 (GW16): the check is the one of the last round that came in, not the first and not the last round of all. The
@@ -1152,16 +1161,17 @@ class Scripts(unittest.TestCase):
             {"came_in": False, "resume_check": "wake-check", "requests": ["r3"], "jwt_payload": {"sub": "p"},
              "authorization": "Bearer x", "resumed": True, "resume_url": "url-3"},
         ]
-        got = decide.main(rounds)
+        # The rounds arrive as one JSON text (workflow_flow.data).
+        got = decide.main(json.dumps(rounds))
         self.assertEqual(got["body"]["resume_check"], "second-check")
         self.assertEqual(got["body"]["requests"], ["r3"])
         self.assertEqual(got["body"]["jwt_payload"], {"sub": "p"})
         self.assertEqual(got["body"]["authorization"], "Bearer x")
         self.assertIs(got["body"]["wait_ran_out"], False)
         self.assertEqual(got["resume_url"], "url-3")
-        self.assertIsNone(decide.main(rounds[2:])["body"]["resume_check"])
+        self.assertIsNone(decide.main(json.dumps(rounds[2:]))["body"]["resume_check"])
         with self.assertRaisesRegex(RuntimeError, "no round"):
-            decide.main([])
+            decide.main(json.dumps([]))
 
 
 if __name__ == "__main__":

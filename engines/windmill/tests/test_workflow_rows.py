@@ -36,7 +36,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, inline_file, load, module, planted, transforms
+from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, decoded, inline_file, load, module, planted, transforms
 
 sys.path.insert(0, str(ROOT / "engines" / "langgraph" / "tests"))
 import test_workflow_parity as P  # noqa: E402
@@ -160,7 +160,7 @@ class FlowRun(Walk):
         if file == "runner_step.py":
             # runner_step.py sends no body over the limit of its module, so that step makes no call of the runner and no row.
             limit = given.get("max_body_bytes")
-            if limit is None or len(json.dumps(given["body"]).encode("utf-8")) <= limit:
+            if limit is None or len(json.dumps(decoded(m, given)["body"]).encode("utf-8")) <= limit:
                 self.runner_calls += 1
             given = dict(given, runner_url=self.proxy, runner_key="walk-key")
             return load(FLOW_DIR / file, "runner_step_rows").main(**given)
@@ -168,12 +168,12 @@ class FlowRun(Walk):
             return self.lite.main(given["tool"], given["arguments"], self.lite_url, "test-lite-token", 60,
                                   **{k: given[k] for k in ("is_error_fails", "answer_only") if k in given})
         if file == "stop_run.py":
-            raise Stopped(given["message"])
+            raise Stopped(decoded(m, given)["message"])
         if file == "engine_run.py":
             os.environ.update({"WM_ROOT_FLOW_JOB_ID": FLOW_JOB, "WM_BASE_URL": "http://127.0.0.1:1", "WM_WORKSPACE": "lab"})
         if file == "wait_step.py":
             # The stand-in: the requests and wait_until of the first build, and the link of this run's wait, then the suspend.
-            first = given["first"]
+            first = decoded(m, given)["first"]
             link = f"http://127.0.0.1:1/api/w/lab/jobs_u/flow/resume_suspended/{FLOW_JOB}"
             self.state.put("suspended")
             self.resume = self.answers.get()

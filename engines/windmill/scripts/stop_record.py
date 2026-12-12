@@ -5,8 +5,10 @@ and a step that did not run answers nothing, so both read as status error with o
 the `outcome` of its output when that is a word, else null. With raise_when_failed (a stop before start_run, which ends the run)
 a stop with any status but ok or empty fails the job, and a clean stop ends it with {"stopped": outcome} (GW14). `earlier` is the
 stop of the run that finish_run was sent (run_stop's), for the one raise of finish_run_stopped: when it is a failure the message
-adds it after the refusal (#280). It decides nothing about the check itself.
+adds it after the refusal (#280). The answer and `earlier` come as one JSON text each (workflow_flow.data) that this step parses.
+It decides nothing about the check itself.
 """
+import json
 
 CLEAN = ("ok", "empty")
 
@@ -17,6 +19,7 @@ def words(step, status, outcome):
 
 
 def main(step: str, answer=None, raise_when_failed: bool = False, decision_outcome: bool = False, earlier=None):
+    answer, earlier = (None if x is None else json.loads(x) for x in (answer, earlier))
     status = answer.get("status") if isinstance(answer, dict) else None
     if not isinstance(status, str):
         status = "error"

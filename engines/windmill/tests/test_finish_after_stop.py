@@ -48,8 +48,8 @@ ONCALL_INPUT = {"families": ["f1"], "max_brief_bytes": 1000}
 WRITE_FAILED = {"status": "error", "continue": False, "output": {"continue": False, "status": "error", "outcome": "write_crashed"}}
 WRITE_EMPTY = {"status": "empty", "continue": False, "output": {"continue": False, "status": "empty", "outcome": "nothing_to_write"}}
 SCRIPT_CHANGE = 'if isinstance(earlier, dict) and earlier.get("status") not in CLEAN:'
-BUILDER_CHANGE = '"raise_when_failed": static(True), "earlier": js("results.run_stop?.stop")}'
-REPORT_ONLY = '"raise_when_failed": static(True), "earlier": js("results.report_runs?.stop")}'
+BUILDER_CHANGE = '"raise_when_failed": static(True), "earlier": data("results.run_stop?.stop")}'
+REPORT_ONLY = '"raise_when_failed": static(True), "earlier": data("results.report_runs?.stop")}'
 
 
 def loaded(path, old=None, new=None):

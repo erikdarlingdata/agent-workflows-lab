@@ -241,6 +241,107 @@ def cut_brief(brief, limit):
     return kept, omitted
 
 
+# The labels of the context of an alert, as Lite writes them (`fields` of each item of the context: a label and a string).
+# Where each label is written (file names of the PerformanceMonitor source, `Alerting/AlertContextBuilders.cs` unless a file is named):
+#   figure `Total Blocked Wait` (`74s`) line 1696 and `Threshold` (`30s`) line 1697: the blocking wait item.
+#   figure `Wait Range` line 87 (and `Notifications/AlertIncidentRenderer.cs` line 89): `1.5s`, `1.5s-3.0s` (`Notifications/IncidentGrouping.cs`
+#     FormatWaitRange, line 387) or the digits of the longest wait in ms (line 87, when the incident has no range).
+#   figure `Blocked sessions` and `Head blocker session`: no builder of Lite writes them. Only the lab's own recording of a claim
+#     (engines/lite-replay/nights/lab-incident-1/claim_investigation_request.json) and the samples of Lite.Tests (TeamsTestCardSampleTests.cs
+#     line 28) hold them, so they stay as the labels the lab was given. `Longest wait` and `Login` are in no Lite builder and are dropped.
+#   name `Database` lines 82, 174, 666 and `Notifications/IncidentGrouping.cs` line 398, `Contentious Object` (IncidentGrouping.cs line 399),
+#     `File` line 476, `Program` lines 945 and 1020, `Client Host` line 890, `Databases` line 1894, `Logins` line 1896, `Programs` line 1898.
+# Every value is a string, so a rule that reads the type of a value reads none of them.
+# FIGURE labels hold a count, a session id or a time that Lite measured. The value of such a label stays as data when it
+# reads as a number with an optional unit in the formats Lite writes: `3`, `74s`, `1.5s-3.0s`, `1m 14s`, `1h 2m` (FormatDuration, line 1902), a
+# thousands separator (`1,074 s`, as `N0` writes it) and a unit with a space (`74 s`). So a write-up that quotes the figure of the alert from
+# its context is not stopped. A time Lite does not write (`74 seconds`, `00:01:14`) is not a figure. A label of a figure whose value is anything
+# else is not a figure.
+# NAME labels hold what a person on the monitored server chose: a database, a login, a program, a host or a file. The value
+# of such a label is moved under `context_names`, a key that morning-check-check-input reads as a name: it takes the string
+# out of the data and adds it to the strings that the number check blanks out of the write-up. So a write-up that
+# names the database of the alert is not stopped on the digits of its name, and a name is never support for a number.
+# A label on neither list (`Blocked Query`, `Longest wait`, a label that a later Lite adds) holds no data: every string under it
+# is null, and a query text is one of them.
+FIGURE_LABELS = frozenset(("blocked sessions", "head blocker session", "total blocked wait", "threshold", "wait range"))
+NAME_LABELS = frozenset(("database", "databases", "contentious object", "program", "programs", "logins", "client host", "file"))
+_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,15})(?:\.[0-9]{1,6})?"
+_UNIT = r" ?[A-Za-z%]{1,3}"
+# One figure, a range of two (`5s-12s`) or a run of figures with a unit each (`1m 14s`).
+FIGURE_VALUE = re.compile(rf"{_NUMBER}(?:{_UNIT})?(?:-{_NUMBER}(?:{_UNIT})?|(?: {_NUMBER}{_UNIT})+)?\Z", re.ASCII)
+NAMES_KEY = "context_names"
+
+
+def label_kind(key):
+    """`"figure"`, `"name"` or None for the key of an object in the context of an alert."""
+    if not isinstance(key, str):
+        return None
+    label = key.strip().lower()
+    return "figure" if label in FIGURE_LABELS else "name" if label in NAME_LABELS else None
+
+
+def strings_of(value):
+    """Every string in the value, at any depth, in order. A stack and not recursion, as without_strings."""
+    found, stack = [], [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            found.append(item)
+        elif isinstance(item, dict):
+            stack.extend(reversed(list(item.values())))
+        elif isinstance(item, list):
+            stack.extend(reversed(item))
+    return found
+
+
+def without_strings(value, labelled=False):
+    """A copy of the value with every string in it, at any depth, replaced by null. A number or a flag stays, and a list keeps
+    its length. The walk uses a stack and not recursion, so that a value nested as deep as json.loads reads it is no
+    RecursionError here. With `labelled`, the key of an object says what its value is (label_kind): the string of a figure
+    label stays when it reads as a number with an optional unit, and the strings under a name label are not kept in place
+    but listed under NAMES_KEY of the same object."""
+    if not isinstance(value, (dict, list)):
+        return None if isinstance(value, str) else value
+    root = {} if isinstance(value, dict) else []
+    stack = [(value, root)]
+    while stack:
+        source, target = stack.pop()
+        names = []
+        for key, item in source.items() if isinstance(source, dict) else enumerate(source):
+            kind = label_kind(key) if labelled and isinstance(source, dict) else None
+            if kind == "name":
+                names.extend(strings_of(item))
+                continue
+            if isinstance(item, (dict, list)):
+                child = {} if isinstance(item, dict) else []
+                stack.append((item, child))
+            elif isinstance(item, str):
+                child = item if kind == "figure" and FIGURE_VALUE.match(item) else None
+            else:
+                child = item
+            if isinstance(source, dict):
+                target[key] = child
+            else:
+                target.append(child)
+        if names:
+            target[NAMES_KEY] = names
+    return root
+
+
+def checked_page(page):
+    """The page as the number check reads it as data: the same page, with the `context` of each alert read by its labels
+    (without_strings with `labelled`). The context holds what the alert measured, keyed by display labels (`Database`,
+    `Blocked sessions`), and the collected text rule of morning-check-check-input matches key names in snake_case, so it does
+    not read those labels. A figure label keeps a value that reads as a number, a name label gives its value to NAMES_KEY,
+    and every other string is null, so no name or text of a person can back a number. The agent still reads the whole page
+    (`detail`)."""
+    alerts = page.get("alerts")
+    if not isinstance(alerts, list):
+        return page
+    return {**page, "alerts": [{**alert, "context": without_strings(alert["context"], True)} if isinstance(alert, dict) and "context" in alert
+                               else alert for alert in alerts]}
+
+
 def window_start_text(start):
     """The start of the window in UTC, with the fraction of a second when there is one."""
     start = start.astimezone(timezone.utc)
@@ -310,10 +411,10 @@ def to_finding(doc):
     if omitted:
         reasons.append("the brief was cut to " + str(limit) + " bytes: " + ", ".join(f"{count} {name}" for name, count in omitted.items()) + " dropped")
     # `check_finding` is the record that morning-check-check-input takes as its `finding` (server, data, investigate), so a workflow
-    # file passes one path to it, as the morning check passes a finding of the build step (GW32 on #148). It holds the same
-    # objects as `finding` and `page`.
+    # file passes one path to it, as the morning check passes a finding of the build step (GW32 on #148). Its `investigate` is
+    # `finding`, and its `data` is `page` with no string under the context of an alert (checked_page).
     return result("ok", reasons, True, None, "claimed", finding={"finding": finding}, page=kept,
-                  check_finding={"server": finding["server"], "data": kept, "investigate": {"finding": finding}},
+                  check_finding={"server": finding["server"], "data": checked_page(kept), "investigate": {"finding": finding}},
                   window_start=window_start, window_end=window_end_text, cut=bool(omitted), omitted=omitted)
 
 

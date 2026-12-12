@@ -20,6 +20,7 @@ from unittest import mock
 
 from flow_support import (
     CONFIG,
+    sent,
     FLOW_DIR,
     FakeServer,
     IS_ERROR_READING,
@@ -61,7 +62,7 @@ class TokenHeld(unittest.TestCase):
     TOKEN_LINE = 'TOKEN = re.compile(r"[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")'
 
     def answered(self, body, end=None):
-        return (end or self.END).main(body, {}, [], "test-link", "2999-01-01T00:00:00Z")["answered"]
+        return sent((end or self.END).main, 0, 1, 2, 3, 4)(body, {}, [], "test-link", "2999-01-01T00:00:00Z")["answered"]
 
     def disagreements(self, end=None):
         return [b for b in self.BODIES if self.answered(b, end) is not (self.GATE.answer_token(None, b)[0] is not None)]
@@ -249,9 +250,9 @@ class ResumeCheck(unittest.TestCase):
         walk, loop, stops = Walk(self.node, None), [], []
         stop_after_if = module(flow, "wait_end")["stop_after_if"]["expr"]
         for body, answer, passed in rounds:
-            loop.append(end.main(body, answer, [], "test-link", self.PAST if passed else self.LATER))
+            loop.append(sent(end.main, 0, 1, 2, 3, 4)(body, answer, [], "test-link", self.PAST if passed else self.LATER))
             stops.append(walk.js("wait_end", f"((result) => {stop_after_if})(results.result)", {"result": loop[-1]}, {}))
-        return stops == [False] * (len(rounds) - 1) + [True], decide.main(loop)["body"]
+        return stops == [False] * (len(rounds) - 1) + [True], sent(decide.main, 0)(loop)["body"]
 
     def decide_input(self, rounds, files=None):
         """What decide gets after these rounds, each round through wait_end.py and the end of the loop of the built flow."""
@@ -319,7 +320,7 @@ class ResumeCheck(unittest.TestCase):
                            ({"error": None}, True), (3, True), ({"token": NONE_TOKEN}, True), (json.dumps(CANCELLED), True),
                            ({"error": {"name": "test"}, "token": TokenHeld.TOKEN}, False)):
             with self.subTest(body=body):
-                self.assertIs(end.main(body, {}, [], "test-link", self.LATER)["came_in"], came)
+                self.assertIs(sent(end.main, 0, 1, 2, 3, 4)(body, {}, [], "test-link", self.LATER)["came_in"], came)
 
     def test_each_plant_of_resume_check_fails_a_case(self):
         self.assertEqual(self.failed_cases(), [])

@@ -1,0 +1,48 @@
+{
+  "description": "Lite writes the time of the brief with seven fractional digits. The window end of the finding is that text as written (a read of the window by the agent copies it as as_of), and the window start is the hour before it with the fraction cut to six digits.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c5000000-0000-0000-0000-000000000004",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30.1234567Z",
+        "request": {
+          "id": "c5000000-0000-0000-0000-000000000004",
+          "server": "test-server-1",
+          "family": "blocking",
+          "first_metric": "Blocking Detected",
+          "alert_count": 1
+        },
+        "alerts": [
+          {
+            "alert_time": "2026-01-15T10:19:00Z",
+            "metric": "Blocking Detected",
+            "current_value": 3,
+            "threshold_value": 2,
+            "muted": false,
+            "detail_text": "3 sessions blocked by session 57",
+            "context": []
+          }
+        ],
+        "findings": [],
+        "hints": []
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "cut": false,
+    "finding": {
+      "window_start": "2026-01-15T09:20:30.123456Z",
+      "window_end": "2026-01-15T10:20:30.1234567Z"
+    },
+    "page_keys": [
+      "alerts",
+      "findings",
+      "hints",
+      "request"
+    ]
+  }
+}

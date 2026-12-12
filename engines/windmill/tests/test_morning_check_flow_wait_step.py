@@ -125,7 +125,8 @@ class WaitStep(unittest.TestCase):
                 return at
 
         with mock.patch.dict(os.environ, env), mock.patch.object(step, "datetime", Clock):
-            out = step.main(dict(self.REBUILD), copy.deepcopy(self.first), base, "test-runner-key")
+            # Both arrive as one JSON text each, as workflow_flow.data gives them (the flow no longer passes an object).
+            out = step.main(json.dumps(self.REBUILD), json.dumps(self.first), base, "test-runner-key")
         return out, server, base
 
     def changed(self, change):

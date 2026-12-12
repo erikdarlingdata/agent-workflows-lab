@@ -13,7 +13,7 @@ handed over whatever the runner's HTTP status, as runner_step.py hands it over),
 process over the driver's LedgerStub. The flow's ledger step goes to that stub too, so the ledger calls are the row's `ledger` and
 never its `calls`. The stub reads finish_run as the ledger step reads it, by ledger_step.pick_run_status from `stop` and `report`.
 
-The rows are the 46 of engines/change-review/tests/parity.json: the cases of flow_driver.CASES and the second run of the night
+The rows are the 47 of engines/change-review/tests/parity.json: the cases of flow_driver.CASES and the second run of the night
 after a first one (flow_driver.second_run_setup). The whole row is compared: the calls with step, body, answer and continue in order,
 the notes, the run report, the ledger calls and answers, the outcome, the run status and the run key. The fixture holds a digest in
 place of each long part, and a digest cannot read numbers by value, so the flow's row is compared with the driver's row of the case,
@@ -57,7 +57,7 @@ import unittest
 import uuid
 from datetime import datetime, timezone
 
-from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, inline_file, load, transforms
+from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, decoded, inline_file, load, transforms
 
 sys.path.insert(0, str(ROOT / "engines" / "change-review" / "tests"))
 import flow_driver as d  # noqa: E402
@@ -241,11 +241,11 @@ class ChangeReviewWalk(Walk):
         file = inline_file(m)
         try:
             if file == "runner_step.py":
-                return self.step(given["step"], given["body"])
+                return self.step(given["step"], decoded(m, given)["body"])
             if file == "lite_call.py":
-                return self.lite_read(given)
+                return self.lite_read(decoded(m, given))
             if file == "stop_run.py":
-                raise Stopped(given["message"])
+                raise Stopped(decoded(m, given)["message"])
             if file == "engine_run.py":
                 # the job id of Windmill, with its hyphens: engine_run.py takes them out for the execution id. The flow reads
                 # no resume link, so the base is a placeholder and no address.
@@ -612,16 +612,16 @@ class ChangeReviewRows(unittest.TestCase):
 
     def test_the_fixture_holds_the_cases_of_the_driver_and_the_second_run(self):
         self.assertEqual(sorted(FIXTURE["cases"]), sorted([c.name for c in d.CASES] + [SECOND_RUN]))
-        self.assertEqual(len(FIXTURE["cases"]), 46)
+        self.assertEqual(len(FIXTURE["cases"]), 47)
 
     # One test method for each case of the fixture (test_the_case_<name>) and for each file plant (test_the_plant_<name>), made after
-    # the class: a loop in one method put all 46 cases in a case of 156 s and the plants in one of 71 s. CI has no limit for one
+    # the class: a loop in one method put all 47 cases in a case of 156 s and the plants in one of 71 s. CI has no limit for one
     # method: tools/ci_select.py cuts a whole file at FILE_TIMEOUT_SECONDS (600 s), and the split keeps one slow method from
     # hiding which case is slow and lets a failure name its case (#320).
 
     def test_each_generated_method_runs_its_own_case_and_together_they_run_every_case_and_plant_once(self):
-        # Review of PR 324 (#123): a late-bound name made all 46 methods run the last case and every other test stayed green, and a
-        # dropped case left 45 methods and a fixture of 46. The methods run here with the case and the plant check swapped for a
+        # Review of PR 324 (#123): a late-bound name made all 47 methods run the last case and every other test stayed green, and a
+        # dropped case left 46 methods and a fixture of 47. The methods run here with the case and the plant check swapped for a
         # recorder, so this costs no Node run, and each name that arrives is the name of the method.
         saved_rows = dict(FILE_ROWS)
         real = {"check": check, "plant_problem": plant_problem}

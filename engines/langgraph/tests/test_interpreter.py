@@ -25,6 +25,11 @@ step saw. It prints one FLAG line for each point and exits 1 if one fails:
 - interp-reads-bom-and-utf16: a workflow file with a BOM or in UTF-16, which the checker accepts, runs;
 - interp-pickup-keeps-clean-stop: a run that stopped cleanly before it started (report_before_start) and then failed in report is
   picked up with its clean stop back, runs the failed report step again and ends with `STOPPED <outcome>`, exit 0 (GW37);
+- interp-pickup-stop-conditions: the pick-up gives back the first entry of `parts` that stopped the run with the default on_false
+  and a clean status (ok or empty), for a run that never started: not an ok step in front of it, a tool, a go_on entry or a skipped
+  entry in front of it, not a crash before start_after (the pick-up runs on past it), and not a clean stop after start_run (GW37);
+- interp-main-approval-after: main gives the runner's main the file's approval.after (`resume --listen` reads the wait's end from
+  that step), and `approvals` for a file with no approval;
 - interp-effect-runs: the effect of GW31 (begin_step before the around entry, finish_step after it: finished, failed for a
   stop in release_on, none for another stop; already_done, in_progress and stale stop with the words of `stops` and the around
   entry does not run; a refused begin_step or finish_step ends ledger_failed), with the ledger bodies equal to the on-call
@@ -670,6 +675,103 @@ def pickup_keeps_clean_stop(module):
     return not bad, f"wrong: {bad[:2]}"
 
 
+def pickup_stop_conditions(module):
+    """GW37: clean_stop_before_start gives back the first entry of `parts` that stopped the run with the default on_false and a clean
+    status, only for a run that never started. Each shape is a first run that stops clean (or crashes) and then fails in report (or
+    before start_after), and a pick-up, where each condition of that rule picks the wrong stop or none if it is missing: a clean
+    stop after an ok step (goes_on), a clean stop with status empty (CLEAN), a tool and a go_on entry and a skipped entry in front
+    of the stop (step, on_false, a dict answer), a crash before start_after that the pick-up runs on past (a clean status), and a
+    clean stop after start_run, where the failed report is run again and finish_run gets no stop (never started)."""
+    quiet = answer_of("ok", False, outcome="quiet_hour")
+    empty = answer_of("empty", False, outcome="quiet_hour")
+    quiet_stop = {"step": "pre", "status": "ok", "outcome": "quiet_hour"}
+    empty_stop = {"step": "pre", "status": "empty", "outcome": "quiet_hour"}
+    start, finish = f"{LEDGER}:start_run", f"{LEDGER}:finish_run"
+    tool_answer = answer_of("ok", False)
+
+    def doc_with(*parts):
+        d = doc_of([*parts, step_entry("w"), step_entry("x")], [step_entry("r"), step_entry("r2")])
+        d["ledger"]["report_before_start"] = True
+        return d
+
+    def pre(**more):
+        return step_entry("pre", **more)
+
+    def started_doc():  # the stopping entry comes after start_after, so the run has started when it stops
+        d = doc_with()
+        d["parts"] = [step_entry("w"), pre(), step_entry("x")]
+        return d
+
+    shapes = [  # (name, the file, the first run's answers, the pick-up's calls, the stop kept, finish_run's stops, the last line)
+        ("clean stop after an ok step", doc_with(step_entry("a"), pre()), {"step-pre": quiet, "step-r": ERROR},
+         ["step-r", "step-r2"], quiet_stop, [], "STOPPED quiet_hour"),
+        ("clean stop with status empty", doc_with(pre()), {"step-pre": empty, "step-r": ERROR},
+         ["step-r", "step-r2"], empty_stop, [], "STOPPED quiet_hour"),
+        ("a tool that did not continue before the stop", doc_with({"id": "t", "tool": "list_things"}, pre()),
+         {"step-pre": quiet, "step-r": ERROR}, ["step-r", "step-r2"], quiet_stop, [], "STOPPED quiet_hour"),
+        ("a go_on entry that did not continue before the stop", doc_with(step_entry("g", on_false="go_on"), pre()),
+         {"step-g": quiet, "step-pre": quiet, "step-r": ERROR}, ["step-r", "step-r2"], quiet_stop, [], "STOPPED quiet_hour"),
+        ("a skipped entry before the stop", doc_with(step_entry("sk", when="nowhere"), pre()),
+         {"step-pre": quiet, "step-r": ERROR}, ["step-r", "step-r2"], quiet_stop, [], "STOPPED quiet_hour"),
+        ("a crash before start_after goes on when the step answers", doc_with(pre()), {"step-pre": ERROR},
+         ["step-pre", "step-w", start, "step-x", "step-r", "step-r2", finish], None, [None], None),
+        ("a clean stop after start_run is not given back", started_doc(),
+         {"step-pre": quiet, "step-r": ERROR}, [start, "step-r", "step-r2", finish], None, [None], None),
+    ]
+    bad = []
+    for name, d, first, calls, want_stop, want_finish, want_line in shapes:
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        lite = lambda tool, args: tool_answer  # noqa: E731 - the stand-in Lite: every tool says ok and does not continue
+
+        def graph_of(steps):
+            return module.build_from(d, "sha-1", 1000)(steps, lite, "t1").compile(checkpointer=SqliteSaver(conn))
+        config = {"configurable": {"thread_id": "t1"}}
+        try:
+            graph_of(Steps(first)).invoke({"request": {}}, config)
+        except mc.StepStopped:
+            pass
+        steps = Steps()
+        graph = graph_of(steps)
+        module.pick_up_of(d)(graph, config, types.SimpleNamespace(resume_url=mc.RESUME_BASE, thread="t1"))
+        stopped = None
+        try:
+            graph.invoke(None, config)
+        except mc.StepStopped as e:
+            stopped = str(e)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            module.ended(graph, config) if stopped is None else None
+        last = out.getvalue().strip().splitlines()[-1:]
+        stop = (graph.get_state(config).values or {}).get("stop")
+        sent = [c[1].get("stop") for c in steps.calls if c[0] == LEDGER and c[1].get("call") == "finish_run"]
+        if (steps.names() != calls or stop != want_stop or sent != want_finish or stopped is not None
+                or (want_line is not None and last != [want_line])):
+            bad.append((name, steps.names(), stop, sent, stopped, last))
+    return not bad, f"wrong: {bad[:2]}"
+
+
+def main_passes_approval_after(module):
+    """main gives the runner's main the file's approval.after, which `resume --listen` reads the wait's end from, and the state
+    key `approvals` for a file with no approval."""
+    def after_of(doc):
+        seen, saved = {}, mc.main_or_stopped
+        mc.main_or_stopped = lambda *a, **k: seen.update(k) or 0
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / "workflow.json"
+                path.write_text(json.dumps(doc), encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    code = module.main(["--workflow", str(path)])
+        finally:
+            mc.main_or_stopped = saved
+        return code, seen.get("after")
+    gate = {"id": "gate", "step": "morning-check-list-servers"}
+    approval = {"after": "gate", "check": "approval-check-resume", "decide": "morning-check-approval-decide", "then": []}
+    got = with_stand_in_checker(module, lambda: [after_of({**file_of([W], [WRITE, gate]), "approval": approval}),
+                                                 after_of(file_of([W], [WRITE]))])
+    return got == [(0, "gate"), (0, "approvals")], f"(exit code, after): {got}"
+
+
 def first_failure_kept(module):
     doc = doc_of([step_entry("w"), step_entry("x"), step_entry("y")], [step_entry("h"), step_entry("r")])
     start, finish = f"{LEDGER}:start_run", f"{LEDGER}:finish_run"
@@ -846,7 +948,13 @@ POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-trie
           ("interp-start-run-decision", start_run_decision), ("interp-report-before-start", report_before_start),
           ("interp-trimmed-loop-body", trimmed_loop_body), ("interp-trimmed-loop-limit", trimmed_loop_limit),
           ("interp-where-limit", where_limit), ("interp-where-rules", where_rules), ("interp-reads-bom-and-utf16", reads_bom_and_utf16),
-          ("interp-pickup-keeps-clean-stop", pickup_keeps_clean_stop)]
+          ("interp-pickup-keeps-clean-stop", pickup_keeps_clean_stop),
+          ("interp-pickup-stop-conditions", pickup_stop_conditions),
+          ("interp-main-approval-after", main_passes_approval_after)]
+
+# The two lines of clean_stop_before_start whose conditions the plants take out one by one.
+CLEAN_STOP_LINE = ('                if ("step" in entry and entry.get("on_false", "stop") == "stop" and isinstance(answer, dict)\n')
+CLEAN_STATUS_LINE = '                        and not mc.goes_on(answer) and answer.get("status") in CLEAN):\n'
 
 # One plant for each point: the text of interpreter.py that the plant replaces (once), and what it puts there.
 PLANTS = [
@@ -881,6 +989,22 @@ PLANTS = [
     ("interp-plant-pickup-drops-clean-stop", "interp-pickup-keeps-clean-stop",
      '            new = {"stop": clean_stop_before_start(s), "_stopped_at": None, "_pickup": False}\n',
      '            new = {"stop": None, "_stopped_at": None, "_pickup": False}\n'),
+    ("interp-plant-approval-after-default", "interp-main-approval-after",
+     '    after = (doc.get("approval") or {}).get("after", "approvals")\n', '    after = "approvals"\n'),
+    ("interp-plant-clean-stop-after-start", "interp-pickup-stop-conditions",
+     '        if not report_first or s.get("_started"):\n', "        if not report_first:\n"),
+    ("interp-plant-clean-stop-tool-entry", "interp-pickup-stop-conditions", CLEAN_STOP_LINE,
+     CLEAN_STOP_LINE.replace('"step" in entry and ', "")),
+    ("interp-plant-clean-stop-go-on-entry", "interp-pickup-stop-conditions", CLEAN_STOP_LINE,
+     CLEAN_STOP_LINE.replace('entry.get("on_false", "stop") == "stop" and ', "")),
+    ("interp-plant-clean-stop-skipped-entry", "interp-pickup-stop-conditions", CLEAN_STOP_LINE,
+     CLEAN_STOP_LINE.replace(" and isinstance(answer, dict)", "")),
+    ("interp-plant-clean-stop-ok-step", "interp-pickup-stop-conditions", CLEAN_STATUS_LINE,
+     CLEAN_STATUS_LINE.replace("and not mc.goes_on(answer) ", "")),
+    ("interp-plant-clean-stop-any-status", "interp-pickup-stop-conditions", CLEAN_STATUS_LINE,
+     CLEAN_STATUS_LINE.replace(' and answer.get("status") in CLEAN', "")),
+    ("interp-plant-clean-stop-ok-only", "interp-pickup-stop-conditions", CLEAN_STATUS_LINE,
+     CLEAN_STATUS_LINE.replace('in CLEAN', '== "ok"')),
     ("interp-plant-reads-utf8-only", "interp-reads-bom-and-utf16",
      "    doc = json.loads(check_workflow.decode(data))\n", '    doc = json.loads(data.decode("utf-8"))\n'),
     ("interp-plant-effect-in-loop-run", "interp-effect-in-loop-refused",

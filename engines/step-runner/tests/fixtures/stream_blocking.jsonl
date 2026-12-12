@@ -3,7 +3,7 @@
 {"type":"rate_limit_event","rate_limit_info":{"status":"allowed"},"session_id":"test-session"}
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"{\"servers\":[{\"server\":\"test-server-1\",\"status\":\"online\"}]}"}]}]},"session_id":"test-session"}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reading the blocked process reports."}]},"session_id":"test-session"}
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"mcp__lite__get_blocked_process_reports","input":{"server_name":"test-server-1","hours_back":24,"limit":5},"caller":{"type":"direct"}}]},"session_id":"test-session"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"mcp__lite__get_blocked_process_reports","input":{"server_name":"test-server-1","as_of":"2026-01-15T06:00:00Z","hours_back":6,"limit":5},"caller":{"type":"direct"}}]},"session_id":"test-session"}
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"{\"status\":\"empty\",\"message\":\"No blocked process reports found in this window.\"}"}]},"session_id":"test-session"}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_3","name":"mcp__lite__add_servers","input":{"name":"x"},"caller":{"type":"direct"}}]},"session_id":"test-session"}
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_3","is_error":true,"content":"permission denied"}]},"session_id":"test-session"}

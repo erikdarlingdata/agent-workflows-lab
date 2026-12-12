@@ -30,8 +30,13 @@ def error(text):
     return {"status": "error", "continue": False, "error": text}
 
 
-def main(step: str, body: dict, runner_url: str, runner_key: str, timeout_seconds: int = 60,
+def main(step: str, body: str, runner_url: str, runner_key: str, timeout_seconds: int = 60,
          raise_when_unreachable: bool = False, max_body_bytes: int = None):
+    # The body comes as one JSON text (workflow_flow.data), so that no collected string is an argument the worker could read as a
+    # reference to a variable, such as this step's own runner_key (a value that is not text, such as a dict, is used as it is: the
+    # tests call the step so).
+    if isinstance(body, str):
+        body = json.loads(body)
     data = json.dumps(body).encode("utf-8")
     # A body over max_body_bytes is not sent, as the runner would refuse it with a 413: the answer is an error whose output
     # names the outcome body_too_large, and the step stops like any other error (#212). A body of exactly max_body_bytes is sent,
