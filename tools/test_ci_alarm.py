@@ -314,6 +314,74 @@ def evaluate(expression, context):
     return eval(python, {"__builtins__": {}}, {"context": context})  # the workflow's own text, as the windows case does
 
 
+def step_blocks(text):
+    """The steps of every job of a workflow text, each as a list of lines: a step starts at a `- ` line and runs to the next line
+    that is not indented deeper than that dash."""
+    lines = text.split("\n")
+    blocks = []
+    i = 0
+    while i < len(lines):
+        found = re.match(r"(\s+)- ", lines[i])
+        if not found:
+            i += 1
+            continue
+        indent = len(found.group(1))
+        block = [lines[i]]
+        i += 1
+        while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > indent):
+            block.append(lines[i])
+            i += 1
+        blocks.append(block)
+    return blocks
+
+
+def uses_of(text):
+    """The value of each `uses:` of a workflow text (an action and its pin)."""
+    return re.findall(r"^\s*(?:-\s+)?uses:\s*(\S+)", text, re.MULTILINE)
+
+
+def keeps_token(block):
+    """True when a step block has no `persist-credentials: false` inside its own `with` block."""
+    for n, line in enumerate(block):
+        if re.fullmatch(r"\s*(?:- )?with:\s*", line):
+            indent = len(line) - len(line.lstrip())
+            for inner in block[n + 1:]:
+                if inner.strip() and len(inner) - len(inner.lstrip()) <= indent:
+                    break
+                if inner.strip() == "persist-credentials: false":
+                    return False
+    return True
+
+
+def hardening_problems(text, ci_text):
+    """The hardening that ci.yml has, read on mutation.yml: the workflow's token may only read the contents, no job asks for more,
+    every action is pinned to a 40-hex commit and to one of the commits ci.yml pins, and every checkout keeps no token. A report
+    that only reads still runs the tests of the pull request, so a token that can write would let a changed test write."""
+    problems = []
+    if top_block(text, "permissions") != "  contents: read":
+        problems.append(f"the permissions of the workflow are {top_block(text, 'permissions')!r}, wanted contents: read alone")
+    for name, job in jobs_of(text).items():
+        grants = re.search(r"^    permissions:\n((?:      .*\n)+)", job, re.MULTILINE)
+        if grants and grants.group(1) != "      contents: read\n":
+            problems.append(f"the job {name} grants {grants.group(1)!r}, wanted nothing beyond contents: read")
+        if re.search(r"^    permissions:\s*(write-all|read-all)?\s*$", job, re.MULTILINE) and not grants:
+            problems.append(f"the job {name} has a permissions line that is not a block of grants")
+    pinned = set(uses_of(ci_text))
+    used = uses_of(text)
+    if not used:
+        problems.append("mutation.yml has no uses: line, so the pins are not checked")
+    for value in used:
+        if not re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", value):
+            problems.append(f"uses: {value} is not an action at a 40-hex commit")
+        elif value not in pinned:
+            problems.append(f"uses: {value} is not a commit that ci.yml pins")
+    checkouts = [block for block in step_blocks(text) if any(re.match(r"\s*(?:- )?uses:\s*actions/checkout@", line) for line in block)]
+    if not checkouts:
+        problems.append("mutation.yml has no checkout step, so persist-credentials is not checked")
+    problems += ["a checkout step of mutation.yml keeps the token" for block in checkouts if keeps_token(block)]
+    return problems
+
+
 def mutation_problems(text):
     """What is wrong with mutation.yml: the pull request events that start it, the job test, and the group: the runs whose job runs
     share one group per pull request (a new request replaces the report it replaces) and a run whose job is skipped has a group of
@@ -348,7 +416,7 @@ def mutation_problems(text):
         problems.append(f"the runs that start a report are in the groups {sorted(groups_of_running)}, wanted one group for the pull request")
     if re.search(r"^\s+pull_request_target:|^\s+workflow_run:", text, re.MULTILINE):
         problems.append("mutation.yml has a pull_request_target or workflow_run trigger")
-    return problems
+    return problems + hardening_problems(text, (WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
 
 
 # (name, the exact text to replace once in mutation.yml, its replacement): mutation_problems must report a problem.
@@ -364,6 +432,14 @@ MUTATION_PLANTS = [
     ("a draft opened starts a report", "      github.event.pull_request.draft != true\n      && (", "      true\n      && ("),
     ("a new request does not cancel the report", "  cancel-in-progress: true", "  cancel-in-progress: false"),
     ("a pull_request_target trigger", "  pull_request:\n", "  pull_request_target:\n    types: [opened]\n  pull_request:\n"),
+    ("the token of the workflow can write", "permissions:\n  contents: read\n\njobs:", "permissions:\n  contents: write\n\njobs:"),
+    ("the workflow has no permissions block", "permissions:\n  contents: read\n\njobs:", "jobs:"),
+    ("the job asks for more than contents: read", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    permissions:\n      contents: read\n      pull-requests: write\n"),
+    ("the job takes every permission", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    permissions: write-all\n"),
+    ("an action is on a tag", "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1", "actions/setup-python@v6"),
+    ("an action is on a commit ci.yml does not pin", "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803", "actions/checkout@" + "a" * 40),
+    ("the checkout keeps the token", "          persist-credentials: false\n", ""),
+    ("the checkout sets the flag to true", "persist-credentials: false", "persist-credentials: true"),
 ]
 
 
