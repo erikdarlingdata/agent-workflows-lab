@@ -57,7 +57,7 @@ class TheRunReport(unittest.TestCase):
 
     def test_the_hours_that_no_run_read_are_named_when_the_last_report_ends_before_this_window_starts(self):
         # Each run reads 48 hours back from its as_of (cc.AS_OF is 2026-03-10T12:00Z), so its window starts 2026-03-08T12:00Z.
-        for earlier, unread in (("2026-03-05T12:00:00Z", {"from": "2026-03-05T12:00:00Z", "to": "2026-03-08T12:00:00Z", "hours": 72.0}),
+        for earlier, unread in (("2026-03-05T12:00:00Z", {"from": "2026-03-05T12:00:00Z", "to": "2026-03-08T12:00:00Z", "minutes": 4320}),
                                 ("2026-03-08T12:00:00Z", None), ("2026-03-10T11:00:00Z", None)):
             with self.subTest(earlier=earlier):
                 with tempfile.TemporaryDirectory() as folder:
@@ -69,7 +69,7 @@ class TheRunReport(unittest.TestCase):
                     self.assertEqual(doc["unread"], unread)
                     self.assertEqual("No run read" in text, unread is not None)
                     if unread:
-                        self.assertIn("No run read 72.0 hours, from 2026-03-05T12:00:00Z to 2026-03-08T12:00:00Z", text)
+                        self.assertIn("No run read 4320 minutes, from 2026-03-05T12:00:00Z to 2026-03-08T12:00:00Z", text)
 
     def test_the_gap_is_counted_from_the_latest_earlier_report_and_not_from_the_run_itself_or_a_later_one(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -79,7 +79,29 @@ class TheRunReport(unittest.TestCase):
             Path(folder, "langgraph%3Ae42.json").write_text(json.dumps({"as_of": "2026-03-10T11:00:00Z"}), encoding="utf-8")  # this run, before
             cr_write_run_report.run(DOC, cc.CONFIG, report_dir=folder)
             doc = json.loads((Path(folder) / "langgraph%3Ae42.json").read_text(encoding="utf-8"))
-        self.assertEqual((doc["unread"]["from"], doc["unread"]["hours"]), ("2026-03-06T12:00:00Z", 48.0))
+        self.assertEqual((doc["unread"]["from"], doc["unread"]["minutes"]), ("2026-03-06T12:00:00Z", 2880))
+
+    def test_a_gap_is_printed_in_whole_minutes_rounded_up_so_a_short_gap_is_never_zero(self):
+        # The window of this run starts 2026-03-08T12:00Z. Round 1 of the review of PR 365: 48 h 1 s printed 0.0 hours and 48 h 30 m printed 0.5.
+        for earlier, minutes in (("2026-03-08T11:59:59Z", 1), ("2026-03-08T11:30:00Z", 30), ("2026-03-08T11:29:59Z", 31),
+                                 ("2026-03-08T11:00:00Z", 60), ("2026-03-08T10:59:00Z", 61)):
+            with self.subTest(earlier=earlier):
+                with tempfile.TemporaryDirectory() as folder:
+                    Path(folder, "n8n%3Aold.json").write_text(json.dumps({"as_of": earlier}), encoding="utf-8")
+                    cr_write_run_report.run(DOC, cc.CONFIG, report_dir=folder)
+                    doc = json.loads((Path(folder) / "langgraph%3Ae42.json").read_text(encoding="utf-8"))
+                    text = (Path(folder) / "langgraph%3Ae42.md").read_text(encoding="utf-8")
+                self.assertEqual(doc["unread"]["minutes"], minutes)
+                self.assertIn(f"- No run read {minutes} minutes, from {earlier} to 2026-03-08T12:00:00Z", text)
+
+    def test_a_report_folder_file_of_json_nested_past_the_parser_is_no_report_and_does_not_stop_the_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "deep.json").write_text("[" * 1_000_000 + "]" * 1_000_000, encoding="utf-8")
+            Path(folder, "n8n%3Aold.json").write_text(json.dumps({"as_of": "2026-03-05T12:00:00Z"}), encoding="utf-8")
+            out = cr_write_run_report.run(DOC, cc.CONFIG, report_dir=folder)
+            doc = json.loads((Path(folder) / "langgraph%3Ae42.json").read_text(encoding="utf-8"))
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(doc["unread"]["from"], "2026-03-05T12:00:00Z")
 
     def test_a_first_run_with_no_earlier_report_names_no_gap(self):
         self.write()

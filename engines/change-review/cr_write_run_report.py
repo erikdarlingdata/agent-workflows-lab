@@ -27,7 +27,7 @@ forms is not valid.
 The hours that no run read: the report keeps the end of the window of every run (`as_of`), so the step finds the latest `as_of` of another
 report in the folder that is earlier than this run's. A run reads `window_hours` of config.json back from its `as_of`. When the earlier
 `as_of` is before the start of this run's window, the hours between the two were read by no run, and the report names them as
-`unread` {from, to, hours} (null when there is no gap, or no earlier report: a first run has nothing to compare with). The report
+`unread` {from, to, minutes} (the gap in whole minutes, rounded up; null when there is no gap, or no earlier report: a first run has nothing to compare with). The report
 only names the hours: the window is not widened and nothing reads them later.
 
 The report is reports/change-review-runs/<run_key>.md and .json (the run key written as %XX for any other character). Both are written
@@ -42,6 +42,7 @@ Output: status, lite_status, continue, outcome, run_key, written, reasons, and `
     error         a file could not be written. Outcome write_failed, continue false.
 """
 import json
+import math
 import os
 import sys
 from datetime import timedelta
@@ -120,7 +121,7 @@ def read_items(doc):
 
 
 def unread_hours(folder, own_file, as_of, window_hours):
-    """{from, to, hours} for the hours between the end of the window of the latest earlier run report and the start of this run's window,
+    """{from, to, minutes} for the time between the end of the window of the latest earlier run report and the start of this run's window,
     or None when there is no earlier report or no gap. A file that cannot be read as a report with an `as_of` is not a report."""
     this = mc.parse_time(as_of, require_offset=True)
     latest = None
@@ -129,21 +130,22 @@ def unread_hours(folder, own_file, as_of, window_hours):
             continue
         try:
             before = mc.parse_time(json.loads(path.read_text(encoding="utf-8"))["as_of"], require_offset=True)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):  # a file of JSON nested past the parser's depth is no report either
             continue
         if before < this and (latest is None or before > latest):
             latest = before
     start = this - timedelta(hours=window_hours)
     if latest is None or latest >= start:
         return None
-    return {"from": mc.iso_z(latest), "to": mc.iso_z(start), "hours": round((start - latest).total_seconds() / 3600, 2)}
+    # One rule for the length: whole minutes, rounded up, so a gap of 1 second is 1 minute and never 0 hours.
+    return {"from": mc.iso_z(latest), "to": mc.iso_z(start), "minutes": math.ceil((start - latest).total_seconds() / 60)}
 
 
 def markdown(run_key, as_of, outcome, items, unread=None):
     lines = [f"# Change review run {mc.shown(run_key)}", "", f"- Window ends: {mc.shown(as_of)}",
              f"- Stopped before any set: {mc.shown(outcome) if outcome else 'no'}"]
     if unread:
-        lines.append(f"- No run read {unread['hours']} hours, from {unread['from']} to {unread['to']}")
+        lines.append(f"- No run read {unread['minutes']} minutes, from {unread['from']} to {unread['to']}")
     lines += ["", "## Servers", ""]
     lines += [f"- {mc.shown(s['server'])}: {mc.shown(s['outcome'])}" for s in items["servers"]] or ["- none"]
     lines += ["", "## Sets", ""]

@@ -28,10 +28,14 @@ Output: status, lite_status, continue, outcome, server, answers, server_start, g
     ok             every call answered. continue true.
     unavailable    a call of this step failed (not a word that Lite answered). While the set can still be read by a later run,
                    outcome read_failed and continue false: the set stops here, no model is called and no note is written. The claim
-                   stays begun and the next hourly run takes it over, because the stale limit (1800 s) is shorter than an hour. On the last run in which the set is ready (the next run would find it too old) continue stays true:
-                   change-samples and the gate give the word to the metric or the gate, and the note says it could not check. A
-                   failure that a later run cannot change, such as a gate that judged the log of a window that is over, is not a
-                   failed call of this step and is not retried. It is never ok.
+                   stays begun and the next hourly run takes it over, because the stale limit (1800 s) is shorter than an hour. The
+                   step does not guess when the next run comes. The first run that finds the set past its ready band (too_old) writes
+                   its final note, "could not check", on the path of a set that is not ready (cr_ready, the same note as any too_old
+                   set), whatever the gap between runs. The calls it counts as failed: any read of Lite that raised or did not answer
+                   with an object, except get_server_properties (the verdict judges a restart from the rows alone), and any read of a
+                   collection log that ended with status error or unavailable (a call that raised, a refusal of Lite, or a log that
+                   could not be read whole). A word that Lite answered (empty, not_collected, precondition) is no failed call, and nor
+                   is a gate that judged a log of a window that is over: a later run reads the same log. It is never ok.
     precondition   the input is not valid. Outcome bad_input, continue false.
     error          the client of Lite could not start. Outcome step_failed, continue false.
 """
@@ -44,16 +48,15 @@ import mc_common as mc
 import read_collection_log
 
 sys.path.insert(0, str(cr.ROOT / "components" / "change-samples"))
-sys.path.insert(0, str(cr.ROOT / "components" / "change-candidates"))
-import change_candidates  # noqa: E402
 import change_samples  # noqa: E402
 
 # The number of wait types that change-samples judges: its own config, so the two never differ.
 TOP_WAIT_TYPES = json.loads(open(change_samples.CONFIG_PATH, encoding="utf-8").read())["top_wait_types"]
 SCHEDULES_TOOL = "get_collector_schedules"
 WINDOW_NAMES = ("baseline", "current", "confirm")
-# The flow runs every hour (`0 * * * *`, cr_run_window). A set is read again by the next run while change-candidates still calls it ready.
-RUN_EVERY = timedelta(hours=1)
+# The status words of read_collection_log that say the log was not read (a call that failed, a refusal, a log that is not whole). The
+# words that Lite answers (empty, not_collected, precondition) are not here: a later run would read the same answer.
+LOG_NOT_READ = ("error", "unavailable")
 
 
 def read_windows(raw):
@@ -98,11 +101,6 @@ def server_start_of(answer):
         return mc.iso_z(mc.parse_time(value)), None
     except ValueError:
         return None, "sqlserver_start_time of get_server_properties is not a time, so the start time is not known"
-
-
-def is_last_ready_run(as_of, windows):
-    """True when the next run would find this set too old: no later run can read it again. The change time is the start of `current`."""
-    return change_candidates.is_too_old(windows["current"][0], as_of + RUN_EVERY)
 
 
 def run(doc, config, call=None, get_token=None, lite_config=None):
@@ -163,13 +161,19 @@ def run(doc, config, call=None, get_token=None, lite_config=None):
                                           log_config, call=injected, get_token=get_token, lite_config=lite_config)
             logs[collector] = got["collection_log"] if isinstance(got.get("collection_log"), dict) else \
                 {"status": "error", "message": "the log of the collector was not read"}
+            if got.get("status") in LOG_NOT_READ:
+                # The same retry path as any other failed call (the gate gets the error envelope, as before).
+                failures.append(f"get_collection_log ({collector})")
+                reasons.append(f"get_collection_log for {collector}, gate {gate}, did not read the log: "
+                               + mc.shown(str(logs[collector].get("message")), 200))
         entries[gate] = {"server": server, "window_end": end_text, "window_hours": window_hours,
                          "collectors": list(config["sample_log_collectors"]), "collection_logs": logs, "schedules": schedules}
     # A missing start time is not a reason to wait: change-verdict judges a restart from the rows alone (CR12), so the note is as whole as it
     # will get. Every other call feeds the metrics or the gates, and a note that says "could not check" for a call that a later run can make
-    # again would finish the ledger step for good.
+    # again would finish the ledger step for good. No guess is made of when the next run comes: a set that stays unread is found too_old by
+    # the first run past its ready band, and that run writes its final note (a late or a missed run changes nothing).
     retryable = [name for name in failures if name != "get_server_properties"]
-    if retryable and not is_last_ready_run(as_of, windows):
+    if retryable:
         return retry_later(server, retryable, reasons)
     word = "unavailable" if failures else "ok"
     return cr.result(word, True, None, server=server,
