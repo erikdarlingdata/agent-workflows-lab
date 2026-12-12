@@ -14,7 +14,9 @@ Set nodes check the type of each field as n8n 2.50 does (set_value): a value of 
 
 What it does not do: n8n's own item pairing (`$('X').item` reads the last item of the node, and the pass of a loop is the caller's: the
 generated export of #148 uses it, and PausableRun clears the nodes of a loop at each pass), a node that runs twice with different
-data in one branch except the loop, retries, timeouts and `onError` (a hook answers None and the node's item is `{"error": ...}`).
+data in one branch except the loop, retries and timeouts. It does `onError` for two cases only: a runner step whose hook answers None
+gives the item `{"error": ...}`, and an MCP Client read whose hook raises McpFailed gives its input item with an `error`, or only the
+`error` when `failed_node_passes_input` is false. It does not model what a failed MCP Client node outputs on a live n8n.
 `$('X').first()`, `.last()` and `.all()` take no branch or run index: they read the last run of the node.
 
 PausableRun holds a run at a Wait node and resumes it, so the approval wait of the morning check runs one answer at a time. An If

@@ -922,6 +922,32 @@ class Generated(unittest.TestCase):
                 if out.exists():
                     out.unlink()
 
+    def test_the_command_line_names_a_file_that_reads_but_is_no_workflow_in_one_line_and_exits_1(self):
+        # A file that reads but does not decode or parse, and one whose top level is no object: the same one line as a failed read, no
+        # traceback, no export, and none of the file's text in the message (a marker in the file must not come back).
+        here = Path(__file__).resolve().parent
+        source, out = here / "not-a-workflow-source.tmp", here / "not-a-workflow-generated.tmp"
+        marker = "MARKERTEXT"
+        files = (("empty", b""), ("nul", b"\x00\x00"), ("invalid utf-8", b"\xfd\xfc" + marker.encode()), ("latin-1", b'{"a": "\xe9"}'),
+                 ("utf-16 without a bom", f'{{"a": "{marker}"}}'.encode("utf-16-le")), ("invalid json", f'{{"a": {marker}}}'.encode()),
+                 ("array", f'["{marker}"]'.encode()), ("text", f'"{marker}"'.encode()), ("number", b"5"), ("null", b"null"))
+        for name, data in files:
+            err = io.StringIO()
+            try:
+                source.write_bytes(data)
+                with contextlib.redirect_stderr(err):
+                    code = generate.main([str(source), "--out", str(out)])
+                lines = err.getvalue().splitlines()
+                self.assertEqual(code, 1, name)
+                self.assertEqual(len(lines), 1, f"{name}: {lines}")
+                self.assertTrue(lines[0].startswith(f"{source}: not read: ") and len(lines[0]) > len(f"{source}: not read: "), lines)
+                self.assertNotIn(marker, err.getvalue(), name)
+                self.assertFalse(out.exists(), name)
+            finally:
+                for each in (source, out):
+                    if each.exists():
+                        each.unlink()
+
     def test_generate_is_stable(self):
         self.assertEqual(generate.render(generate.generate(copy.deepcopy(DOC))), generate.render(EXPORT))
 
@@ -2211,7 +2237,7 @@ class RefusedApproverAnswer(unittest.TestCase):
         self.assertEqual(refused_body({"error": "the runner gave no answer"})["reasons"], ["the runner gave no answer"])
 
     def test_an_error_with_no_message_and_no_error_give_the_fixed_text(self):
-        for answer_ in ({"error": {"name": "NodeApiError"}}, {"error": 5}, {}):
+        for answer_ in ({"error": {"name": "NodeApiError"}}, {"error": 5}, {}, {"error": {"message": {"x": 1}}}):
             with self.subTest(answer=answer_):
                 self.assertEqual(refused_body(answer_)["reasons"], ["the check gave no answer"])
 
@@ -2251,7 +2277,8 @@ class PathsAndKeys(unittest.TestCase):
         return each_run(items, doc)
 
     def test_a_key_that_is_no_text_is_its_json_text(self):
-        for element, want in (({"id": 3}, "3"), ({"id": True}, "true"), ({"id": None}, "null"), ({}, "null"), ({"id": "p"}, "p")):
+        for element, want in (({"id": 3}, "3"), ({"id": True}, "true"), ({"id": None}, "null"), ({}, "null"), ({"id": "p"}, "p"),
+                                 ({"id": []}, "[]"), ({"id": [1]}, "[1]"), ({"id": {}}, "{}")):
             with self.subTest(element=element):
                 self.assertEqual(list(self.keyed([element], "x.id")), [want])
 
