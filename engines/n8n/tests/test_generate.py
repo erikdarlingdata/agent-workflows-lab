@@ -11,7 +11,9 @@ The rules check the webhook key, the runner credential, the wait of n8n longer t
 credential, the Wait, the approval gate, the stop paths, the retries, the schedule time and the unix line ends. The generated export
 reads each answer by the id of the file, and parity with the rows (test_generated_parity.py) decides what it sends.
 """
+import contextlib
 import copy
+import io
 import json
 import re
 import sys
@@ -900,6 +902,25 @@ class Generated(unittest.TestCase):
                 for each in (source, out):
                     if each.exists():
                         each.unlink()
+
+    def test_the_command_line_names_a_file_it_cannot_read_in_one_line_and_exits_1(self):
+        # A file that is not there and a folder in its place: one line that names the file and the reason, no traceback, no export.
+        here = Path(__file__).resolve().parent
+        out = here / "unread-generated.tmp"
+        for name, source in (("missing", here / "no-such-source.tmp"), ("folder", here)):
+            err = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(err):
+                    code = generate.main([str(source), "--out", str(out)])
+                lines = err.getvalue().splitlines()
+                self.assertEqual(code, 1, name)
+                self.assertEqual(len(lines), 1, f"{name}: {lines}")
+                self.assertTrue(lines[0].startswith(f"{source}: not read: ") and len(lines[0]) > len(f"{source}: not read: "), lines)
+                self.assertNotIn("Traceback", err.getvalue(), name)
+                self.assertFalse(out.exists(), name)
+            finally:
+                if out.exists():
+                    out.unlink()
 
     def test_generate_is_stable(self):
         self.assertEqual(generate.render(generate.generate(copy.deepcopy(DOC))), generate.render(EXPORT))
