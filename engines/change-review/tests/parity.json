@@ -29129,7 +29129,7 @@
         "change_count": 1,
         "changes": [
          {
-          "change_time": "2026-03-10T02:00:00.0000000Z",
+          "change_time": "2026-03-10T09:00:00.0000000Z",
           "enabled": true,
           "trace_flag": 1117
          }
@@ -29312,21 +29312,82 @@
       "as_of": "2026-03-10T12:00:00Z",
       "continue": true,
       "counts": {
-       "cannot_place": 1,
-       "ready": 0,
+       "cannot_place": 0,
+       "ready": 1,
        "too_old": 0,
        "too_recent": 1
       },
       "outcome": "candidates",
       "reasons": [
-       "server_config set at 2026-03-09T20:00:00Z: cannot_place: another change of this server falls between the start of the baseline and the end of the confirm window (trace_flags at 2026-03-10T02:00:00Z), so the effect cannot be told apart from that change",
-       "trace_flags set at 2026-03-10T02:00:00Z: too_recent: the confirm window is not over: the change waits until 2026-03-10T14:15:00Z"
+       "trace_flags set at 2026-03-10T09:00:00Z: too_recent: the confirm window is not over: the change waits until 2026-03-10T21:15:00Z"
       ],
       "server": "lab-f",
-      "sets": {
-       "bytes": 1649,
-       "sha256": "8cc4db83fcee1904bdb000bb4a5910d857e3a3699a1f7bc0cfa270308755d21a"
-      },
+      "sets": [
+       {
+        "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+        "change_time": "2026-03-09T20:00:00Z",
+        "reason": null,
+        "rows": [
+         {
+          "change_description": "cost threshold for parallelism changed from 50 to 5",
+          "change_time": "2026-03-09T20:00:00.0000000Z",
+          "configuration_name": "cost threshold for parallelism",
+          "is_advanced": "Yes",
+          "is_dynamic": "Yes",
+          "new_value_configured": 5,
+          "new_value_in_use": 5,
+          "old_value_configured": 50,
+          "old_value_in_use": 50,
+          "previous_capture_time": "2026-03-09T19:00:00.0000000Z",
+          "requires_restart": "No"
+         }
+        ],
+        "source": "server_config",
+        "state": "ready",
+        "windows": {
+         "baseline": {
+          "end": "2026-03-09T08:00:00Z",
+          "start": "2026-03-08T20:00:00Z"
+         },
+         "confirm": {
+          "end": "2026-03-10T08:00:00Z",
+          "start": "2026-03-10T02:00:00Z"
+         },
+         "current": {
+          "end": "2026-03-10T02:00:00Z",
+          "start": "2026-03-09T20:00:00Z"
+         }
+        }
+       },
+       {
+        "change_key": "0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f",
+        "change_time": "2026-03-10T09:00:00Z",
+        "reason": "the confirm window is not over: the change waits until 2026-03-10T21:15:00Z",
+        "rows": [
+         {
+          "change_time": "2026-03-10T09:00:00.0000000Z",
+          "enabled": true,
+          "trace_flag": 1117
+         }
+        ],
+        "source": "trace_flags",
+        "state": "too_recent",
+        "windows": {
+         "baseline": {
+          "end": "2026-03-09T21:00:00Z",
+          "start": "2026-03-09T09:00:00Z"
+         },
+         "confirm": {
+          "end": "2026-03-10T21:00:00Z",
+          "start": "2026-03-10T15:00:00Z"
+         },
+         "current": {
+          "end": "2026-03-10T15:00:00Z",
+          "start": "2026-03-10T09:00:00Z"
+         }
+        }
+       }
+      ],
       "skipped": [],
       "status": "ok",
       "window_end": "2026-03-10T12:00:00Z",
@@ -29370,7 +29431,7 @@
         "change_count": 1,
         "changes": [
          {
-          "change_time": "2026-03-10T02:00:00.0000000Z",
+          "change_time": "2026-03-10T09:00:00.0000000Z",
           "enabled": true,
           "trace_flag": 1117
          }
@@ -29434,7 +29495,7 @@
         "set": {
          "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
          "change_time": "2026-03-09T20:00:00Z",
-         "reason": "another change of this server falls between the start of the baseline and the end of the confirm window (trace_flags at 2026-03-10T02:00:00Z), so the effect cannot be told apart from that change",
+         "reason": null,
          "rows": [
           {
            "change_description": "cost threshold for parallelism changed from 50 to 5",
@@ -29451,7 +29512,7 @@
           }
          ],
          "source": "server_config",
-         "state": "cannot_place",
+         "state": "ready",
          "windows": {
           "baseline": {
            "end": "2026-03-09T08:00:00Z",
@@ -29473,7 +29534,7 @@
       "status": "ok",
       "too_recent": [
        {
-        "change_key": "cffdf98e5c3bbf02a8091e346631d9ec88f9c571a47e1672105539d3d7e40905",
+        "change_key": "0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f",
         "outcome": "too_recent",
         "server": "lab-f",
         "state": "too_recent"
@@ -29522,8 +29583,8 @@
       },
       "servers": [
        {
-        "bytes": 2346,
-        "sha256": "5c1d3f2f9985bc96a7e077b21eb61c61ce66f7d23caff852b3a510e9ad4b4355"
+        "bytes": 1658,
+        "sha256": "ce8c2473717fe9a3186221a20c7de6f5090bfa013aa125fac6cf8b6a4dfcfbbb"
        }
       ]
      },
@@ -29555,20 +29616,20 @@
     },
     {
      "answer": {
-      "continue": false,
+      "continue": true,
       "lite_status": null,
-      "outcome": "not_ready",
+      "outcome": null,
       "reasons": [
-       "the set is cannot_place, not ready"
+       "the set is ready"
       ],
-      "state": "cannot_place",
+      "state": "ready",
       "status": "ok"
      },
      "body": {
       "set": {
        "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
        "change_time": "2026-03-09T20:00:00Z",
-       "reason": "another change of this server falls between the start of the baseline and the end of the confirm window (trace_flags at 2026-03-10T02:00:00Z), so the effect cannot be told apart from that change",
+       "reason": null,
        "rows": [
         {
          "change_description": "cost threshold for parallelism changed from 50 to 5",
@@ -29585,7 +29646,7 @@
         }
        ],
        "source": "server_config",
-       "state": "cannot_place",
+       "state": "ready",
        "windows": {
         "baseline": {
          "end": "2026-03-09T08:00:00Z",
@@ -29602,14 +29663,172 @@
        }
       }
      },
-     "continue": false,
+     "continue": true,
      "step": "change-review-ready"
     },
     {
      "answer": {
-      "check_finding": null,
-      "continue": false,
-      "finding": null,
+      "answers": {
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
+      },
+      "continue": true,
+      "gate_entries": {
+       "bytes": 2091,
+       "sha256": "de202a511439e6c619e1319b6ff73d66d3404c2f9f6179eb283d096876ca9702"
+      },
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "get_server_properties gives no sqlserver_start_time, so the start time is not known"
+      ],
+      "server": "lab-f",
+      "server_start": null,
+      "status": "ok"
+     },
+     "body": {
+      "as_of": "2026-03-10T12:00:00Z",
+      "server": "lab-f",
+      "window_hours": 48,
+      "windows": {
+       "baseline": {
+        "end": "2026-03-09T08:00:00Z",
+        "start": "2026-03-08T20:00:00Z"
+       },
+       "confirm": {
+        "end": "2026-03-10T08:00:00Z",
+        "start": "2026-03-10T02:00:00Z"
+       },
+       "current": {
+        "end": "2026-03-10T02:00:00Z",
+        "start": "2026-03-09T20:00:00Z"
+       }
+      }
+     },
+     "continue": true,
+     "step": "change-review-read-samples"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "gates": {
+       "baseline": {
+        "continue": true,
+        "status": "ok"
+       },
+       "current_confirm": {
+        "continue": true,
+        "status": "ok"
+       }
+      },
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "the baseline gate answered ok",
+       "the current_confirm gate answered ok"
+      ],
+      "status": "ok"
+     },
+     "body": {
+      "gate_entries": {
+       "bytes": 2091,
+       "sha256": "de202a511439e6c619e1319b6ff73d66d3404c2f9f6179eb283d096876ca9702"
+      }
+     },
+     "continue": true,
+     "step": "change-review-gates"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "metrics": {
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
+      },
+      "outcomes": {
+       "bytes": 1698,
+       "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+      },
+      "reasons": [
+       "4 of 4 metrics go to change-significance."
+      ],
+      "status": "ok",
+      "windows": {
+       "baseline": {
+        "end": "2026-03-09T08:00:00Z",
+        "start": "2026-03-08T20:00:00Z"
+       },
+       "confirm": {
+        "end": "2026-03-10T08:00:00Z",
+        "start": "2026-03-10T02:00:00Z"
+       },
+       "current": {
+        "end": "2026-03-10T02:00:00Z",
+        "start": "2026-03-09T20:00:00Z"
+       }
+      }
+     },
+     "body": {
+      "answers": {
+       "bytes": 1628,
+       "sha256": "686edb5a0b4deeafe1551d8641370272592b8daf2b3098bd6e294a6ae8d6128a"
+      },
+      "windows": {
+       "baseline": {
+        "end": "2026-03-09T08:00:00Z",
+        "start": "2026-03-08T20:00:00Z"
+       },
+       "confirm": {
+        "end": "2026-03-10T08:00:00Z",
+        "start": "2026-03-10T02:00:00Z"
+       },
+       "current": {
+        "end": "2026-03-10T02:00:00Z",
+        "start": "2026-03-09T20:00:00Z"
+       }
+      }
+     },
+     "continue": true,
+     "step": "change-samples"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "lite_status": null,
+      "outcome": null,
+      "reasons": [
+       "ran the check for 4 metric(s)"
+      ],
+      "results": {
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
+      },
+      "status": "ok"
+     },
+     "body": {
+      "metrics": {
+       "bytes": 2289,
+       "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
+      }
+     },
+     "continue": true,
+     "step": "change-review-significance"
+    },
+    {
+     "answer": {
+      "check_finding": {
+       "bytes": 2662,
+       "sha256": "a8f669db62d99070ef8a8f1208afcdf2329aff6b2bbfdde3465f5510c7ffd4b0"
+      },
+      "continue": true,
+      "finding": {
+       "detail": "{\"change_time\": \"2026-03-09T20:00:00Z\", \"metrics\": [{\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:SOS_SCHEDULER_YIELD\"}, {\"decision\": \"regression\", \"name\": \"wait_time_ms_per_second:CXPACKET\"}, {\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:PAGEIOLATCH_SH\"}, {\"decision\": \"no_change\", \"name\": \"query_store_elapsed_ms_per_second\"}], \"rows\": [{\"change_description\": \"cost threshold for parallelism changed from 50 to 5\", \"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"configuration_name\": \"cost threshold for parallelism\", \"is_advanced\": \"Yes\", \"is_dynamic\": \"Yes\", \"new_value_configured\": 5, \"new_value_in_use\": 5, \"old_value_configured\": 50, \"old_value_in_use\": 50, \"previous_capture_time\": \"2026-03-09T19:00:00.0000000Z\", \"requires_restart\": \"No\"}], \"source\": \"server_config\", \"verdict\": \"regression\", \"windows\": {\"baseline\": {\"end\": \"2026-03-09T08:00:00Z\", \"start\": \"2026-03-08T20:00:00Z\"}, \"confirm\": {\"end\": \"2026-03-10T08:00:00Z\", \"start\": \"2026-03-10T02:00:00Z\"}, \"current\": {\"end\": \"2026-03-10T02:00:00Z\", \"start\": \"2026-03-09T20:00:00Z\"}}}",
+       "id": "change-916327b862f7d114",
+       "kind": "change",
+       "server": "lab-f",
+       "window_end": "2026-03-10T12:00:00Z",
+       "window_start": "2026-03-08T12:00:00Z"
+      },
       "listed": {
        "improvement": [],
        "not_judged": [],
@@ -29619,10 +29838,22 @@
        "as_of": "2026-03-10T12:00:00Z",
        "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
        "change_time": "2026-03-09T20:00:00Z",
-       "gates": null,
-       "per_metric": [],
+       "gates": {
+        "baseline": {
+         "continue": true,
+         "status": "ok"
+        },
+        "current_confirm": {
+         "continue": true,
+         "status": "ok"
+        }
+       },
+       "per_metric": {
+        "bytes": 2328,
+        "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
+       },
        "restart": {
-        "counted_from": null,
+        "counted_from": "2026-03-09T19:00:00Z",
         "flag": false,
         "flagged_settings": [],
         "server_start": null,
@@ -29645,7 +29876,7 @@
        ],
        "server": "lab-f",
        "source": "server_config",
-       "verdict": "could not check",
+       "verdict": "regression",
        "windows": {
         "baseline": {
          "end": "2026-03-09T08:00:00Z",
@@ -29661,28 +29892,75 @@
         }
        }
       },
-      "per_metric": [],
+      "per_metric": {
+       "bytes": 2328,
+       "sha256": "02810c997e5901937d69f69ae43e6f50e066e7421ddccbc56c8a0683336edeea"
+      },
       "reasons": [
-       "The change was not checked: it is cannot_place. another change of this server falls between the start of the baseline and the end of the confirm window (trace_flags at 2026-03-10T02:00:00Z), so the effect cannot be told apart from that change"
+       "wait_time_ms_per_second:CXPACKET is a regression."
       ],
       "restart": {
-       "counted_from": null,
+       "counted_from": "2026-03-09T19:00:00Z",
        "flag": false,
        "flagged_settings": [],
        "server_start": null,
        "start_in_window": false
       },
-      "rule": "not_placed",
+      "rule": "regression",
       "status": "ok",
-      "verdict": "could not check"
+      "verdict": "regression"
      },
      "body": {
       "as_of": "2026-03-10T12:00:00Z",
+      "gates": {
+       "baseline": {
+        "continue": true,
+        "status": "ok"
+       },
+       "current_confirm": {
+        "continue": true,
+        "status": "ok"
+       }
+      },
+      "results": {
+       "bytes": 3414,
+       "sha256": "4feccfa673f11b6618dfbce867958cb42a08524ee49ebd6aaaf0ad0d8195da41"
+      },
+      "samples": {
+       "continue": true,
+       "metrics": {
+        "bytes": 2289,
+        "sha256": "08b8af6937788cc4824a4127bb3d29b9b9a6556f7601360c7c33d35fbe8d1675"
+       },
+       "outcomes": {
+        "bytes": 1698,
+        "sha256": "4d4edfade4971a9aa3eb23e600e06d16c9a2fe572304cb435d5cb16774a6220a"
+       },
+       "reasons": [
+        "4 of 4 metrics go to change-significance."
+       ],
+       "status": "ok",
+       "windows": {
+        "baseline": {
+         "end": "2026-03-09T08:00:00Z",
+         "start": "2026-03-08T20:00:00Z"
+        },
+        "confirm": {
+         "end": "2026-03-10T08:00:00Z",
+         "start": "2026-03-10T02:00:00Z"
+        },
+        "current": {
+         "end": "2026-03-10T02:00:00Z",
+         "start": "2026-03-09T20:00:00Z"
+        }
+       }
+      },
       "server": "lab-f",
+      "server_start": null,
       "set": {
        "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
        "change_time": "2026-03-09T20:00:00Z",
-       "reason": "another change of this server falls between the start of the baseline and the end of the confirm window (trace_flags at 2026-03-10T02:00:00Z), so the effect cannot be told apart from that change",
+       "reason": null,
        "rows": [
         {
          "change_description": "cost threshold for parallelism changed from 50 to 5",
@@ -29699,7 +29977,7 @@
         }
        ],
        "source": "server_config",
-       "state": "cannot_place",
+       "state": "ready",
        "windows": {
         "baseline": {
          "end": "2026-03-09T08:00:00Z",
@@ -29716,32 +29994,252 @@
        }
       }
      },
-     "continue": false,
+     "continue": true,
      "step": "change-verdict"
     },
     {
      "answer": {
       "continue": true,
+      "cost_usd": "<normalized>",
+      "duration_ms": "<normalized>",
+      "messages": [],
+      "model": "replay",
+      "num_turns": 2,
+      "result": {
+       "evidence": [
+        {
+         "field": "old_value_in_use",
+         "tool": "get_server_config_changes",
+         "value": 50
+        },
+        {
+         "field": "new_value_in_use",
+         "tool": "get_server_config_changes",
+         "value": 5
+        }
+       ],
+       "finding_id": "change-916327b862f7d114",
+       "proposed_fix": {
+        "how_to_test": "On a copy, set it to 50 and replay the same load: if CXPACKET waits do not fall, the change did not cause them.",
+        "what": "Set cost threshold for parallelism back to 50 and compare the CXPACKET waits.",
+        "why": "The setting went from 50 to 5, and more queries run in parallel at 5."
+       },
+       "server": "lab-f",
+       "status": "ok",
+       "summary": "Cost threshold for parallelism was changed from 50 to 5 on lab-f. CXPACKET wait time per second rose after the change, and the other waits did not.",
+       "window_end": "2026-03-10T12:00:00Z",
+       "window_start": "2026-03-08T12:00:00Z"
+      },
+      "status": "ok",
+      "tool_data": [
+       {
+        "input": {
+         "as_of": "2026-03-10T12:00:00Z",
+         "hours_back": 48,
+         "server_name": "lab-f"
+        },
+        "is_error": false,
+        "result": {
+         "change_count": 1,
+         "changes": [
+          {
+           "change_description": "cost threshold for parallelism changed from 50 to 5",
+           "change_time": "2026-03-09T20:00:00.0000000Z",
+           "configuration_name": "cost threshold for parallelism",
+           "is_advanced": "Yes",
+           "is_dynamic": "Yes",
+           "new_value_configured": 5,
+           "new_value_in_use": 5,
+           "old_value_configured": 50,
+           "old_value_in_use": 50,
+           "previous_capture_time": "2026-03-09T19:00:00.0000000Z",
+           "requires_restart": "No"
+          }
+         ],
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "hours_back": 48,
+         "server": "lab-f",
+         "truncation_note": null,
+         "window_truncated": false
+        },
+        "tool": "get_server_config_changes"
+       }
+      ],
+      "tool_data_truncated": false
+     },
+     "body": {
+      "finding": {
+       "detail": "{\"change_time\": \"2026-03-09T20:00:00Z\", \"metrics\": [{\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:SOS_SCHEDULER_YIELD\"}, {\"decision\": \"regression\", \"name\": \"wait_time_ms_per_second:CXPACKET\"}, {\"decision\": \"no_change\", \"name\": \"wait_time_ms_per_second:PAGEIOLATCH_SH\"}, {\"decision\": \"no_change\", \"name\": \"query_store_elapsed_ms_per_second\"}], \"rows\": [{\"change_description\": \"cost threshold for parallelism changed from 50 to 5\", \"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"configuration_name\": \"cost threshold for parallelism\", \"is_advanced\": \"Yes\", \"is_dynamic\": \"Yes\", \"new_value_configured\": 5, \"new_value_in_use\": 5, \"old_value_configured\": 50, \"old_value_in_use\": 50, \"previous_capture_time\": \"2026-03-09T19:00:00.0000000Z\", \"requires_restart\": \"No\"}], \"source\": \"server_config\", \"verdict\": \"regression\", \"windows\": {\"baseline\": {\"end\": \"2026-03-09T08:00:00Z\", \"start\": \"2026-03-08T20:00:00Z\"}, \"confirm\": {\"end\": \"2026-03-10T08:00:00Z\", \"start\": \"2026-03-10T02:00:00Z\"}, \"current\": {\"end\": \"2026-03-10T02:00:00Z\", \"start\": \"2026-03-09T20:00:00Z\"}}}",
+       "id": "change-916327b862f7d114",
+       "kind": "change",
+       "server": "lab-f",
+       "window_end": "2026-03-10T12:00:00Z",
+       "window_start": "2026-03-08T12:00:00Z"
+      }
+     },
+     "continue": true,
+     "step": "investigation-step"
+    },
+    {
+     "answer": {
+      "continue": true,
+      "messages": [],
+      "number_check_input": {
+       "allow": [
+        "2026-03-08T12:00:00Z",
+        "2026-03-10T12:00:00Z"
+       ],
+       "data": {
+        "finding_data": {
+         "bytes": 2168,
+         "sha256": "4ef19e81026eda98e9a5474e806e874478e4e8996445f59da98bdb3e6d51e59a"
+        },
+        "tool_results": [
+         {
+          "change_count": 1,
+          "changes": [
+           {
+            "change_time": "2026-03-09T20:00:00.0000000Z",
+            "is_advanced": "Yes",
+            "is_dynamic": "Yes",
+            "new_value_configured": 5,
+            "new_value_in_use": 5,
+            "old_value_configured": 50,
+            "old_value_in_use": 50,
+            "previous_capture_time": "2026-03-09T19:00:00.0000000Z",
+            "requires_restart": "No"
+           }
+          ],
+          "effective_start": "2026-03-08T12:00:00.0000000Z",
+          "server": "lab-f",
+          "truncation_note": null,
+          "window_truncated": false
+         }
+        ]
+       },
+       "ignore": [
+        "cost threshold for parallelism",
+        "query_store_elapsed_ms_per_second",
+        "wait_time_ms_per_second:PAGEIOLATCH_SH",
+        "wait_time_ms_per_second:CXPACKET",
+        "wait_time_ms_per_second:SOS_SCHEDULER_YIELD"
+       ],
+       "numbers_required": true,
+       "report": "Cost threshold for parallelism was changed from 50 to 5 on lab-f. CXPACKET wait time per second rose after the change, and the other waits did not.\n\nget_server_config_changes old_value_in_use: 50\n\nget_server_config_changes new_value_in_use: 5\n\nThe setting went from 50 to 5, and more queries run in parallel at 5."
+      },
+      "status": "ok"
+     },
+     "body": {
+      "finding": {
+       "bytes": 2662,
+       "sha256": "a8f669db62d99070ef8a8f1208afcdf2329aff6b2bbfdde3465f5510c7ffd4b0"
+      },
+      "investigation": {
+       "bytes": 1747,
+       "sha256": "09b1b36fdf392775672ea5588735bbbbf2866410c9af170b128515e88071c964"
+      }
+     },
+     "continue": true,
+     "step": "morning-check-check-input"
+    },
+    {
+     "answer": {
+      "checked": 7,
+      "continue": true,
+      "messages": [],
+      "status": "ok",
+      "unsupported": []
+     },
+     "body": {
+      "allow": [
+       "2026-03-08T12:00:00Z",
+       "2026-03-10T12:00:00Z"
+      ],
+      "data": {
+       "finding_data": {
+        "bytes": 2168,
+        "sha256": "4ef19e81026eda98e9a5474e806e874478e4e8996445f59da98bdb3e6d51e59a"
+       },
+       "tool_results": [
+        {
+         "change_count": 1,
+         "changes": [
+          {
+           "change_time": "2026-03-09T20:00:00.0000000Z",
+           "is_advanced": "Yes",
+           "is_dynamic": "Yes",
+           "new_value_configured": 5,
+           "new_value_in_use": 5,
+           "old_value_configured": 50,
+           "old_value_in_use": 50,
+           "previous_capture_time": "2026-03-09T19:00:00.0000000Z",
+           "requires_restart": "No"
+          }
+         ],
+         "effective_start": "2026-03-08T12:00:00.0000000Z",
+         "server": "lab-f",
+         "truncation_note": null,
+         "window_truncated": false
+        }
+       ]
+      },
+      "ignore": [
+       "cost threshold for parallelism",
+       "query_store_elapsed_ms_per_second",
+       "wait_time_ms_per_second:PAGEIOLATCH_SH",
+       "wait_time_ms_per_second:CXPACKET",
+       "wait_time_ms_per_second:SOS_SCHEDULER_YIELD"
+      ],
+      "numbers_required": true,
+      "report": "Cost threshold for parallelism was changed from 50 to 5 on lab-f. CXPACKET wait time per second rose after the change, and the other waits did not.\n\nget_server_config_changes old_value_in_use: 50\n\nget_server_config_changes new_value_in_use: 5\n\nThe setting went from 50 to 5, and more queries run in parallel at 5."
+     },
+     "continue": true,
+     "step": "number-check"
+    },
+    {
+     "answer": {
+      "continue": true,
       "markdown": {
-       "bytes": 1698,
-       "sha256": "2d19292932d7bb009b928b3cdb0fdc90e7cc570d472fd214fef3715d98b17de3"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
-       "bytes": 1634,
-       "sha256": "9ff804f5e94e28fd59cfb4481159915e644bc8c8b80aa01cb504e7a75dcde9b7"
+       "bytes": 1793,
+       "sha256": "64c790f70d32c26a52fdeff7628e3f464b140db197632ba06c69e14ed980b9e5"
       },
       "reasons": [
-       "The note says could not check, from rule not_placed of change-verdict."
+       "The note says regression, from rule regression of change-verdict."
       ],
       "status": "ok"
      },
      "body": {
       "as_of": "2026-03-10T12:00:00Z",
+      "gates": {
+       "baseline": {
+        "continue": true,
+        "status": "ok"
+       },
+       "current_confirm": {
+        "continue": true,
+        "status": "ok"
+       }
+      },
+      "investigation": {
+       "bytes": 1747,
+       "sha256": "09b1b36fdf392775672ea5588735bbbbf2866410c9af170b128515e88071c964"
+      },
+      "number_check": {
+       "checked": 7,
+       "continue": true,
+       "messages": [],
+       "status": "ok",
+       "unsupported": []
+      },
       "server": "lab-f",
       "set": {
        "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
        "change_time": "2026-03-09T20:00:00Z",
-       "reason": "another change of this server falls between the start of the baseline and the end of the confirm window (trace_flags at 2026-03-10T02:00:00Z), so the effect cannot be told apart from that change",
+       "reason": null,
        "rows": [
         {
          "change_description": "cost threshold for parallelism changed from 50 to 5",
@@ -29758,7 +30256,7 @@
         }
        ],
        "source": "server_config",
-       "state": "cannot_place",
+       "state": "ready",
        "windows": {
         "baseline": {
          "end": "2026-03-09T08:00:00Z",
@@ -29775,8 +30273,8 @@
        }
       },
       "verdict": {
-       "bytes": 1648,
-       "sha256": "36b3d0c3f173419a7f215c687d54c642c36855767d23092407976e7dea01842c"
+       "bytes": 3196,
+       "sha256": "993d2d40e1317f4b009b17f2bb2955d720a42b89cc21dcaaa4df1946ca5d74d1"
       }
      },
      "continue": true,
@@ -29808,12 +30306,12 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 1698,
-       "sha256": "2d19292932d7bb009b928b3cdb0fdc90e7cc570d472fd214fef3715d98b17de3"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
-       "bytes": 1634,
-       "sha256": "9ff804f5e94e28fd59cfb4481159915e644bc8c8b80aa01cb504e7a75dcde9b7"
+       "bytes": 1793,
+       "sha256": "64c790f70d32c26a52fdeff7628e3f464b140db197632ba06c69e14ed980b9e5"
       },
       "server": "lab-f"
      },
@@ -29845,8 +30343,72 @@
        "continue": true,
        "exit_code": 0,
        "output": {
-        "bytes": 1507,
-        "sha256": "896c8a862bacf5c7ac7f812122dfca9e920f87aec02197dca99486b5febd17ee"
+        "continue": true,
+        "list_outcome": null,
+        "lite_status": null,
+        "outcome": null,
+        "outcomes": [],
+        "reasons": [
+         "lab-f: reviewed, 2 set(s)",
+         "the run needs a ledger row"
+        ],
+        "servers": [
+         {
+          "outcome": "reviewed",
+          "server": "lab-f"
+         }
+        ],
+        "sets": [
+         {
+          "server": "lab-f",
+          "set": {
+           "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
+           "change_time": "2026-03-09T20:00:00Z",
+           "reason": null,
+           "rows": [
+            {
+             "change_description": "cost threshold for parallelism changed from 50 to 5",
+             "change_time": "2026-03-09T20:00:00.0000000Z",
+             "configuration_name": "cost threshold for parallelism",
+             "is_advanced": "Yes",
+             "is_dynamic": "Yes",
+             "new_value_configured": 5,
+             "new_value_in_use": 5,
+             "old_value_configured": 50,
+             "old_value_in_use": 50,
+             "previous_capture_time": "2026-03-09T19:00:00.0000000Z",
+             "requires_restart": "No"
+            }
+           ],
+           "source": "server_config",
+           "state": "ready",
+           "windows": {
+            "baseline": {
+             "end": "2026-03-09T08:00:00Z",
+             "start": "2026-03-08T20:00:00Z"
+            },
+            "confirm": {
+             "end": "2026-03-10T08:00:00Z",
+             "start": "2026-03-10T02:00:00Z"
+            },
+            "current": {
+             "end": "2026-03-10T02:00:00Z",
+             "start": "2026-03-09T20:00:00Z"
+            }
+           }
+          }
+         }
+        ],
+        "skipped": [],
+        "status": "ok",
+        "too_recent": [
+         {
+          "change_key": "0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f",
+          "outcome": "too_recent",
+          "server": "lab-f",
+          "state": "too_recent"
+         }
+        ]
        },
        "status": "ok",
        "stderr_tail": ""
@@ -29854,8 +30416,8 @@
       "run_key": "n8n:<execution_id>",
       "sets": [
        {
-        "bytes": 3304,
-        "sha256": "e2523ae81f018df11f393f03d1dfd2bee727bc4639c474bba40dcbe72284ab7f"
+        "bytes": 6528,
+        "sha256": "c1c17b7a38228273c3e0b0b197b06cef4b069f0b114a6f835d8367a684bb48a2"
        }
       ]
      },
@@ -29945,19 +30507,19 @@
    ],
    "notes": {
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.json": {
-     "bytes": 2080,
-     "sha256": "d3a6449e1b0f26cc6421f844f319ca77a5f0752991a850febfa32c668d68c08c"
+     "bytes": 5368,
+     "sha256": "433124bcc97070da48788f0d1599ef6f4f20113fe5c9d962021b023ee3f8e64b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 1698,
-     "sha256": "2d19292932d7bb009b928b3cdb0fdc90e7cc570d472fd214fef3715d98b17de3"
+     "bytes": 3437,
+     "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
     }
    },
    "outcome": "too_recent",
    "run_key": "n8n:<execution_id>",
    "run_report": {
-    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"cannot_place\",\n      \"outcome\": \"noted\"\n    },\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"cffdf98e5c3bbf02a8091e346631d9ec88f9c571a47e1672105539d3d7e40905\",\n      \"state\": \"too_recent\",\n      \"outcome\": \"too_recent\"\n    }\n  ],\n  \"skipped\": []\n}\n",
-    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: reviewed\n\n## Sets\n\n- lab-f 916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 (cannot_place): noted\n- lab-f cffdf98e5c3bbf02a8091e346631d9ec88f9c571a47e1672105539d3d7e40905 (too_recent): too_recent\n\n## Skipped (no note)\n\n- none\n"
+    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"noted\"\n    },\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f\",\n      \"state\": \"too_recent\",\n      \"outcome\": \"too_recent\"\n    }\n  ],\n  \"skipped\": []\n}\n",
+    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: reviewed\n\n## Sets\n\n- lab-f 916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 (ready): noted\n- lab-f 0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f (too_recent): too_recent\n\n## Skipped (no note)\n\n- none\n"
    },
    "run_status": "succeeded"
   },
