@@ -1553,7 +1553,7 @@ class AlertContextOfTheClaim(unittest.TestCase):
 
     def test_a_figure_that_only_the_context_of_the_alert_holds_supports_a_number(self):
         doc = self.doc("There were 2 blocked process reports. The longest wait was 74 seconds and 3 sessions were blocked.",
-                       {"Longest wait": "74 s", "Blocked sessions": "3"})
+                       {"Total Blocked Wait": "74 s", "Blocked sessions": "3"})
         self.assertEqual(self.stopped_on(doc), [])
 
     def test_a_write_up_that_names_the_database_of_the_alert_is_not_stopped_on_the_digits_of_its_name(self):
@@ -1562,7 +1562,7 @@ class AlertContextOfTheClaim(unittest.TestCase):
         self.assertEqual(check_input.run(quoted, CONFIG)["number_check_input"]["ignore"], ["orders 4242"])
 
     def test_a_number_that_only_a_name_or_a_text_of_the_context_holds_still_stops(self):
-        fields = {"Database": "orders 4242", "Login": "app 5151", "Blocked Query": "SELECT 9191 FROM t", "Head blocker session": "57 orders"}
+        fields = {"Database": "orders 4242", "Program": "app 5151", "Blocked Query": "SELECT 9191 FROM t", "Head blocker session": "57 orders"}
         for said, number in (("4242 sessions waited on the orders 4242 database.", "4242"), ("5151 sessions came from app 5151.", "5151"),
                              ("9191 rows were read.", "9191"), ("Session 57 was the head blocker.", "57")):
             with self.subTest(said=said):
