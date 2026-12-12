@@ -293,12 +293,36 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "477d47cd-6610-5cc7-be0d-6b7ea2c1743d",
+      "name": "list, clear",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2880,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "eed54218-fcd9-51a7-a650-46d27499454c",
+              "name": "content",
+              "value": "={{ null }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
       "id": "c6685ccc-7928-5abd-8afa-79c9ed88874e",
       "name": "lists, record",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2880,
+        3120,
         0
       ],
       "parameters": {
@@ -328,7 +352,7 @@
       "type": "n8n-nodes-base.aggregate",
       "typeVersion": 1,
       "position": [
-        3120,
+        3360,
         0
       ],
       "parameters": {
@@ -343,7 +367,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3360,
+        3600,
         0
       ],
       "parameters": {
@@ -367,7 +391,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3600,
+        3840,
         0
       ],
       "parameters": {
@@ -391,7 +415,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3840,
+        4080,
         0
       ],
       "parameters": {
@@ -426,7 +450,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        4080,
+        4320,
         0
       ],
       "parameters": {
@@ -459,7 +483,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        4320,
+        4560,
         0
       ],
       "parameters": {
@@ -495,7 +519,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        4560,
+        4800,
         0
       ],
       "parameters": {
@@ -528,7 +552,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        4800,
+        5040,
         0
       ],
       "parameters": {
@@ -552,7 +576,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        5040,
+        5280,
         0
       ],
       "parameters": {
@@ -585,7 +609,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        5280,
+        5520,
         0
       ],
       "parameters": {}
@@ -596,7 +620,7 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        5520,
+        5760,
         0
       ],
       "parameters": {
@@ -609,7 +633,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        5760,
+        6000,
         0
       ],
       "parameters": {
@@ -644,7 +668,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6000,
+        6240,
         0
       ],
       "parameters": {
@@ -677,7 +701,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6240,
+        6480,
         0
       ],
       "parameters": {
@@ -713,7 +737,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6480,
+        6720,
         0
       ],
       "parameters": {
@@ -746,7 +770,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6720,
+        6960,
         0
       ],
       "parameters": {
@@ -770,7 +794,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6960,
+        7200,
         0
       ],
       "parameters": {
@@ -803,7 +827,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        7200,
+        7440,
         0
       ],
       "parameters": {}
@@ -814,7 +838,7 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        7440,
+        7680,
         0
       ],
       "parameters": {
@@ -827,7 +851,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        7680,
+        7920,
         0
       ],
       "parameters": {
@@ -862,7 +886,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        7920,
+        8160,
         0
       ],
       "parameters": {
@@ -895,7 +919,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        8160,
+        8400,
         0
       ],
       "parameters": {
@@ -931,7 +955,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        8400,
+        8640,
         0
       ],
       "parameters": {
@@ -964,7 +988,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        8640,
+        8880,
         0
       ],
       "parameters": {
@@ -988,7 +1012,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        8880,
+        9120,
         0
       ],
       "parameters": {
@@ -1021,7 +1045,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        9120,
+        9360,
         0
       ],
       "parameters": {}
@@ -1032,8 +1056,8 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        9360,
-        0
+        0,
+        240
       ],
       "parameters": {
         "errorMessage": "={{ ('The run stopped at ' + $json.stop.step + ': ' + $json.stop.status + ' ' + ($json.stop.outcome ?? '')).trimEnd() }}"
@@ -1045,7 +1069,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        0,
+        240,
         240
       ],
       "parameters": {
@@ -1080,7 +1104,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        240,
+        480,
         240
       ],
       "parameters": {
@@ -1113,7 +1137,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        480,
+        720,
         240
       ],
       "parameters": {
@@ -1149,7 +1173,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        720,
+        960,
         240
       ],
       "parameters": {
@@ -1182,7 +1206,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        960,
+        1200,
         240
       ],
       "parameters": {
@@ -1206,7 +1230,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        1200,
+        1440,
         240
       ],
       "parameters": {}
@@ -1217,7 +1241,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1440,
+        1680,
         240
       ],
       "parameters": {
@@ -1241,7 +1265,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1680,
+        1920,
         240
       ],
       "parameters": {
@@ -1274,7 +1298,7 @@
       "type": "n8n-nodes-base.splitOut",
       "typeVersion": 1,
       "position": [
-        1920,
+        2160,
         240
       ],
       "parameters": {
@@ -1289,7 +1313,7 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        2160,
+        2400,
         240
       ],
       "parameters": {
@@ -1303,7 +1327,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2400,
+        2640,
         240
       ],
       "parameters": {
@@ -1338,7 +1362,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2640,
+        2880,
         240
       ],
       "parameters": {
@@ -1371,7 +1395,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2880,
+        3120,
         240
       ],
       "parameters": {
@@ -1407,7 +1431,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3120,
+        3360,
         240
       ],
       "parameters": {
@@ -1440,7 +1464,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3360,
+        3600,
         240
       ],
       "parameters": {
@@ -1464,7 +1488,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3600,
+        3840,
         240
       ],
       "parameters": {
@@ -1494,7 +1518,7 @@
       "type": "n8n-nodes-base.aggregate",
       "typeVersion": 1,
       "position": [
-        3840,
+        4080,
         240
       ],
       "parameters": {
@@ -1509,7 +1533,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        4080,
+        4320,
         240
       ],
       "parameters": {
@@ -1533,7 +1557,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        4320,
+        4560,
         240
       ],
       "parameters": {
@@ -1557,7 +1581,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        4560,
+        4800,
         240
       ],
       "parameters": {
@@ -1592,7 +1616,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        4800,
+        5040,
         240
       ],
       "parameters": {
@@ -1625,7 +1649,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5040,
+        5280,
         240
       ],
       "parameters": {
@@ -1661,7 +1685,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        5280,
+        5520,
         240
       ],
       "parameters": {
@@ -1694,7 +1718,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5520,
+        5760,
         240
       ],
       "parameters": {
@@ -1718,7 +1742,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        5760,
+        6000,
         240
       ],
       "parameters": {
@@ -1726,7 +1750,7 @@
         "url": "http://host.docker.internal:5199/steps/collection-health-gate",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify((() => { try { return $('to_gate').first().json; } catch (e) { return null; } })()?.output?.gate_input) }}",
+        "jsonBody": "={{ JSON.stringify(((v) => v === undefined ? {} : v)((() => { try { return $('to_gate').first().json; } catch (e) { return null; } })()?.output?.gate_input)) }}",
         "options": {
           "timeout": 60000,
           "response": {
@@ -1753,7 +1777,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6000,
+        6240,
         240
       ],
       "parameters": {
@@ -1766,7 +1790,7 @@
           "conditions": [
             {
               "id": "d208ebdf-5049-57f1-b06e-aa7ece964b89",
-              "leftValue": "={{ (() => { const text = JSON.stringify((() => { try { return $('to_gate').first().json; } catch (e) { return null; } })()?.output?.gate_input); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify(((v) => v === undefined ? {} : v)((() => { try { return $('to_gate').first().json; } catch (e) { return null; } })()?.output?.gate_input)); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -1786,7 +1810,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6240,
+        6480,
         240
       ],
       "parameters": {
@@ -1822,7 +1846,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        6480,
+        6720,
         240
       ],
       "parameters": {
@@ -1857,7 +1881,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6720,
+        6960,
         240
       ],
       "parameters": {
@@ -1890,7 +1914,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6960,
+        7200,
         240
       ],
       "parameters": {
@@ -1926,7 +1950,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        7200,
+        7440,
         240
       ],
       "parameters": {
@@ -1959,7 +1983,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        7440,
+        7680,
         240
       ],
       "parameters": {
@@ -1983,7 +2007,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        7680,
+        7920,
         240
       ],
       "parameters": {
@@ -2016,7 +2040,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        7920,
+        8160,
         240
       ],
       "parameters": {
@@ -2033,7 +2057,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        8160,
+        8400,
         240
       ],
       "parameters": {
@@ -2041,7 +2065,7 @@
         "url": "http://host.docker.internal:5199/steps/investigation-step",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify((() => { try { return $('finding').first().json; } catch (e) { return null; } })()?.output?.finding) }}",
+        "jsonBody": "={{ JSON.stringify(((v) => v === undefined ? {} : v)((() => { try { return $('finding').first().json; } catch (e) { return null; } })()?.output?.finding)) }}",
         "options": {
           "timeout": 430000,
           "response": {
@@ -2068,7 +2092,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        8400,
+        8640,
         240
       ],
       "parameters": {
@@ -2081,7 +2105,7 @@
           "conditions": [
             {
               "id": "7d7a7a9b-8e4a-54bd-b241-4f6fe9b8dd2d",
-              "leftValue": "={{ (() => { const text = JSON.stringify((() => { try { return $('finding').first().json; } catch (e) { return null; } })()?.output?.finding); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify(((v) => v === undefined ? {} : v)((() => { try { return $('finding').first().json; } catch (e) { return null; } })()?.output?.finding)); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -2101,7 +2125,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        8640,
+        8880,
         240
       ],
       "parameters": {
@@ -2137,7 +2161,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        8880,
+        9120,
         240
       ],
       "parameters": {
@@ -2170,7 +2194,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        9120,
+        9360,
         240
       ],
       "parameters": {
@@ -2187,8 +2211,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        9360,
-        240
+        0,
+        480
       ],
       "parameters": {
         "method": "POST",
@@ -2222,7 +2246,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        0,
+        240,
         480
       ],
       "parameters": {
@@ -2255,7 +2279,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        240,
+        480,
         480
       ],
       "parameters": {
@@ -2291,7 +2315,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        480,
+        720,
         480
       ],
       "parameters": {
@@ -2324,7 +2348,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        720,
+        960,
         480
       ],
       "parameters": {
@@ -2348,7 +2372,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        960,
+        1200,
         480
       ],
       "parameters": {
@@ -2381,7 +2405,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1200,
+        1440,
         480
       ],
       "parameters": {
@@ -2398,7 +2422,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1440,
+        1680,
         480
       ],
       "parameters": {
@@ -2433,7 +2457,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1680,
+        1920,
         480
       ],
       "parameters": {
@@ -2466,7 +2490,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1920,
+        2160,
         480
       ],
       "parameters": {
@@ -2502,7 +2526,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2160,
+        2400,
         480
       ],
       "parameters": {
@@ -2535,7 +2559,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2400,
+        2640,
         480
       ],
       "parameters": {
@@ -2552,7 +2576,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2640,
+        2880,
         480
       ],
       "parameters": {
@@ -2587,7 +2611,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2880,
+        3120,
         480
       ],
       "parameters": {
@@ -2620,7 +2644,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3120,
+        3360,
         480
       ],
       "parameters": {
@@ -2656,7 +2680,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3360,
+        3600,
         480
       ],
       "parameters": {
@@ -2691,7 +2715,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3600,
+        3840,
         480
       ],
       "parameters": {
@@ -2724,7 +2748,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3840,
+        4080,
         480
       ],
       "parameters": {
@@ -2760,7 +2784,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        4080,
+        4320,
         480
       ],
       "parameters": {
@@ -2793,7 +2817,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        4320,
+        4560,
         480
       ],
       "parameters": {
@@ -2817,7 +2841,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        4560,
+        4800,
         480
       ],
       "parameters": {}
@@ -2828,7 +2852,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        4800,
+        5040,
         480
       ],
       "parameters": {
@@ -2863,7 +2887,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        5040,
+        5280,
         480
       ],
       "parameters": {
@@ -2896,7 +2920,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5280,
+        5520,
         480
       ],
       "parameters": {
@@ -2932,7 +2956,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        5520,
+        5760,
         480
       ],
       "parameters": {
@@ -2965,7 +2989,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        5760,
+        6000,
         480
       ],
       "parameters": {
@@ -2989,7 +3013,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        6000,
+        6240,
         480
       ],
       "parameters": {
@@ -3024,7 +3048,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6240,
+        6480,
         480
       ],
       "parameters": {
@@ -3057,7 +3081,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6480,
+        6720,
         480
       ],
       "parameters": {
@@ -3093,7 +3117,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6720,
+        6960,
         480
       ],
       "parameters": {
@@ -3126,7 +3150,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        6960,
+        7200,
         480
       ],
       "parameters": {
@@ -3150,7 +3174,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        7200,
+        7440,
         480
       ],
       "parameters": {
@@ -3174,7 +3198,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        7440,
+        7680,
         480
       ],
       "parameters": {
@@ -3209,7 +3233,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        7680,
+        7920,
         480
       ],
       "parameters": {
@@ -3242,7 +3266,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        7920,
+        8160,
         480
       ],
       "parameters": {
@@ -3278,7 +3302,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        8160,
+        8400,
         480
       ],
       "parameters": {
@@ -3311,7 +3335,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        8400,
+        8640,
         480
       ],
       "parameters": {
@@ -3335,7 +3359,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        8640,
+        8880,
         480
       ],
       "parameters": {
@@ -3368,7 +3392,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        8880,
+        9120,
         480
       ],
       "parameters": {
@@ -3403,7 +3427,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        9120,
+        9360,
         480
       ],
       "parameters": {
@@ -3436,8 +3460,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        9360,
-        480
+        0,
+        720
       ],
       "parameters": {
         "assignments": {
@@ -3472,7 +3496,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        0,
+        240,
         720
       ],
       "parameters": {
@@ -3505,7 +3529,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        240,
+        480,
         720
       ],
       "parameters": {
@@ -3529,7 +3553,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        480,
+        720,
         720
       ],
       "parameters": {
@@ -3559,7 +3583,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        720,
+        960,
         720
       ],
       "parameters": {}
@@ -3570,7 +3594,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        960,
+        1200,
         720
       ],
       "parameters": {
@@ -3605,7 +3629,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1200,
+        1440,
         720
       ],
       "parameters": {
@@ -3638,7 +3662,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1440,
+        1680,
         720
       ],
       "parameters": {
@@ -3674,7 +3698,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1680,
+        1920,
         720
       ],
       "parameters": {
@@ -3707,7 +3731,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1920,
+        2160,
         720
       ],
       "parameters": {
@@ -3737,7 +3761,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2160,
+        2400,
         720
       ],
       "parameters": {
@@ -3772,7 +3796,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2400,
+        2640,
         720
       ],
       "parameters": {
@@ -3805,7 +3829,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2640,
+        2880,
         720
       ],
       "parameters": {
@@ -3841,7 +3865,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2880,
+        3120,
         720
       ],
       "parameters": {
@@ -3874,7 +3898,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3120,
+        3360,
         720
       ],
       "parameters": {
@@ -3898,7 +3922,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3360,
+        3600,
         720
       ],
       "parameters": {
@@ -3931,7 +3955,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        3600,
+        3840,
         720
       ],
       "parameters": {}
@@ -3942,7 +3966,7 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        3840,
+        4080,
         720
       ],
       "parameters": {
@@ -3955,7 +3979,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        4080,
+        4320,
         720
       ],
       "parameters": {
@@ -3988,7 +4012,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        4320,
+        4560,
         720
       ],
       "parameters": {
@@ -4012,7 +4036,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        4560,
+        4800,
         720
       ],
       "parameters": {
@@ -4045,7 +4069,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        4800,
+        5040,
         720
       ],
       "parameters": {}
@@ -4056,7 +4080,7 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        5040,
+        5280,
         720
       ],
       "parameters": {
@@ -4069,7 +4093,7 @@
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        5280,
+        5520,
         720
       ],
       "parameters": {}
@@ -4191,6 +4215,17 @@
             "index": 0
           }
         ],
+        [
+          {
+            "node": "list, clear",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "list, clear": {
+      "main": [
         [
           {
             "node": "list",
