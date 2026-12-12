@@ -92,7 +92,75 @@ class TheRunReport(unittest.TestCase):
                     doc = json.loads((Path(folder) / "langgraph%3Ae42.json").read_text(encoding="utf-8"))
                     text = (Path(folder) / "langgraph%3Ae42.md").read_text(encoding="utf-8")
                 self.assertEqual(doc["unread"]["minutes"], minutes)
-                self.assertIn(f"- No run read {minutes} minutes, from {earlier} to 2026-03-08T12:00:00Z", text)
+                # Round 2 of the review of PR 365: "No run read 1 minutes".
+                self.assertIn(f"- No run read {minutes} minute{'' if minutes == 1 else 's'}, from {earlier} to 2026-03-08T12:00:00Z", text)
+
+    def left(self, as_of, change_time, outcome="read_failed", key=cc.KEY, name="n8n%3Aold"):
+        """An earlier report that lists one set with this outcome (the change_time is in it only for read_failed, as the plan form writes it)."""
+        item = {"server": "lab-f", "change_key": key, "state": "ready", "outcome": outcome}
+        if outcome == "read_failed":
+            item["change_time"] = change_time
+        return name, {"run_key": name, "as_of": as_of, "outcome": None, "servers": [], "sets": [item], "skipped": []}
+
+    def unread_after(self, *reports):
+        """The `unread` of this run (as_of 2026-03-10T12:00Z, so its window starts 2026-03-08T12:00Z) for these earlier reports {name: doc}."""
+        with tempfile.TemporaryDirectory() as folder:
+            for name, doc in reports:
+                Path(folder, name + ".json").write_text(json.dumps(doc), encoding="utf-8")
+            out = cr_write_run_report.run(DOC, cc.CONFIG, report_dir=folder)
+            self.assertEqual(out["status"], "ok")
+            written = json.loads((Path(folder) / "langgraph%3Ae42.json").read_text(encoding="utf-8"))
+            return written["unread"], (Path(folder) / "langgraph%3Ae42.md").read_text(encoding="utf-8")
+
+    def test_a_set_the_last_run_left_read_failed_is_named_when_the_next_run_comes_after_the_set_left_every_read_whatever_the_gap(self):
+        # Round 2 of the review of PR 365: the last run that read the set, 23 hours after the change, and the next run 26 hours later (the
+        # change is then 49 hours old, outside the 48 hour read, and the earlier report ends inside this window: no line) or 49 hours later.
+        for label, last, change, unread in (
+                ("26 hours later", "2026-03-09T10:00:00Z", "2026-03-08T11:00:00Z",
+                 {"from": "2026-03-08T11:00:00Z", "to": "2026-03-08T12:00:00Z", "minutes": 60}),
+                ("49 hours later", "2026-03-08T11:00:00Z", "2026-03-07T12:00:00Z",
+                 {"from": "2026-03-07T12:00:00Z", "to": "2026-03-08T12:00:00Z", "minutes": 1440}),
+                ("more than 48 hours later, the gap line starts at the set", "2026-03-07T12:00:00Z", "2026-03-06T13:00:00Z",
+                 {"from": "2026-03-06T13:00:00Z", "to": "2026-03-08T12:00:00Z", "minutes": 2820})):
+            with self.subTest(label=label):
+                found, text = self.unread_after(self.left(last, change))
+                self.assertEqual(found, unread)
+                self.assertIn(f"- No run read {unread['minutes']} minutes, from {unread['from']} to {unread['to']}", text)
+
+    def test_a_set_that_a_run_can_still_read_or_that_was_finished_or_already_named_is_not_named_again(self):
+        change = "2026-03-08T13:00:00Z"  # inside this run's window (it starts 2026-03-08T12:00Z): this run reads it and notes it
+        found, _ = self.unread_after(self.left("2026-03-09T12:00:00Z", change))
+        self.assertIsNone(found, "the set is still inside the read of this run")
+        found, _ = self.unread_after(self.left("2026-03-09T10:00:00Z", "2026-03-08T11:00:00Z"),
+                                     self.left("2026-03-09T11:00:00Z", None, outcome="noted", name="b"))
+        self.assertIsNone(found, "a later report says the set was noted")
+        # An earlier run past the end of the set's read has already named it: the set is not named a second time.
+        found, _ = self.unread_after(self.left("2026-03-08T10:00:00Z", "2026-03-06T11:00:00Z"),
+                                     ("b", {"as_of": "2026-03-08T12:00:30Z", "sets": []}))
+        self.assertIsNone(found)
+
+    def test_a_run_between_that_reported_no_sets_does_not_hide_the_set_the_run_before_left(self):
+        # The reads of Lite failed in the run after, so its report has no sets and ends inside this run's window.
+        found, _ = self.unread_after(self.left("2026-03-09T10:00:00Z", "2026-03-08T11:00:00Z"),
+                                     ("b", {"as_of": "2026-03-09T11:00:00Z", "sets": [], "servers": []}))
+        self.assertEqual(found, {"from": "2026-03-08T11:00:00Z", "to": "2026-03-08T12:00:00Z", "minutes": 60})
+
+    def test_a_change_time_that_is_not_a_time_or_a_set_with_no_key_names_nothing_and_stops_nothing(self):
+        for change in ("yesterday", None, 5):
+            with self.subTest(change=change):
+                name, doc = self.left("2026-03-09T10:00:00Z", "x")
+                doc["sets"][0]["change_time"] = change
+                found, _ = self.unread_after((name, doc), ("b", {"as_of": "2026-03-09T09:00:00Z", "sets": [{"outcome": "read_failed"}, 7]}),
+                                             ("c", {"as_of": "2026-03-09T08:00:00Z", "sets": "x"}))
+                self.assertIsNone(found)
+
+    def test_a_set_item_may_carry_a_change_time_that_is_text_and_nothing_else_extra(self):
+        item = {"server": "lab-f", "change_key": cc.KEY, "state": "ready", "outcome": "read_failed", "change_time": "2026-03-09T20:00:00Z"}
+        self.assertEqual(self.write({**DOC, "sets": [item]})["status"], "ok")
+        self.assertEqual(json.loads((self.dir / "langgraph%3Ae42.json").read_text(encoding="utf-8"))["sets"], [item])
+        for bad in ({**item, "change_time": 5}, {**item, "extra": "x"}):
+            with self.subTest(item=bad):
+                self.assertEqual(self.write({**DOC, "sets": [bad]})["outcome"], "bad_input")
 
     def test_a_report_folder_file_of_json_nested_past_the_parser_is_no_report_and_does_not_stop_the_run(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -235,6 +303,16 @@ class ThePlanForm(unittest.TestCase):
             with self.subTest(case=label):
                 out = self.write(plan_doc([rec], {**PLAN_OUT, "too_recent": [], "outcomes": []}))
                 self.assertEqual(out["outcomes"], [word])
+
+    def test_a_set_the_sample_reads_stopped_carries_its_change_time_in_the_report_and_the_others_do_not(self):
+        stopped = record({"server": "lab-f", "set": {**READY_SET, "change_time": "2026-03-09T20:00:00Z"}}, write_note="not run",
+                         reads=runner({"status": "unavailable", "continue": False, "outcome": "read_failed"}))
+        done = record({"server": "lab-g", "set": {"change_key": KEY_B, "state": "ready", "change_time": "2026-03-09T21:00:00Z"}})
+        self.write(plan_doc([stopped, done], {**PLAN_OUT, "too_recent": [], "outcomes": []}))
+        doc = json.loads((self.dir / "langgraph%3Ae42.json").read_text(encoding="utf-8"))
+        self.assertEqual(doc["sets"], [{"server": "lab-f", "change_key": cc.KEY, "state": "ready", "outcome": "read_failed",
+                                        "change_time": "2026-03-09T20:00:00Z"},
+                                       {"server": "lab-g", "change_key": KEY_B, "state": "ready", "outcome": "noted"}])
 
     def test_a_run_that_stopped_at_the_plan_has_no_records(self):
         plan = {**PLAN_OUT, "continue": False, "outcome": "no_server", "sets": [], "servers": [], "skipped": [], "too_recent": [],
