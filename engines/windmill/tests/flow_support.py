@@ -122,6 +122,14 @@ def decoded(m, given):
     return {k: json.loads(v) if kinds.get(k, {}).get("type") == "javascript" and isinstance(v, str) else v for k, v in given.items()}
 
 
+def sent(main, *positions):
+    """The main of a script, called as the flow calls it: each argument at one of `positions` is made one JSON text, as
+    workflow_flow.data makes the input of a module that the flow computes. The other arguments are constants of the flow."""
+    def call(*args, **kw):
+        return main(*(json.dumps(a) if n in positions else a for n, a in enumerate(args)), **kw)
+    return call
+
+
 def expressions(flow):
     """(module id, where, expression) for every JavaScript expression of the flow: input transforms, branch tests and loop
     iterators."""

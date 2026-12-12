@@ -22,7 +22,7 @@ import subprocess
 import types
 import unittest
 
-from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, decoded, expressions, inline_file, load, planted, transforms
+from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, decoded, expressions, inline_file, load, planted, sent, transforms
 
 WINDMILL = ROOT / "engines" / "windmill"
 BUILDER = load(WINDMILL / "workflow_flow.py", "workflow_flow")
@@ -1340,7 +1340,7 @@ class ScriptCases(unittest.TestCase):
     GOOD = {"output": {"resume": True, "jwt_payload": {"sub": "x"}, "status": "ok", "reasons": []}}
 
     def test_a_stop_record_reads_the_status_and_the_outcome_of_the_answer_and_reads_error_for_no_status(self):
-        main = self.stop_record.main
+        main = sent(self.stop_record.main, 1, 4)
         self.assertEqual(main("s", None), {"stop": {"step": "s", "status": "error", "outcome": None}, "stopped": None})
         self.assertEqual(main("s", {"status": "empty", "output": {"outcome": "no_window"}}),
                          {"stop": {"step": "s", "status": "empty", "outcome": "no_window"}, "stopped": "no_window"})
@@ -1348,7 +1348,7 @@ class ScriptCases(unittest.TestCase):
         self.assertEqual(main("s", {"status": "ok", "output": "text"})["stop"]["outcome"], None)
 
     def test_a_stop_record_that_raises_for_a_failed_stop_only_names_the_status_and_the_outcome(self):
-        main = self.stop_record.main
+        main = sent(self.stop_record.main, 1, 4)
         with self.assertRaisesRegex(RuntimeError, r"^s stopped the run with status error, outcome why$"):
             main("s", {"status": "error", "output": {"outcome": "why"}}, True)
         with self.assertRaisesRegex(RuntimeError, r"^s stopped the run with status refused$"):
@@ -1359,7 +1359,7 @@ class ScriptCases(unittest.TestCase):
 
     def test_first_stop_gives_the_first_failure_else_the_first_clean_stop_and_fails_for_any_status_but_ok_or_empty(self):
         # GW23 (#222): a failure of report replaces a clean stop of parts, and nothing replaces a failure.
-        main = self.first_stop.main
+        main = sent(self.first_stop.main, 0, 1, 2)
         parts, report = {"step": "a", "status": "ok"}, {"step": "b", "status": "error"}
         self.assertEqual(main(parts, report, {"status": "ok"}),
                          {"stop": report, "failed": True, "message": "b stopped the run with status error", "report": {"status": "ok"}})
@@ -1376,7 +1376,7 @@ class ScriptCases(unittest.TestCase):
         self.assertEqual(main(None, None), {"stop": None, "failed": False, "message": None, "report": None})
 
     def test_loop_collect_keys_the_records_by_a_dotted_path_and_collects_one_answer(self):
-        main = self.loop_collect.main
+        main = sent(self.loop_collect.main, 0)
         one, two = {"v": {"id": "a"}, "s": 1}, {"v": {"id": "b"}, "s": 2}
         self.assertEqual(main([one, two], "v.id"), {"a": one, "b": two})
         self.assertEqual(main([one, two], "v.id", "s"), {"a": 1, "b": 2})
@@ -1387,13 +1387,13 @@ class ScriptCases(unittest.TestCase):
         self.assertEqual(main([{"v": {"id": 7}}, {"v": 5}, {"w": 1}], "v.id"), {"7": {"v": {"id": 7}}, "None": {"w": 1}})
 
     def test_a_loop_record_holds_the_item_and_the_answer_of_each_id_in_order_and_null_for_a_step_that_did_not_run(self):
-        record = self.loop_record.main("v", {"id": 1}, ["a", "b"], {"a": 5, "z": 9})
+        record = sent(self.loop_record.main, 1, 3)("v", {"id": 1}, ["a", "b"], {"a": 5, "z": 9})
         self.assertEqual(record, {"v": {"id": 1}, "a": 5, "b": None})
         self.assertEqual(list(record), ["v", "a", "b"])
-        self.assertEqual(self.loop_record.main("v", 1, ["a"]), {"v": 1, "a": None})
+        self.assertEqual(sent(self.loop_record.main, 1, 3)("v", 1, ["a"]), {"v": 1, "a": None})
 
     def test_decide_input_takes_the_check_of_the_last_call_and_the_rest_of_the_last_round(self):
-        main = self.decide_input.main
+        main = sent(self.decide_input.main, 0)
         with self.assertRaisesRegex(RuntimeError, "made no round"):
             main([])
         called = {"came_in": True, "checked": True, "resume_check": {"resume": False}, "resume_url": "u1"}
@@ -1410,7 +1410,7 @@ class ScriptCases(unittest.TestCase):
         self.assertFalse(main([dict(woke, deadline_passed="yes")])["body"]["wait_ran_out"])
 
     def test_wait_end_resumes_on_a_check_that_says_resume_and_gives_the_authorization_of_the_token(self):
-        main = self.wait_end.main
+        main = sent(self.wait_end.main, 0, 1, 2, 3, 4)
         end = main({"token": "aaa.bbb.ccc"}, self.GOOD, ["r"], "u", "2999-01-01T00:00:00Z")
         self.assertEqual(end, {"resumed": True, "answered": True, "came_in": True, "checked": True, "resume_check": self.GOOD["output"],
                                "jwt_payload": {"sub": "x"}, "authorization": "Bearer aaa.bbb.ccc", "requests": ["r"],
@@ -1422,7 +1422,7 @@ class ScriptCases(unittest.TestCase):
         self.assertFalse(main({}, {"output": {"resume": "true"}}, [], None, None)["resumed"])
 
     def test_wait_end_names_a_check_that_gave_no_answer_and_reads_the_status_from_the_output_then_the_check(self):
-        main = self.wait_end.main
+        main = sent(self.wait_end.main, 0, 1, 2, 3, 4)
         for check, reasons, status in [({"error": "boom"}, ["boom"], "error"), ("none", ["approval-check-resume gave no answer"], "error"),
                                        ({"status": "empty"}, ["approval-check-resume gave no answer"], "empty"),
                                        ({"status": "error", "output": {"status": "ok"}}, ["approval-check-resume gave no answer"], "ok"),
@@ -1433,7 +1433,7 @@ class ScriptCases(unittest.TestCase):
         self.assertIsNone(main({}, {"error": "boom"}, [], None, None)["resume_check"])
 
     def test_wait_end_reads_a_token_of_three_parts_from_a_body_or_the_text_of_one_and_refuses_any_other_body(self):
-        main = self.wait_end.main
+        main = sent(self.wait_end.main, 0, 1, 2, 3, 4)
         for body, answered in [({"token": "aaa.bbb.ccc"}, True), ('{"token": "aaa.bbb.ccc"}', True), ({"token": "aaa.bbb"}, False),
                                ({"token": "aaa.bbb.ccc.ddd"}, False), ({"token": 12}, False), ({"token": "a b.c.d"}, False),
                                ("not json", False), (["aaa.bbb.ccc"], False), (None, False)]:
@@ -1443,7 +1443,7 @@ class ScriptCases(unittest.TestCase):
         self.assertIs(main("[" * 200000, {}, [], None, None)["answered"], False)
 
     def test_wait_end_tells_a_failed_call_from_an_answer_and_a_passed_wait_until_from_one_to_come(self):
-        main = self.wait_end.main
+        main = sent(self.wait_end.main, 0, 1, 2, 3, 4)
         for body, came in [({"error": {"message": "x"}}, False), ({"error": "text"}, True), ({}, True), ("{}", True)]:
             with self.subTest(body=body):
                 self.assertIs(main(body, {}, [], None, None)["came_in"], came)
@@ -1463,18 +1463,18 @@ class ScriptCases(unittest.TestCase):
         for name, second, want in (("not sent for the limit of the flow", not_sent, CHECK_REFUSED["output"]),
                                    ("refused by the runner with a 413", RUNNER_413, CHECK_REFUSED["output"]),
                                    ("a check with no answer", NO_ANSWER, None)):
-            rounds = [wait_end.main(SIGNED, CHECK_REFUSED, ["r"], "u1", later), wait_end.main(SIGNED, second, ["r"], "u2", later),
-                      wait_end.main(CANCEL, CHECK_REFUSED, ["r"], "u3", past)]
-            got = decide_input.main(rounds)["body"]
+            rounds = [sent(wait_end.main, 0, 1, 2, 3, 4)(SIGNED, CHECK_REFUSED, ["r"], "u1", later), sent(wait_end.main, 0, 1, 2, 3, 4)(SIGNED, second, ["r"], "u2", later),
+                      sent(wait_end.main, 0, 1, 2, 3, 4)(CANCEL, CHECK_REFUSED, ["r"], "u3", past)]
+            got = sent(decide_input.main, 0)(rounds)["body"]
             if (got["resume_check"], got["jwt_payload"], got["authorization"], got["wait_ran_out"]) != (want, None, None, True):
                 problems.append(f"{name}: decide gets {got}")
         return problems
 
     def test_decide_input_keeps_the_check_before_an_answer_refused_for_its_size_and_null_after_a_check_with_no_answer(self):
         self.assertEqual(self.size_problems(self.wait_end, self.decide_input), [])
-        self.assertIs(self.wait_end.main(SIGNED, RUNNER_413, [], None, None)["checked"], False)
-        self.assertIs(self.wait_end.main(SIGNED, NO_ANSWER, [], None, None)["checked"], True)
-        self.assertIs(self.wait_end.main(SIGNED, "none", [], None, None)["checked"], True)
+        self.assertIs(sent(self.wait_end.main, 0, 1, 2, 3, 4)(SIGNED, RUNNER_413, [], None, None)["checked"], False)
+        self.assertIs(sent(self.wait_end.main, 0, 1, 2, 3, 4)(SIGNED, NO_ANSWER, [], None, None)["checked"], True)
+        self.assertIs(sent(self.wait_end.main, 0, 1, 2, 3, 4)(SIGNED, "none", [], None, None)["checked"], True)
 
     def test_plant_each_defect_of_the_size_rule_fails_a_size_case(self):
         for name, file, old, new in SIZE_PLANTS:
