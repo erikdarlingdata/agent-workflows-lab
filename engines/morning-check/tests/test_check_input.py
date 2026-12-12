@@ -25,7 +25,7 @@ CHECK = cb.MC.parents[1] / "components" / "number-check" / "check.py"
 # Every name that check_input.COLLECTED_TEXT_KEY lists (round 1 of PR 501: 15 of them were the end of no key of any case).
 TEXT_KEY_NAMES = ["text", "sql", "statement", "batch", "command", "query", "xml", "plan", "message", "note", "notes", "error",
                   "hint", "detail", "reason", "description", "application", "app", "program", "host", "hostname", "login",
-                  "user", "username", "name", "database", "transaction_name", "input_buffer", "path", "mount_point"]
+                  "user", "username", "name", "database", "transaction_name", "input_buffer", "path", "mount_point", "host_object"]
 
 
 class Cases(unittest.TestCase):
@@ -950,7 +950,9 @@ class SupportOfMeasuredData(unittest.TestCase):
         # `longest_pending_requests_file_path` and `volume_mount_point`. Each is a name that a person chose.
         for key, name in (("host", "Web 4711 a"), ("blocked_client_app", "Loader 4711"),
                           ("blocking_client_app", "Loader 4711"), ("longest_pending_requests_file_path", "D:/Data 4711/log.ldf"),
-                          ("volume_mount_point", "E:/Vol 4711/")):
+                          ("volume_mount_point", "E:/Vol 4711/"),
+                          # The follow-up of PR 363: `host_object` is the procedure that hosts a statement (get_top_queries_by_cpu, get_query_trend).
+                          ("host_object", "dbo.usp_Load4711")):
             with self.subTest(key=key):
                 result = {"reports_returned": 2, "reports": [{key: name}]}
                 quoted = self.doc(result, summary=f"There were 2 blocked process reports on {name}.")

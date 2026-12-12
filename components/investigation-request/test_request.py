@@ -30,9 +30,9 @@ REQUEST = os.path.join(HERE, "request.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass, so the count
 # is checked too.
-MIN_CASES = 67
+MIN_CASES = 68
 
-PLANTED_DEFECTS = 52
+PLANTED_DEFECTS = 54
 
 LIMIT = 8192  # the default of the contract, written here so that a change of the default fails a check
 
@@ -494,7 +494,7 @@ def label_kind_without_strip(key):
     if not isinstance(key, str):
         return None
     label = key.lower()
-    return "figure" if label in request.FIGURE_LABELS else "name" if label in request.NAME_LABELS else None
+    return "figure" if label in request.FIGURE_LABELS else "bar" if label in request.BAR_LABELS else "name" if label in request.NAME_LABELS else None
 
 
 def checked_page_without_the_guard(page):
@@ -552,6 +552,8 @@ DEFECTS = [
     ("the strings under the context of an alert are data for the number check", "checked_page", lambda page: page),
     ("no figure of the context of an alert is data", "FIGURE_LABELS", frozenset()),
     ("a figure label keeps any string", "FIGURE_VALUE", re.compile(r"(?s).*")),
+    ("the single-snapshot bar is null", "BAR_LABELS", frozenset()),
+    ("the single-snapshot bar keeps any string", "BAR_VALUE", re.compile(r"(?s).*")),
     ("the name labels of the context of an alert are null and not listed as names", "NAME_LABELS", frozenset()),
     ("a label is read with the spaces around it", "label_kind", label_kind_without_strip),
     ("a context that is a string is kept", "without_strings", without_strings_keeping_a_bare_string),

@@ -87,8 +87,12 @@ def evidence_line(item):
 COLLECTED_TEXT_KEY = re.compile(
     r"(?:^|_)(?:(?:text|sql|statement|batch|command|query|xml|plan|message|note|error|detail|reason|description"
     r"|application|app|program|host|hostname|login|user|username|name|database|transaction_name|input_buffer"
-    r"|path|mount_point)s?|hint)(?:_name)?\Z"
+    r"|path|mount_point|host_object)s?|hint)(?:_name)?\Z"
 )
+# `host_object` is the name of the procedure or function that hosts a statement: `get_top_queries_by_cpu` writes it on each row
+# (`Lite/Mcp/McpQueryTools.cs` line 224) and `get_query_trend` writes it beside `host_object_note` (same file, line 2744). The name
+# is chosen by whoever creates the procedure, and no other key of the tools of Lite ends in `_object` (the `hand_object` of
+# `McpQueryTagTools.cs` lines 748 and 1337 is a value, never a key). `host_object_note` was already text (`note`).
 # `path` and `mount_point` are names Lite writes under keys that end in no `name` (round 2 of PR 363): `longest_pending_requests_file_path`
 # is a path (McpHealthParserTools.cs) and `volume_mount_point` a mount point (McpServerInfoTools.cs). `host` and `app` were already
 # collected text, and `blocked_client_app`, `blocking_client_app` (McpBlockingTools.cs) and `host` (McpServerRegistryTools.cs) are names too.
@@ -139,7 +143,7 @@ def _without_key_lock_hash(text):
 
 # The key of a name, which is the end of a key that is a collected text (`database_name`, `object_names`, `login_name`,
 # `database`, `databases`).
-NAME_KEY = re.compile(r"(?:names?|databases?|(?:^|_)(?:hosts?|apps?|paths?|mount_points?))\Z")
+NAME_KEY = re.compile(r"(?:names?|databases?|(?:^|_)(?:hosts?|host_objects?|apps?|paths?|mount_points?))\Z")
 # The longest dropped name that is handed to the number check. A name of SQL Server is at most 128 characters.
 MAX_NAME_LENGTH = 256
 

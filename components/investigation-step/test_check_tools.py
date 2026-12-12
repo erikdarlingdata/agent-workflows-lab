@@ -471,6 +471,22 @@ class CheckInput(unittest.TestCase):
                     self.assertEqual(len(check_tools.check_input(self.finding(window_end=bad))), 1)
 
 
+    def test_a_dot_that_is_not_the_fraction_of_the_seconds_field_is_refused(self):
+        # Follow-up of PR 363: the rewrite of the fraction took the first dot and digits anywhere, so Python 3.11 and later read
+        # `T06.5:00:00Z` (a fraction of the hour) and `.5.5Z` as times. Lite writes the fraction only after `HH:MM:SS`. The shapes
+        # below are no time on any Python: the last one ends in an Arabic-Indic digit, which `int` reads and `[0-9]` does not.
+        for bad in ("2026-01-15T06.5:00:00Z", "2026-01-15T06:00.5:00Z", "2026-01-15T06:00:00.5.5Z", "2026-01-15T06:00:00.5" + chr(0x663) + "Z",
+                    "2026-01-15T06:00:00.5Z.5", "2026-01-15T06.5:00:00.5Z"):
+            with self.subTest(bad=bad):
+                self.assertEqual(len(check_tools.check_input(self.finding(window_end=bad))), 1)
+
+    def test_a_fraction_of_the_seconds_field_is_still_read_with_each_offset_lite_writes(self):
+        for end in ("2026-01-15T06:00:00.1234567Z", "2026-01-15T06:00:00.5Z", "2026-01-15T07:00:00.1234567+01:00",
+                    "2026-01-15T01:00:00.12-05:00", "2026-01-15T06:00:00Z"):
+            with self.subTest(end=end):
+                self.assertEqual(check_tools.check_input(self.finding(window_end=end)), [])
+
+
 class CheckEcho(unittest.TestCase):
     def test_same_scope_passes(self):
         self.assertEqual(check_tools.check_echo(GOOD_OUTPUT, GOOD_INPUT), [])
