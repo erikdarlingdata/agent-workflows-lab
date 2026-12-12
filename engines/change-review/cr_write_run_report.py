@@ -19,9 +19,16 @@ The input of a file's flow (#147 part 9a) is the other form, {run_key, as_of, pl
                   each {set, claim, ..., write_note}, where `set` is an item of the plan's sets ({server, set}) and each other key is
                   the whole answer of that step, or null when it did not run. The word of a set is the claim's outcome when the
                   claim did not go on, else the note step's outcome when it ran (step_failed when it gave no output), else
+                  read_failed when the sample reads stopped the set for a later run, else
                   step_failed (a stop between the claim and the note step ended the set).
 The sets of the report are the worked sets in the order of the loop, then the too_recent sets of the plan. A body with keys of both
 forms is not valid.
+
+The hours that no run read: the report keeps the end of the window of every run (`as_of`), so the step finds the latest `as_of` of another
+report in the folder that is earlier than this run's. A run reads `window_hours` of config.json back from its `as_of`. When the earlier
+`as_of` is before the start of this run's window, the hours between the two were read by no run, and the report names them as
+`unread` {from, to, minutes} (the gap in whole minutes, rounded up; null when there is no gap, or no earlier report: a first run has nothing to compare with). The report
+only names the hours: the window is not widened and nothing reads them later.
 
 The report is reports/change-review-runs/<run_key>.md and .json (the run key written as %XX for any other character). Both are written
 under temporary names and moved with os.replace, so a crash leaves no half file under the final name. A run that is written again with
@@ -35,8 +42,10 @@ Output: status, lite_status, continue, outcome, run_key, written, reasons, and `
     error         a file could not be written. Outcome write_failed, continue false.
 """
 import json
+import math
 import os
 import sys
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -59,7 +68,8 @@ def set_word(record):
     if isinstance(written, dict):
         outcome = cr.output_of(written).get("outcome")
         return outcome if isinstance(outcome, str) and outcome else "step_failed"
-    return "step_failed"
+    stopped = cr.output_of(record.get("reads")).get("outcome")
+    return stopped if stopped == "read_failed" else "step_failed"
 
 
 def from_plan(doc):
@@ -110,9 +120,33 @@ def read_items(doc):
     return out
 
 
-def markdown(run_key, as_of, outcome, items):
+def unread_hours(folder, own_file, as_of, window_hours):
+    """{from, to, minutes} for the time between the end of the window of the latest earlier run report and the start of this run's window,
+    or None when there is no earlier report or no gap. A file that cannot be read as a report with an `as_of` is not a report."""
+    this = mc.parse_time(as_of, require_offset=True)
+    latest = None
+    for path in folder.glob("*.json") if folder.is_dir() else ():
+        if path == own_file:
+            continue
+        try:
+            before = mc.parse_time(json.loads(path.read_text(encoding="utf-8"))["as_of"], require_offset=True)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):  # a file of JSON nested past the parser's depth is no report either
+            continue
+        if before < this and (latest is None or before > latest):
+            latest = before
+    start = this - timedelta(hours=window_hours)
+    if latest is None or latest >= start:
+        return None
+    # One rule for the length: whole minutes, rounded up, so a gap of 1 second is 1 minute and never 0 hours.
+    return {"from": mc.iso_z(latest), "to": mc.iso_z(start), "minutes": math.ceil((start - latest).total_seconds() / 60)}
+
+
+def markdown(run_key, as_of, outcome, items, unread=None):
     lines = [f"# Change review run {mc.shown(run_key)}", "", f"- Window ends: {mc.shown(as_of)}",
-             f"- Stopped before any set: {mc.shown(outcome) if outcome else 'no'}", "", "## Servers", ""]
+             f"- Stopped before any set: {mc.shown(outcome) if outcome else 'no'}"]
+    if unread:
+        lines.append(f"- No run read {unread['minutes']} minutes, from {unread['from']} to {unread['to']}")
+    lines += ["", "## Servers", ""]
     lines += [f"- {mc.shown(s['server'])}: {mc.shown(s['outcome'])}" for s in items["servers"]] or ["- none"]
     lines += ["", "## Sets", ""]
     lines += [f"- {mc.shown(s['server'])} {mc.shown(s['change_key'])} ({mc.shown(s['state'])}): {mc.shown(s['outcome'])}"
@@ -151,8 +185,10 @@ def run(doc, config, report_dir=None):
         return cr.bad_input(str(e))
     folder = cr.RUN_REPORT_DIR if report_dir is None else Path(report_dir)
     final = {kind: folder / f"{quote(run_key, safe='')}.{kind}" for kind in ("md", "json")}
-    texts = {"md": markdown(run_key, as_of, outcome, items),
-             "json": json.dumps({"run_key": run_key, "as_of": as_of, "outcome": outcome, **items}, indent=2, ensure_ascii=True) + "\n"}
+    unread = unread_hours(folder, final["json"], as_of, config["window_hours"])
+    texts = {"md": markdown(run_key, as_of, outcome, items, unread),
+             "json": json.dumps({"run_key": run_key, "as_of": as_of, "outcome": outcome, "unread": unread, **items}, indent=2,
+                                ensure_ascii=True) + "\n"}
     made = []
     try:
         folder.mkdir(parents=True, exist_ok=True)

@@ -920,7 +920,13 @@ def main(argv=None):
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     # The checker's own reader, so a file it accepts (a BOM, or UTF-16 from a PowerShell 5 redirect) is read here too
-    doc = json.loads(check_workflow.decode(Path(args.file).read_bytes()))
+    try:
+        data = Path(args.file).read_bytes()
+    except OSError as e:
+        # a file that is not there, a folder or a file the account may not read: one line, not a traceback
+        print(f"{args.file}: not read: {e.strerror or type(e).__name__}", file=sys.stderr)
+        return 1
+    doc = json.loads(check_workflow.decode(data))
     Path(args.out).write_bytes(render(generate(doc)))
     return 0
 

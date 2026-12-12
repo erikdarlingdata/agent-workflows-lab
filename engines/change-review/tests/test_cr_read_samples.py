@@ -3,12 +3,17 @@
     python -B engines/change-review/tests/test_cr_read_samples.py
 """
 import json
+import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import crcase as cc
 
 import cr_read_samples  # noqa: E402
+
+sys.path.insert(0, str(cc.cr.ROOT / "components" / "change-candidates"))
+import change_candidates  # noqa: E402
 
 STATS = cc.wait_stats(("SOS_SCHEDULER_YIELD", 500), ("CXPACKET", 900), ("PAGEIOLATCH_SH", 700), ("LCK_M_S", 100), ("ASYNC_NETWORK_IO", 300))
 TOP = ["CXPACKET", "PAGEIOLATCH_SH", "SOS_SCHEDULER_YIELD"]
@@ -65,16 +70,66 @@ class TheReads(unittest.TestCase):
                 self.assertEqual((out["status"], out["continue"]), ("ok", True))
                 self.assertTrue(any("start time is not known" in r for r in out["reasons"]), out["reasons"])
 
-    def test_a_failed_properties_read_is_null_and_unavailable_and_still_goes_on(self):
+    def test_a_failed_properties_read_is_null_and_unavailable_and_still_goes_on_because_a_later_run_would_judge_the_restart_the_same_way(self):
         out = read(cc.FakeLite(ANSWERS, raises=("get_server_properties",)))
         self.assertEqual((out["status"], out["continue"], out["server_start"]), ("unavailable", True, None))
 
-    def test_a_failed_read_is_an_error_envelope_for_change_samples(self):
-        out = read(cc.FakeLite(ANSWERS, raises=("get_query_store_duration_trend", "get_wait_stats")))
-        self.assertEqual((out["status"], out["continue"]), ("unavailable", True))
-        self.assertEqual(out["answers"]["query_store_duration_trend"]["status"], "error")
-        self.assertEqual(out["answers"]["wait_stats"]["status"], "error")
-        self.assertEqual(out["answers"]["wait_trend"], {})
+    def test_a_failed_read_while_the_set_is_still_ready_stops_it_before_any_note_or_model_call_so_the_next_run_reads_again(self):
+        for failed in (("get_query_store_duration_trend",), ("get_wait_stats",), ("get_collector_schedules",), ("get_query_store_duration_trend", "get_server_properties")):
+            with self.subTest(failed=failed):
+                out = read(cc.FakeLite(ANSWERS, raises=failed))
+                self.assertEqual((out["status"], out["continue"], out["outcome"]), ("unavailable", False, "read_failed"))
+                self.assertTrue(any("failed and a later run can read" in r and "no note is written now" in r for r in out["reasons"]), out["reasons"])
+
+    def test_a_failed_read_stops_the_set_at_every_time_it_is_ready_the_step_guesses_no_next_run(self):
+        # The change is at 2026-03-09T20:00Z, ready until 2026-03-10T20:00:00Z. Round 1 of the review of PR 365: a step that guessed an hourly
+        # next run wrote its note at 19:30 and, for a late or a missed run, the guess was wrong.
+        for as_of in ("2026-03-10T08:15:00Z", "2026-03-10T18:59:00Z", "2026-03-10T19:30:00Z", "2026-03-10T19:59:59Z", "2026-03-10T20:00:00Z"):
+            with self.subTest(as_of=as_of):
+                out = read(cc.FakeLite(ANSWERS, raises=("get_query_store_duration_trend",)), {**DOC, "as_of": as_of})
+                self.assertEqual((out["status"], out["continue"], out["outcome"]), ("unavailable", False, "read_failed"))
+
+    def test_a_set_whose_reads_keep_failing_gets_its_one_final_note_from_the_first_run_past_its_ready_band_whatever_the_gap_between_runs(self):
+        # Hours after the change at which runs happen: the normal hourly case, a late run, a run missed in the last ready hour, and a gap of
+        # a whole day. Each run is judged as the flow judges it: change-candidates' state of the set, and for a ready set this step.
+        change = datetime(2026, 3, 9, 20, 0, tzinfo=timezone.utc)
+
+        def final_note(hours):
+            for i, h in enumerate(hours):
+                as_of = change + timedelta(hours=h)
+                state, _ = change_candidates.state_of("server_config", [{"previous": change - timedelta(hours=1)}], change, as_of)
+                if state == "too_recent":
+                    continue
+                if state != "ready":
+                    return i, state  # the note path of a set that is not ready: could not check
+                doc = {**DOC, "as_of": as_of.strftime("%Y-%m-%dT%H:%M:%SZ")}
+                if read(cc.FakeLite(ANSWERS, raises=("get_query_store_duration_trend",)), doc)["continue"]:
+                    return i, "read"
+            return None
+
+        for label, hours, expected in (("hourly", (21.5, 22.5, 23.5, 24.5), (3, "too_old")),
+                                       ("a late run", (22, 25), (1, "too_old")),
+                                       ("a run missed in the last ready hour", (22.5, 24.5), (1, "too_old")),
+                                       ("a run at the end of the ready band", (23, 24, 24.5), (2, "too_old")),
+                                       ("a gap of a day", (20, 44), (1, "too_old"))):
+            with self.subTest(label=label):
+                self.assertEqual(final_note(hours), expected)
+
+    def test_a_failed_collection_log_call_is_a_failed_call_and_the_set_stays_open_while_it_is_ready(self):
+        out = read(cc.FakeLite(ANSWERS, raises=("get_collection_log",)))
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("unavailable", False, "read_failed"))
+        self.assertTrue(any("get_collection_log (wait_stats) failed" in r for r in out["reasons"]), out["reasons"])
+        self.assertTrue(any("did not read the log" in r for r in out["reasons"]), out["reasons"])
+
+    def test_a_word_that_lite_answers_for_the_collection_log_is_no_failed_call(self):
+        for word in ("not_collected", "empty"):
+            with self.subTest(word=word):
+                out = read(cc.FakeLite({**ANSWERS, "get_collection_log": {"status": word, "message": "none"}}))
+                self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, None))
+
+    def test_a_collection_log_that_lite_refused_is_a_failed_call(self):
+        out = read(cc.FakeLite({**ANSWERS, "get_collection_log": {"status": "invalid", "message": "no"}}))
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("unavailable", False, "read_failed"))
 
     def test_each_gate_has_its_own_window_logs_and_the_schedules_of_the_sample_collectors(self):
         lite = cc.FakeLite(ANSWERS)
@@ -129,7 +184,7 @@ class Plants(unittest.TestCase):
                 cr_read_samples, "gate_windows", lambda windows: {"baseline": ("2026-03-10T08:00:00Z", 12), "current_confirm": ("2026-03-10T08:00:00Z", 12)}),
              "test_each_gate_has_its_own_window_logs_and_the_schedules_of_the_sample_collectors"),
             ("a failed read ends the step as ok", mock.patch.object(cr_read_samples.cr, "result", lambda status, *a, **f: real_result("ok", *a, **f)),
-             "test_a_failed_read_is_an_error_envelope_for_change_samples"),
+             "test_a_failed_read_stops_the_set_at_every_time_it_is_ready_the_step_guesses_no_next_run"),
         ]
         for description, patch, method in plants:
             with self.subTest(plant=description):

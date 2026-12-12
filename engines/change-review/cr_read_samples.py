@@ -26,8 +26,16 @@ Output: status, lite_status, continue, outcome, server, answers, server_start, g
                    window_hours, collectors, collection_logs, schedules). The as_of is left out, so it is the end of the window and the
                    gate judges the window as it stood at its end.
     ok             every call answered. continue true.
-    unavailable    a call of this step failed (not a word that Lite answered). continue stays true: change-samples and the gate give
-                   the word to the metric or the gate. It is never ok.
+    unavailable    a call of this step failed (not a word that Lite answered). While the set can still be read by a later run,
+                   outcome read_failed and continue false: the set stops here, no model is called and no note is written. The claim
+                   stays begun and the next hourly run takes it over, because the stale limit (1800 s) is shorter than an hour. The
+                   step does not guess when the next run comes. The first run that finds the set past its ready band (too_old) writes
+                   its final note, "could not check", on the path of a set that is not ready (cr_ready, the same note as any too_old
+                   set), whatever the gap between runs. The calls it counts as failed: any read of Lite that raised or did not answer
+                   with an object, except get_server_properties (the verdict judges a restart from the rows alone), and any read of a
+                   collection log that ended with status error or unavailable (a call that raised, a refusal of Lite, or a log that
+                   could not be read whole). A word that Lite answered (empty, not_collected, precondition) is no failed call, and nor
+                   is a gate that judged a log of a window that is over: a later run reads the same log. It is never ok.
     precondition   the input is not valid. Outcome bad_input, continue false.
     error          the client of Lite could not start. Outcome step_failed, continue false.
 """
@@ -46,6 +54,9 @@ import change_samples  # noqa: E402
 TOP_WAIT_TYPES = json.loads(open(change_samples.CONFIG_PATH, encoding="utf-8").read())["top_wait_types"]
 SCHEDULES_TOOL = "get_collector_schedules"
 WINDOW_NAMES = ("baseline", "current", "confirm")
+# The status words of read_collection_log that say the log was not read (a call that failed, a refusal, a log that is not whole). The
+# words that Lite answers (empty, not_collected, precondition) are not here: a later run would read the same answer.
+LOG_NOT_READ = ("error", "unavailable")
 
 
 def read_windows(raw):
@@ -150,12 +161,33 @@ def run(doc, config, call=None, get_token=None, lite_config=None):
                                           log_config, call=injected, get_token=get_token, lite_config=lite_config)
             logs[collector] = got["collection_log"] if isinstance(got.get("collection_log"), dict) else \
                 {"status": "error", "message": "the log of the collector was not read"}
+            if got.get("status") in LOG_NOT_READ:
+                # The same retry path as any other failed call (the gate gets the error envelope, as before).
+                failures.append(f"get_collection_log ({collector})")
+                reasons.append(f"get_collection_log for {collector}, gate {gate}, did not read the log: "
+                               + mc.shown(str(logs[collector].get("message")), 200))
         entries[gate] = {"server": server, "window_end": end_text, "window_hours": window_hours,
                          "collectors": list(config["sample_log_collectors"]), "collection_logs": logs, "schedules": schedules}
+    # A missing start time is not a reason to wait: change-verdict judges a restart from the rows alone (CR12), so the note is as whole as it
+    # will get. Every other call feeds the metrics or the gates, and a note that says "could not check" for a call that a later run can make
+    # again would finish the ledger step for good. No guess is made of when the next run comes: a set that stays unread is found too_old by
+    # the first run past its ready band, and that run writes its final note (a late or a missed run changes nothing).
+    retryable = [name for name in failures if name != "get_server_properties"]
+    if retryable:
+        return retry_later(server, retryable, reasons)
     word = "unavailable" if failures else "ok"
     return cr.result(word, True, None, server=server,
                      answers={"wait_stats": wait_stats, "wait_trend": waits, "query_store_duration_trend": query_store},
                      server_start=start, gate_entries=entries, reasons=reasons or [f"read the samples of {server}"])
+
+
+def retry_later(server, failures, reasons):
+    """A set whose read failed while a later run can still read it: no note and no model call. The claim stays begun, and the next run
+    takes it over once the stale limit has passed. A note written now would finish the ledger step, and every later run would answer
+    already_noted."""
+    names = ", ".join(sorted(set(failures)))
+    return cr.result("unavailable", False, "read_failed", server=server,
+                     reasons=reasons + [f"{names} failed and a later run can read {server} again, so no note is written now"])
 
 
 if __name__ == "__main__":
