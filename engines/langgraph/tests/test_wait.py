@@ -240,6 +240,20 @@ def start_listener(d, port, thread, base, lport):
     return p
 
 
+LISTENER_TAIL = 200  # characters: how much of a listener's stdout and of its stderr a FLAG line shows
+
+
+def listener_tail(d, thread):
+    """The tail of the stdout and of the stderr of a listener started by start_listener, for a FLAG line. A listener that
+    stops before it binds says why in one `stopped` line on stdout, so a line that shows only the stderr names no cause."""
+    def tail(suffix):
+        try:
+            return (d / f"listen-{thread}.{suffix}").read_text(encoding="utf-8", errors="replace")[-LISTENER_TAIL:]
+        except OSError as e:
+            return f"unread: {type(e).__name__}"
+    return f"listener_out={tail('out')!r} listener_err={tail('err')!r}"
+
+
 def listen_logs_closed(d, port, base, results):
     """listen-logs-closed: start_listener leaves no log open when Popen raises, when the listener exits at once and
     when the open of the second log raises. A stand-in Popen takes the place of the listener, and this file's `open`
@@ -1035,7 +1049,7 @@ def token_night(d, port, thread, used, listeners, posts):
     printed = (d / f"listen-{thread}.out").read_text() + (d / f"listen-{thread}.err").read_text()
     shown = any(v in printed or v.split(".")[2] in printed for v in tokens.values())
     return {"rc": rc, "next": st.get("next"), "seen": seen, "exit": rc_l, "end": fin.get("next"), "shown": shown,
-            "err": err[-120:]}
+            "err": err[-120:], "listener": listener_tail(d, thread)}
 
 
 def token_flag(results, name, night, want):
@@ -1046,7 +1060,7 @@ def token_flag(results, name, night, want):
           and night["end"] == [] and not night["shown"])
     results[name] = ok
     print(f"FLAG {name} {'PASS' if ok else 'FAIL'}: rc={night['rc']} next={night['next']} exit={night['exit']} "
-          f"end={night['end']} token_printed={night['shown']} err={night['err']!r}")
+          f"end={night['end']} token_printed={night['shown']} err={night['err']!r} {night['listener']}")
     for s in night["seen"]:
         print(f"  {name} post: status={s['status']} steps={s['steps']} resume={s['resume']} reason={s['reason']!r} "
               f"decide_token={s['decide_token']} approved={s['approved']}")
@@ -1108,7 +1122,8 @@ def held_answer(d, proxy, thread, release, *args):
 
 def listener_end(d, thread):
     """next (the listener's last line) and ran_out (the night's checkpoint), for a flag line only."""
-    return f"next={last_json(d / f'listen-{thread}.out').get('next')} ran_out={stored_ran_out(d, thread)}"
+    return (f"next={last_json(d / f'listen-{thread}.out').get('next')} ran_out={stored_ran_out(d, thread)} "
+            f"{listener_tail(d, thread)}")
 
 
 def main():
@@ -1306,8 +1321,7 @@ def main():
         results["listen-end"] = refused_ok and rc_lb == 0 and good_b and fin_b.get("next") == [] and early_b
         status, clock = judge(log, results, unjudged, "listen-end", wake_gap(proxy, "listenend"))
         print(f"FLAG listen-end {status}: {clock} refused={refused_b} keeps_listening={refused_ok} "
-              f"exit={rc_lb} {listener_end(d, 'listenend')} {why_b} {when_b} "
-              f"err={(d / 'listen-listenend.err').read_text()[-160:]!r}")
+              f"exit={rc_lb} {listener_end(d, 'listenend')} {why_b} {when_b}")
 
         # 5. wait-end: after the end, a refused token goes to decide as no token. The engine read the end EXPIRED_LAG
         # seconds after it (the proxy held the check's answer until the wall clock read then; hold-clock-step: a step
@@ -1495,10 +1509,10 @@ def main():
         no_token = signed not in printed and signed.split(".")[2] not in printed
         results["listen"] = (rc_c == 0 and probes_ok and refused_c == 403 and after_refused == [CHECK] and alive and ended
                              and no_token and loopback is not False)
-        print(f"FLAG listen {'PASS' if results['listen'] else 'FAIL'}: probes={probes} probe_steps={probe_steps} "
+        print(f"FLAG listen {'PASS' if results['listen'] else 'FAIL'}: run_rc={rc_c} probes={probes} probe_steps={probe_steps} "
               f"refused={refused_c} steps={after_refused} kept_listening={alive} signed={good_c} exit={rc_lc} "
               f"steps={t.steps_of(after_signed)} next={fin_c.get('next')} token_printed={not no_token} "
-              f"loopback_only={loopback} err={(err_c + (d / 'listen-listen.err').read_text())[-160:]!r}")
+              f"loopback_only={loopback} err={err_c[-160:]!r} {listener_tail(d, 'listen')}")
     finally:
         log.stop.set()
         for p in listeners:
