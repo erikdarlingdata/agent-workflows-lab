@@ -48,7 +48,7 @@ class TheRunReport(unittest.TestCase):
     def test_a_run_that_stopped_before_any_set_says_so(self):
         out = self.write({**DOC, "outcome": "no_server", "servers": [], "sets": [], "skipped": []})
         self.assertEqual(out["status"], "ok")
-        self.assertIn("Stopped before any set: no_server", (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8"))
+        self.assertIn("Stopped before any set: `no_server`", (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8"))
 
     def test_a_second_write_of_the_same_run_replaces_the_report(self):
         self.write()
@@ -137,7 +137,9 @@ class TheRunReport(unittest.TestCase):
     def test_hidden_characters_of_a_name_are_written_as_escapes_in_the_text(self):
         out = self.write({**DOC, "servers": [{"server": "lab\x1b[31m", "outcome": "noted"}]})
         self.assertEqual(out["status"], "ok")
-        self.assertNotIn("\x1b", (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8"))
+        text = (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8")
+        self.assertNotIn("\x1b", text)
+        self.assertIn("`lab\\u001b[31m`", text)  # the escape stays readable: the code span would blank the character and lose which one it was
 
     def test_text_of_the_run_is_shown_as_text_and_never_renders_as_markdown(self):
         """A server name with a line feed and Markdown in it, and the same in a state, an outcome and a reason, stays on its own line in a
@@ -260,7 +262,7 @@ class ThePlanForm(unittest.TestCase):
                 "outcomes": [], "list_outcome": "no_server"}
         out = self.write(plan_doc(None, plan) | {"sets": None})
         self.assertEqual((out["status"], out["outcomes"]), ("ok", []))
-        self.assertIn("Stopped before any set: no_server", (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8"))
+        self.assertIn("Stopped before any set: `no_server`", (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8"))
 
     def test_a_body_of_both_forms_is_refused(self):
         for key, value in (("servers", []), ("outcome", None), ("skipped", [])):
