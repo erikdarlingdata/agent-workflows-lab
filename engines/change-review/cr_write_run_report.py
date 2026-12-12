@@ -19,7 +19,7 @@ The input of a file's flow (#147 part 9a) is the other form, {run_key, as_of, pl
                   each {set, claim, ..., write_note}, where `set` is an item of the plan's sets ({server, set}) and each other key is
                   the whole answer of that step, or null when it did not run. The word of a set is the claim's outcome when the
                   claim did not go on, else the note step's outcome when it ran (step_failed when it gave no output), else
-                  read_failed or ledger_failed when the sample reads stopped the set for a later run with that word, else
+                  read_failed when the sample reads stopped the set for a later run, else
                   step_failed (a stop between the claim and the note step ended the set).
 The sets of the report are the worked sets in the order of the loop, then the too_recent sets of the plan. A body with keys of both
 forms is not valid.
@@ -68,7 +68,7 @@ def set_word(record):
         outcome = cr.output_of(written).get("outcome")
         return outcome if isinstance(outcome, str) and outcome else "step_failed"
     stopped = cr.output_of(record.get("reads")).get("outcome")
-    return stopped if stopped in ("read_failed", "ledger_failed") else "step_failed"
+    return stopped if stopped == "read_failed" else "step_failed"
 
 
 def from_plan(doc):

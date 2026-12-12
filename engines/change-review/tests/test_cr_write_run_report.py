@@ -209,10 +209,7 @@ class ThePlanForm(unittest.TestCase):
                 ("a stop before the note step", record(item, write_note="not run", reads=runner(None)), "step_failed"),
                 ("the sample reads stopped the set for a later run",
                  record(item, write_note="not run", reads=runner({"status": "unavailable", "continue": False, "outcome": "read_failed"})),
-                 "read_failed"),
-                ("the sample reads could not end the claim",
-                 record(item, write_note="not run", reads=runner({"status": "error", "continue": False, "outcome": "ledger_failed"})),
-                 "ledger_failed")):
+                 "read_failed")):
             with self.subTest(case=label):
                 out = self.write(plan_doc([rec], {**PLAN_OUT, "too_recent": [], "outcomes": []}))
                 self.assertEqual(out["outcomes"], [word])

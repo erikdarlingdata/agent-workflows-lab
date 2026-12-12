@@ -2152,7 +2152,7 @@
         "url": "http://host.docker.internal:5199/steps/change-review-read-samples",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"windows\": $('sets, loop').item.json.value?.set?.windows, \"ledger_run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"attempts\": (() => { try { return $('claim').item.json; } catch (e) { return null; } })()?.output?.attempts, \"change_key\": $('sets, loop').item.json.value?.set?.change_key }) }}",
+        "jsonBody": "={{ JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"windows\": $('sets, loop').item.json.value?.set?.windows }) }}",
         "options": {
           "timeout": 630000,
           "response": {
@@ -2192,7 +2192,7 @@
           "conditions": [
             {
               "id": "30f8fbf7-8fbd-5ed4-98f0-e864f655fa31",
-              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"windows\": $('sets, loop').item.json.value?.set?.windows, \"ledger_run_key\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.ledger_run_key, \"attempts\": (() => { try { return $('claim').item.json; } catch (e) { return null; } })()?.output?.attempts, \"change_key\": $('sets, loop').item.json.value?.set?.change_key }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
+              "leftValue": "={{ (() => { const text = JSON.stringify({ \"server\": $('sets, loop').item.json.value?.server, \"as_of\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.as_of, \"window_hours\": (() => { try { return $('window').first().json; } catch (e) { return null; } })()?.output?.window_hours, \"windows\": $('sets, loop').item.json.value?.set?.windows }); let bytes = 0; for (let i = 0; i < text.length; i++) { const code = text.charCodeAt(i); bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 55296 || code > 57343 ? 3 : 2; } return bytes; })() <= 6000000 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",

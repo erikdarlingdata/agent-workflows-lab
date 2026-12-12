@@ -321,7 +321,7 @@ def sample_read_fails_then_is_read_again(plants=()):
     ledger = d.LedgerStub()
     with tempfile.TemporaryDirectory() as reports:
         first = d.play(SAMPLE_READ_FAILS, plants, ledger, reports=reports)
-        ledger.advance(3600)
+        ledger.advance(3600)  # past the 1800 s stale limit: the claim that the failed run left begun is taken over
         second = d.play(NOTED, plants, ledger, reports=reports)
     return ledger, first, second
 
@@ -334,8 +334,7 @@ def scenario_a_failed_read_is_tried_again_while_the_set_is_ready(plants=()):
     expect(problems, not set(names(first)) & ({"change-samples", "change-verdict", "change-note", "change-review-write-note"} | set(AGENT_STEPS)),
            f"the failed run went on: {names(first)}")
     expect(problems, not first["notes"], "a note was written for a set whose read failed")
-    expect(problems, ledger_calls(first) == ["start_run", "begin_step", "finish_step", "finish_run"], f"ledger {ledger_calls(first)}")
-    expect(problems, [c["call"]["step_status"] for c in first["ledger"] if c["call"]["call"] == "finish_step"] == ["failed"], "finish_step")
+    expect(problems, ledger_calls(first) == ["start_run", "begin_step", "finish_run"], f"ledger {ledger_calls(first)}")
     expect(problems, (first["outcome"], first["run_status"]) == ("read_failed", "failed"), f"end {first['outcome']} {first['run_status']}")
     expect(problems, (second["outcome"], second["run_status"]) == ("noted", "succeeded"), f"second {second['outcome']} {second['run_status']}")
     expect(problems, len(second["notes"]) == 2, "the next run wrote no note")
