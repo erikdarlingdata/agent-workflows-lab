@@ -610,7 +610,7 @@ def workflow_problems(text):
     # The install of the packages (#381) comes before the passes, and reads its file from tools/timed_files.py.
     if "      - run: python tools/timed_files.py install\n" not in repeat:
         problems.append("repeat does not install the packages of the timed cases")
-    elif repeat.index("timed_files.py install") > repeat.index("timed_files.py run"):
+    elif "timed_files.py run" in repeat and repeat.index("timed_files.py install") > repeat.index("timed_files.py run"):
         problems.append("repeat installs the packages after its passes")
     if "    needs: repeat\n" not in gate:
         problems.append("repeat-ok does not need repeat")
