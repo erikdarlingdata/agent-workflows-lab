@@ -2454,6 +2454,49 @@ def t_sql_step_script():
     return "\n".join(body) + "\n"
 
 
+def is_sql_test_file(path):
+    """A tracked .sql file that is a test and not an install script or test data: its name is test, starts with test- or test_, or
+    ends with -test or _test, and no folder of its path is test-data."""
+    parts = path.split("/")
+    if not path.endswith(".sql") or "test-data" in parts[:-1]:
+        return False
+    stem = parts[-1][:-len(".sql")]
+    return stem == "test" or stem.startswith(("test-", "test_")) or stem.endswith(("-test", "_test"))
+
+
+def sql_test_file_problems(tracked, script):
+    """The tracked SQL test files that the step does not run, and the files the step runs that are not tracked SQL test files.
+    A component added with a test.sql that nobody added to the step would otherwise pass CI with a test that never ran."""
+    listed = sorted(path for path in tracked if is_sql_test_file(path))
+    run = sorted(re.findall(r"^\s*run_sql_file (\S+) ", script, re.MULTILINE))
+    return [f"{path} is a tracked SQL test file and the step does not run it" for path in listed if path not in run] + [
+        f"the step runs {path}, which is not a tracked SQL test file" for path in run if path not in listed]
+
+
+def case_every_tracked_sql_test_file_is_run_by_the_t_sql_step(m):
+    """Lists the tracked .sql files of the checkout (git ls-files, test-data folders left out) and compares the tests among them
+    with the files the step runs, so a new test.sql that the step does not name fails here and not as a green run that skipped it.
+    The comparison itself is run on small lists as well: a new test file is reported, and an install script, a file under test-data
+    and a file the step runs that is not tracked are each judged the right way."""
+    done = subprocess.run(["git", "ls-files", "-z", "--", "*.sql"], cwd=TREE, capture_output=True, text=True, timeout=60)
+    if done.returncode != 0:
+        return [f"git ls-files failed: {done.stderr[-300:]}"]
+    tracked = [path for path in done.stdout.split("\0") if path]
+    script = t_sql_step_script()
+    problems = sql_test_file_problems(tracked, script)
+    problems += [] if len([p for p in tracked if is_sql_test_file(p)]) >= len(T_SQL_FILES) else ["fewer SQL test files are tracked than the step runs"]
+    small = "run_sql_file a/test.sql '^OK$'\nrun_sql_file b/t/x_test.sql '^OK$' master\n"
+    for what, files, want in (
+        ("every file is run", ["a/test.sql", "b/t/x_test.sql", "a/install.sql", "a/test-data/rows.sql"], []),
+        ("a new test.sql", ["a/test.sql", "b/t/x_test.sql", "c/test.sql"], ["c/test.sql is a tracked SQL test file and the step does not run it"]),
+        ("a new test-restart.sql", ["a/test.sql", "b/t/x_test.sql", "c/test-restart.sql"],
+         ["c/test-restart.sql is a tracked SQL test file and the step does not run it"]),
+        ("a file the step runs is not tracked", ["a/test.sql"], ["the step runs b/t/x_test.sql, which is not a tracked SQL test file"]),
+    ):
+        problems += is_exactly(what, sql_test_file_problems(files, small), want)
+    return problems
+
+
 def run_t_sql_step(outputs, restart="true"):
     """(exit code, the files sqlcmd was asked to run, the ::error lines) of the real step under `bash -eo pipefail`, with a
     stand-in sqlcmd that exits 0 and prints the given text for each file (nothing is sent to a server)."""
