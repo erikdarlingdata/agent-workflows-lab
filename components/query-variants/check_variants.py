@@ -148,6 +148,8 @@ AFTER_LETTER_OR_MARK = r"(?:(?<=[^\W\d_])(?<![" + NUMBERS + "])|(?<=" + MARK + "
 NAME_MARK = AFTER_LETTER_OR_MARK + MARK
 NAME_CHAR = r"(?:\w|" + NAME_MARK + ")"
 WORD_END = "(?!" + NAME_CHAR + ")"
+# A character of a variable name: SQL Server takes $, # and @ in it, and the name may be the @ alone.
+VARIABLE_CHAR = r"(?:[\w$#@]|" + NAME_MARK + ")"
 LONE_MARK = re.compile("(?!" + AFTER_LETTER_OR_MARK + ")" + MARK)
 # Python reads a number that is no digit (NUMBERS) as a word character, so \w and \b go on over it, and SQL Server 2022 ends a
 # name at U+00B2: SELECT 1 AS a\u00b2DELETE FROM dbo.t1, SELECT 1 AS a \u00b21DELETE FROM dbo.t1 and SELECT 1 AS a;
@@ -327,10 +329,18 @@ EXEC_WORD = re.compile(r"\b(?:exec|execute|sp_executesql)\b", re.IGNORECASE)
 # procedure. In that text a name that is bracketed joins the word before it, so EXEC[sp_executesql] @s reads EXECsp_executesql @s:
 # the name starts at a word edge or right after EXEC or EXECUTE. White space before the variable is optional, as [sp_executesql]@s
 # has none, and so is a procedure number (sp_executesql;1 @s), in front of which a bracketed name stood where the cleaned text holds [].
-VARIABLE_SQL = re.compile(r"\bexec(?:ute)?\s*\([^)]*@|(?:\b|(?<=exec)|(?<=execute))sp_executesql\s*(?:;\s*[0-9]+\s*)?@", re.IGNORECASE)
+VARIABLE_SQL = re.compile(r"(?:\b|(?<=exec)|(?<=execute))sp_executesql\s*(?:;\s*[0-9]+\s*)?@", re.IGNORECASE)
+# EXEC ( with a variable before its closing bracket is read in the cleaned text (expanded(sql)), where a bracketed or double-quoted
+# name is [] or "". The plain text above drops the marks of a name, so a name right before EXEC joins it into one word there, and
+# a ) inside a name ends the read of the bracket early (round 2 of PR 361). A ) inside quoted text is cut out of the cleaned text too.
+VARIABLE_EXEC = re.compile(r"\bexec(?:ute)?\s*\([^)]*@", re.IGNORECASE)
 # Other procedures that run the text of an argument: sp_sqlexec, sp_prepexec (and sp_prepexecrpc), sp_prepare and the sp_cursor
 # procedures, whose statement text is the third or second argument, so any variable in the call counts, as in the call rule below.
-TEXT_PROCEDURE = re.compile(r"(?:\b|(?<=exec)|(?<=execute))sp_(?:sqlexec|prepexec\w*|prepare|cursor\w*)(?![\w$#@])", re.IGNORECASE)
+# The undocumented loop procedures of the master database (sp_MSforeachdb, sp_MSforeachtable and the worker that both call,
+# sp_MSforeach_worker) run the commands of their arguments for each database or table, and sp_execute_external_script reads
+# its @input_data_1 as a query, so a variable in a call of any of them can run built text.
+TEXT_PROCEDURE = re.compile(r"(?:\b|(?<=exec)|(?<=execute))sp_(?:sqlexec|prepexec\w*|prepare|cursor\w*|msforeach\w*|execute_external_script)(?![\w$#@])",
+                            re.IGNORECASE)
 # A brace is the start or end of an ODBC escape ({fn ...}, {d '...'}, {call ...}), which no rule reads and which the check does not
 # model, so a brace in the cleaned text is refused (quoted text, names and comments are already cut out of it).
 BRACE = re.compile(r"[{}]")
@@ -344,13 +354,25 @@ BRACE = re.compile(r"[{}]")
 # No statement starts with a digit, so a ; with a digit after it is a procedure number even when a variable stands right behind the
 # digits (p;1@p1). A variable name is @ and the name characters that follow it, which may be none (@) and may be $, # or @ (@$, @#).
 STATEMENT_END = re.compile(r";(?!\s*[0-9])")
-VARIABLE_ARGUMENT = re.compile(r"@[\w$#@]*(?![\w$#@])(?!\s*=)")
+# The name is read as one whole run and the = after it is tested in Python: a pattern that asked for no = after the run tried
+# each start inside a long run of @ and took time in step with the square of the run (round 2 of PR 361). No lookbehind for
+# word characters: the digits of a procedure number can stand right before the variable.
+VARIABLE_NAME = re.compile(r"@[\w$#@]*")
+NAMED_ARGUMENT = re.compile(r"\s*=")
 NAME_MARKS = re.compile(r"\x01[^\x02]*\x02")
+
+
+def holds_variable(text, start, stop):
+    """True when text[start:stop] holds a variable that no = follows, a named argument being the name before its =."""
+    return any(NAMED_ARGUMENT.match(text, m.end(), stop) is None for m in VARIABLE_NAME.finditer(text, start, stop))
+
+
+
 # A procedure that is named by a variable: EXEC @name, EXECUTE @name @i = 1, EXEC @code = @name. The variable can be built
 # with REPLACE to name any procedure, such as master.sys.xp_dirtree, so no word rule reads which procedure runs. A variant
 # that runs one is refused always, also when the original holds the same call. EXEC @code = dbo.p names its procedure after
 # the code, so it is not this call (the \b and the lookahead keep @code from matching as the name).
-VARIABLE_PROC = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*@|@\w+\b(?!\s*=))", re.IGNORECASE)
+VARIABLE_PROC = re.compile(r"\bexec(?:ute)?\s+(?:@[\w$#@]*\s*=\s*@|@[\w$#@]*(?![\w$#@])(?!\s*=))", re.IGNORECASE)
 # The first statement of a batch can call a procedure with no EXEC, which no word rule sees (#43). So the first name of the
 # variant must be a word that starts a statement, a word of the write rule (which has its own rules and the #temp table
 # exception) or the same name as the first name of the original. A first character that is not a word is its own token.
@@ -390,7 +412,7 @@ EXEC_CALL = re.compile(r"\bexec(?:ute)?\b", re.IGNORECASE)
 # White space around a dot of the name is part of it, as in CALL_START, so EXEC dbo . RunText is the call EXEC dbo.RunText and
 # a variant that only changes the spaces around a dot is the same call (#187). A dot with a digit after it starts a number
 # (EXEC dbo.RunText .5 passes the argument .5), so it ends the name.
-EXEC_NAME = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*)?([^\s;,()]+(?:(?<=\.)\s+[^\s;,()]+|\s+(?=\.(?!\d))[^\s;,()]+)*)", re.IGNORECASE)
+EXEC_NAME = re.compile(r"\bexec(?:ute)?\s+(?:@[\w$#@]*\s*=\s*)?([^\s;,()]+(?:(?<=\.)\s+[^\s;,()]+|\s+(?=\.(?!\d))[^\s;,()]+)*)", re.IGNORECASE)
 EXEC_NAME_SPACE = re.compile(r"\s*\.\s*")
 # NEXT VALUE FOR and the sequence that it names, read in the names text, where a bracketed name is one token (#71). A
 # NEXT VALUE FOR with no name after it matches with an empty name. SQL Server takes $, # and @ inside a name, so a piece of
@@ -419,7 +441,7 @@ SEQUENCE_NAME = re.compile(r"\bnext\s+value\s+for\b\s*(" + SEQUENCE_PIECE + r"(?
 # after the name reads as part of the name here and as an argument in the arguments, and both leave the answers the same.
 # EXEC_NAME leaves a dot with a digit after it out of the name, because the name is compared with the original's.
 CALL_NAME_JOIN = r"(?:(?<=\.)\s+[^\s;,()=]+|\s+(?=\.)[^\s;,()=]+)"
-CALL_START = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*)?[^\s;,()=@][^\s;,()=]*" + CALL_NAME_JOIN + r"*|\bsp_executesql\b",
+CALL_START = re.compile(r"\bexec(?:ute)?\s+(?:@[\w$#@]*\s*=\s*)?[^\s;,()=@][^\s;,()=]*" + CALL_NAME_JOIN + r"*|\bsp_executesql\b",
                         re.IGNORECASE)
 # The end of the name after EXEC in CALL_START: the name goes on over these characters, so a name that ran to the end of the
 # text is read on from where it ended, not from its start (#170). The joins are in it so that it reads what CALL_START reads, but
@@ -428,7 +450,7 @@ CALL_START = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*)?[^\s;,()=@][^\s;,()=]
 CALL_START_TAIL = re.compile(r"[^\s;,()=]*" + CALL_NAME_JOIN + "*")
 MONEY_VALUE = r"[$\u00a2-\u00a5\u09f2\u09f3\u0e3f\u17db\u20a0-\u20b1\ufdfc\ufe69\uff04\uffe0\uffe1\uffe5\uffe6]"
 MONEY_SYMBOL = re.compile(MONEY_VALUE)
-CALL_ARGUMENTS = re.compile(r"(?:\s|,|=|@\w" + NAME_CHAR + "*" + WORD_END
+CALL_ARGUMENTS = re.compile(r"(?:\s|,|=|@" + VARIABLE_CHAR + "*(?!" + VARIABLE_CHAR + ")"
                             + r"|N?''|\"\"|\[\]|\.?\d[\w.]*(?![\w.])|[-+]|" + MONEY_VALUE
                             + r"|\b(?:out|output|default|null)\b)*", re.IGNORECASE)
 # The first name of a text with no EXEC takes the white space and comments around a dot as the name after EXEC does, so
@@ -909,7 +931,7 @@ def calls_with_a_variable(sql):
         while (call := EXEC_CALL.search(names, pos)):
             end = STATEMENT_END.search(names, call.end())
             stop = end.start() if end else len(names)
-            if VARIABLE_ARGUMENT.search(names, call.end(), stop):
+            if holds_variable(names, call.end(), stop):
                 return True
             pos = stop
         first = FIRST_NAME.match(names)
@@ -918,23 +940,24 @@ def calls_with_a_variable(sql):
             if (("\x01" in token or not token.isascii() or token.upper() not in FIRST_WORDS + ("EXEC", "EXECUTE"))
                     and not _phrase_start(names)):
                 end = STATEMENT_END.search(names, first.end())
-                if VARIABLE_ARGUMENT.search(names, first.end(), end.start() if end else len(names)):
+                if holds_variable(names, first.end(), end.start() if end else len(names)):
                     return True
     return False
 
 
-def runs_variable_text(plain):
-    """True when the plain text (expanded(sql, True)) runs SQL that is built in a variable: EXEC (...@, sp_executesql with a variable
-    for its text, with or without a procedure number, white space or brackets around the name, or a variable anywhere in the call of
-    a procedure that runs the text of an argument (TEXT_PROCEDURE) up to the end of its statement, a procedure number staying in the
-    call. The plain text holds a space for a ; inside a name, so that ; ends no call."""
-    if VARIABLE_SQL.search(plain):
+def runs_variable_text(plain, text):
+    """True when the text runs SQL that is built in a variable: EXEC (...@, read in the cleaned text (expanded(sql), where a name is
+    [] or ""), sp_executesql with a variable for its text, with or without a procedure number, white space or brackets around the
+    name, or a variable anywhere in the call of a procedure that runs the text of an argument (TEXT_PROCEDURE) up to the end of its
+    statement, a procedure number staying in the call, both read in the plain text (expanded(sql, True)). The plain text holds a
+    space for a ; inside a name, so that ; ends no call."""
+    if VARIABLE_EXEC.search(text) or VARIABLE_SQL.search(plain):
         return True
     pos = 0
     while (call := TEXT_PROCEDURE.search(plain, pos)):
         end = STATEMENT_END.search(plain, call.end())
         stop = end.start() if end else len(plain)
-        if VARIABLE_ARGUMENT.search(plain, call.end(), stop):
+        if holds_variable(plain, call.end(), stop):
             return True
         pos = stop
     return False
@@ -1269,10 +1292,11 @@ def word_problems(sql, original_sql):
                         "the original does not hold it")
     # One plain text for the rules that read the names of a call, so [sp_executesql] is the procedure that it names.
     plain = expanded(sql, True)
-    if runs_variable_text(plain):
+    if runs_variable_text(plain, text):
         problems.append("the text runs SQL that is built in a variable (EXEC (@name or sp_executesql @name), and the "
                         "check cannot read the text that runs, so it refuses it also when the original holds the same call")
-    if VARIABLE_PROC.search(plain):
+    # Read in the cleaned text too: a name right before EXEC joins it into one word in the plain text.
+    if VARIABLE_PROC.search(plain) or VARIABLE_PROC.search(text):
         problems.append("the text runs a procedure that is named by a variable (EXEC @name), and the check cannot read which "
                         "procedure runs, so it refuses it also when the original holds the same call")
     # Refused always, also when the original holds one. An ODBC escape ({fn ...}, {d '...'}, a call escape) is no shape that any
