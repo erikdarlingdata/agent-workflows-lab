@@ -481,6 +481,9 @@ def plan():
         contains = f'"server": "{rng.choice(items)}"' if items is SERVERS else rng.choice(items) if items else "-"
         cases.append((f"stop-{id_}", (step, word, contains), "signed" if phase == "resume" else None))
     cases += [("wait-refused-too-large", None, "refused-too-large"), ("wait-refused-runner-413", None, "refused-runner-413")]
+    # A clean stop at the write step (the night's files are already on disk): the run ends there, so no approval wait follows.
+    # Last in the list, with a fixed word, so the seed's picks of the cases above do not move.
+    cases.append(("stop-write-clean", (STEP_OF["write"], "ok", "-"), None))
     return cases
 
 
