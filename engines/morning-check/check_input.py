@@ -80,12 +80,13 @@ def evidence_line(item):
 # and `input_buffer` are texts that one session controls. `name` takes every key that ends in `_name` (`object_name`,
 # `database_name`, `server_name`): anyone who can create an object on a monitored server chooses its name, so digits in
 # it must not support a number of the write-up. A write-up that quotes a name with digits then stops at the number
-# check, which is the safe side. `queries` and `batches` are not listed, because the `query_text`
+# check, which is the safe side. `database` (and `databases`) is a name too: Lite writes the name of a database in
+# `findings[].remediation.targets[].database`, with no `_name` after it. `queries` and `batches` are not listed, because the `query_text`
 # inside each of their rows is. A name that is not here is not read as text, and neither is a camelCase or a hyphen key,
 # because Lite answers in snake_case. That is the limit that the number check README lists.
 COLLECTED_TEXT_KEY = re.compile(
     r"(?:^|_)(?:(?:text|sql|statement|batch|command|query|xml|plan|message|note|error|detail|reason|description"
-    r"|application|app|program|host|hostname|login|user|username|name|transaction_name|input_buffer)s?|hint)(?:_name)?\Z"
+    r"|application|app|program|host|hostname|login|user|username|name|database|transaction_name|input_buffer)s?|hint)(?:_name)?\Z"
 )
 
 # The resource of a lock that `sp_getapplock` takes, as `wait_resource` shows it: `APPLICATION: 5:0:[name]:(8e14701f)`.
@@ -130,8 +131,9 @@ def _without_key_lock_hash(text):
     return KEY_LOCK_HASH.sub(lambda hit: hit.group(1) + "()", text)
 
 
-# The key of a name, which is the end of a key that is a collected text (`database_name`, `object_names`, `login_name`).
-NAME_KEY = re.compile(r"names?\Z")
+# The key of a name, which is the end of a key that is a collected text (`database_name`, `object_names`, `login_name`,
+# `database`, `databases`).
+NAME_KEY = re.compile(r"(?:names?|databases?)\Z")
 # The longest dropped name that is handed to the number check. A name of SQL Server is at most 128 characters.
 MAX_NAME_LENGTH = 256
 

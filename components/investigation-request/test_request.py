@@ -11,6 +11,7 @@ Three kinds of test:
 import copy
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -29,9 +30,9 @@ REQUEST = os.path.join(HERE, "request.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass, so the count
 # is checked too.
-MIN_CASES = 63
+MIN_CASES = 66
 
-PLANTED_DEFECTS = 46
+PLANTED_DEFECTS = 51
 
 LIMIT = 8192  # the default of the contract, written here so that a change of the default fails a check
 
@@ -305,13 +306,29 @@ def cut_problems():
     return problems
 
 
+def checked_page_problems():
+    """A page whose alerts are not a list reaches checked_page only when the caller gives it one (to_finding refuses a brief with
+    such a list), and it comes back as it was: no alert to read, and no error."""
+    problems = []
+    for page in ({"request": {}}, *({"request": {}, "alerts": alerts} for alerts in (None, "an alert", {"context": ["a 4242"]}, 7))):
+        try:
+            got = request.checked_page(page)
+        except Exception as error:  # a planted defect may raise anything
+            problems.append(f"checked_page of {page!r} raised {error!r}")
+            continue
+        if got != page:
+            problems.append(f"checked_page of {page!r} gave {got!r}")
+    return problems
+
+
 def all_problems():
-    return cases_problems() + cut_problems()
+    return cases_problems() + cut_problems() + checked_page_problems()
 
 
 # --- Planted defects ---------------------------------------------------------------------------------------------------
 
 ORIGINAL_WINDOW_START_TEXT = request.window_start_text
+ORIGINAL_WITHOUT_STRINGS = request.without_strings
 ORIGINAL = {name: getattr(request, name) for name in ("pick", "to_finding", "parse_time", "cut_brief", "read_families")}
 
 
@@ -468,6 +485,15 @@ def cut_flag_is_false(output, brief):
     output["cut"] = False
 
 
+def without_strings_keeping_a_bare_string(value, labelled=False):
+    return value if isinstance(value, str) else ORIGINAL_WITHOUT_STRINGS(value, labelled)
+
+
+def checked_page_without_the_guard(page):
+    return {**page, "alerts": [{**alert, "context": request.without_strings(alert["context"], True)} if isinstance(alert, dict) and "context" in alert
+                               else alert for alert in page.get("alerts")]}
+
+
 DEFECTS = [
     ("the newest open request is picked", "oldest_first", sorted_by(lambda item: (item[0], item[1]), reverse=True)),
     ("the first row of the list is picked", "oldest_first", lambda candidates: list(candidates)),
@@ -516,6 +542,11 @@ DEFECTS = [
     ("the window end is cut to the second", "to_finding", to_finding_with(set_window_end_to_the_second)),
     ("a kept section that is not a list is accepted", "to_finding", to_finding_with_lists_forced),
     ("the strings under the context of an alert are data for the number check", "checked_page", lambda page: page),
+    ("no figure of the context of an alert is data", "FIGURE_LABELS", frozenset()),
+    ("a figure label keeps any string", "FIGURE_VALUE", re.compile(r"(?s).*")),
+    ("the name labels of the context of an alert are null and not listed as names", "NAME_LABELS", frozenset()),
+    ("a context that is a string is kept", "without_strings", without_strings_keeping_a_bare_string),
+    ("a page whose alerts are not a list is walked", "checked_page", checked_page_without_the_guard),
 ]
 
 

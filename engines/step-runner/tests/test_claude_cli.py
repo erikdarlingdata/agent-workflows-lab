@@ -129,6 +129,22 @@ def run_with_results(*calls, final=None, display_name=None):
     return Run("\n".join(json.dumps(e) for e in events), **extra)
 
 
+def run_with_inputs(*calls, final=None, finding=None):
+    """A run whose stream has these calls of the lite server for the server of FINDING, each (tool, input, error): input is what the call gave
+    besides server_name, and error is true for a result with is_error and false for one that worked. A `finding` replaces FINDING in the input."""
+    events = [{"type": "system", "subtype": "init"}]
+    for i, (tool, given, error) in enumerate(calls):
+        events.append({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": f"w{i}", "name": "mcp__lite__" + tool, "input": {"server_name": FINDING["server"], **given}}]}})
+        block = {"type": "tool_result", "tool_use_id": f"w{i}", "content": [{"type": "text", "text": READ_ANSWER}]}
+        if error:
+            block["is_error"] = True
+        events.append({"type": "user", "message": {"content": [block]}})
+    events += [named_events(claude_cli.ANSWER_TOOL), final or cli_doc()]
+    extra = {} if finding is None else {"raw_input": json.dumps({"finding": finding})}
+    return Run("\n".join(json.dumps(e) for e in events), **extra)
+
+
 def component_copy(tmp, **files):
     """A copy of the component in tmp, with the files given as {name: text or JSON value} replaced."""
     component = Path(tmp) / "component"
@@ -903,23 +919,9 @@ class RunWithFakes(unittest.TestCase):
     def test_a_read_of_other_hours_never_clears_a_failed_read_of_the_window_of_the_finding(self):
         # The call for the window of the finding failed, and a call of the same tool for other hours worked. The second says
         # nothing of the window, so the tool was not read: the step is not ok, whoever chose the other hours.
-        mine = "test-server-1"
-
-        def run_with_inputs(*calls, final=None):
-            """calls are (tool, input, error): error is true for a result with is_error, false for one that worked."""
-            events = [{"type": "system", "subtype": "init"}]
-            for i, (tool, given, error) in enumerate(calls):
-                events.append({"type": "assistant", "message": {"content": [
-                    {"type": "tool_use", "id": f"w{i}", "name": "mcp__lite__" + tool, "input": {"server_name": mine, **given}}]}})
-                block = {"type": "tool_result", "tool_use_id": f"w{i}", "content": [{"type": "text", "text": READ_ANSWER}]}
-                if error:
-                    block["is_error"] = True
-                events.append({"type": "user", "message": {"content": [block]}})
-            events += [named_events(claude_cli.ANSWER_TOOL), final or cli_doc()]
-            return Run("\n".join(json.dumps(e) for e in events))
-
         wider = {"as_of": FINDING["window_end"], "hours_back": 24}
         asked = "the write-up cites get_blocking_stats, whose call failed, so that part is not checked"
+        elsewhen = OTHER_HOURS_CITED
         # The call for the window failed and the call for 24 hours worked: the cited tool is not checked.
         r = run_with_inputs(("get_blocking_stats", WINDOW_INPUT, True), ("get_blocking_stats", wider, False))
         self.assertEqual((r.out["status"], r.out["continue"], r.out["messages"]), ("unavailable", True, [asked]))
@@ -930,7 +932,7 @@ class RunWithFakes(unittest.TestCase):
         for other in (wider, {"as_of": "2026-01-14T06:00:00Z", "hours_back": 6}, {"hours_back": 6}, {"as_of": FINDING["window_end"]}, {}):
             with self.subTest(other=other):
                 r = run_with_inputs(("get_blocking_stats", other, False))
-                self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", [asked]))
+                self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", [elsewhen]))
         # The same time written another way, and the hours as text, are the window (the rule of check_input).
         again = {"as_of": "2026-01-15T06:00:00.000+00:00", "hours_back": "6"}
         r = run_with_inputs(("get_blocking_stats", again, False))
@@ -943,6 +945,59 @@ class RunWithFakes(unittest.TestCase):
         r = run_with_inputs(("get_blocking_stats", WINDOW_INPUT, False), ("get_collection_health", {}, False),
                             final=cli_doc(structured_output=cites))
         self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+
+    def test_a_read_of_other_hours_is_not_called_a_failed_call(self):
+        wider = {"as_of": FINDING["window_end"], "hours_back": 24}
+        # read_calls says why a call did not read: None for a read, "failed" for a call that failed, "other hours" for a call that
+        # worked for other hours than the window.
+        events = [{"type": "system", "subtype": "init"}]
+        for i, (given, error) in enumerate(((WINDOW_INPUT, False), (WINDOW_INPUT, True), (wider, False), (wider, True))):
+            events.append({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": f"r{i}", "name": "mcp__lite__get_blocking_stats", "input": {"server_name": "test-server-1", **given}}]}})
+            block = {"type": "tool_result", "tool_use_id": f"r{i}", "content": [{"type": "text", "text": READ_ANSWER}]}
+            if error:
+                block["is_error"] = True
+            events.append({"type": "user", "message": {"content": [block]}})
+        text = "\n".join(json.dumps(e) for e in events)
+        window = claude_cli.finding_window(FINDING)
+        self.assertEqual([c[2] for c in claude_cli.read_calls(text, "mcp__lite__", window)],
+                         [None, claude_cli.CALL_FAILED, claude_cli.OTHER_HOURS, claude_cli.CALL_FAILED])
+        self.assertEqual([c[2] for c in claude_cli.read_calls(text, "mcp__lite__")], [None, claude_cli.CALL_FAILED, None, claude_cli.CALL_FAILED])
+        # The step names the reason: a cited tool that every call read for other hours is not "whose call failed", and neither is a tool
+        # that the agent called and the write-up does not cite.
+        r = run_with_inputs(("get_blocking_stats", wider, False))
+        self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", [OTHER_HOURS_CITED]))
+        r = run_with_inputs(("get_blocking_stats", WINDOW_INPUT, False), ("get_deadlocks", wider, False))
+        self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", [OTHER_HOURS_UNREAD]))
+        # One call that failed and one that read other hours: the tool has a failed call, so the step says that.
+        r = run_with_inputs(("get_blocking_stats", WINDOW_INPUT, True), ("get_blocking_stats", wider, False))
+        self.assertEqual((r.out["status"], r.out["messages"]),
+                         ("unavailable", ["the write-up cites get_blocking_stats, whose call failed, so that part is not checked"]))
+
+    def test_a_finding_with_only_one_end_of_its_window_leaves_no_call_as_a_read(self):
+        # A window_start with no window_end (or the other way round) is a window that does not read (check_input.window_of), and a call of a tool that takes a
+        # window is then no read of it, as it is for a window that is not a time. A window that is none at all (neither key) has no rule.
+        for given in ("window_end", "window_start"):
+            with self.subTest(left_out=given):
+                half = {k: v for k, v in FINDING.items() if k != given}
+                r = run_with_inputs(("get_blocking_stats", WINDOW_INPUT, False), finding=half)
+                self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", [OTHER_HOURS_CITED]))
+        none = {k: v for k, v in FINDING.items() if k not in ("window_start", "window_end")}
+        r = run_with_inputs(("get_blocking_stats", {}, False), finding=none)
+        self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+
+    def test_a_window_end_with_seven_fraction_digits_is_read_as_lite_writes_it(self):
+        # Lite writes the time of the brief with seven fractional digits and the window end is that text. A call that copies it, or that
+        # cuts it to six digits as the step reads it, is a read of the window. A call for the whole second is another time.
+        end = "2026-01-15T06:00:00.1234567Z"
+        seven = dict(FINDING, window_start="2026-01-15T00:00:00.123456Z", window_end=end)
+        result = dict(GOOD_RESULT, window_start=seven["window_start"], window_end=end)
+        for as_of, want in ((end, ("ok", [])), ("2026-01-15T06:00:00.123456Z", ("ok", [])),
+                            ("2026-01-15T06:00:00Z", ("unavailable", [OTHER_HOURS_CITED]))):
+            with self.subTest(as_of=as_of):
+                r = run_with_inputs(("get_blocking_stats", {"as_of": as_of, "hours_back": 6}, False), finding=seven,
+                                    final=cli_doc(structured_output=result))
+                self.assertEqual((r.out["status"], r.out["messages"]), want)
 
     def test_a_tool_called_for_this_server_whose_calls_all_failed_turns_ok_into_unavailable_cited_or_not(self):
         # The write-up cites get_blocking_stats, which read, and says ok. Another read of the run for the same server failed
@@ -1403,6 +1458,12 @@ class RunWithFakes(unittest.TestCase):
 
 
 FIXTURE = HERE / "fixtures" / "stream_blocking.jsonl"
+# What the step says of a cited tool that every call read for other hours than the window of the finding, and of one that was called
+# only so and not cited. Neither is a failed call.
+OTHER_HOURS_CITED = ("the write-up cites get_blocking_stats, which the agent read only for other hours than the window of the finding, "
+                     "so that part is not checked")
+OTHER_HOURS_UNREAD = ("the agent called get_deadlocks for this server only for other hours than the window of the finding, "
+                      "so that part was not read and the write-up does not say so")
 UNREAD_DEADLOCKS = ("the agent called get_deadlocks for this server and every call failed, so that part was not read "
                     "and the write-up does not say so")
 ALLOWED = json.loads((COMPONENT / "tools.json").read_text(encoding="utf-8"))["tools"]
@@ -4228,9 +4289,17 @@ RUNNER_PLANTS = [
     ("a failed call is read as a good one", '    bad = bool(block.get("is_error")) or not answer_read(block.get("content"), inputs.get(block.get("tool_use_id")))',
      '    bad = not answer_read(block.get("content"))',
      "RunWithFakes.test_a_cited_tool_whose_only_call_failed_is_not_checked"),
-    ("a call with no result block counts as one that worked", "        if other_window or call_id is None or call_id not in results:\n            return True",
-     "        if other_window or call_id is None or call_id not in results:\n            return False",
+    ("a call with no result block counts as one that worked", "        if call_id is None or call_id not in results:\n            return CALL_FAILED",
+     "        if call_id is None or call_id not in results:\n            return None",
      "RunWithFakes.test_a_cited_tool_whose_only_call_failed_is_not_checked"),
+    ("a call is never held to the window of the finding", "                    other_window = (window is not None\n                                    and _window_rules().call_window_problem(name[len(prefix):], tool_input, window) is not None)",
+     "                    other_window = False",
+     "RunWithFakes.test_a_read_of_other_hours_never_clears_a_failed_read_of_the_window_of_the_finding"),
+    ("a window with one end is no window", '    if not isinstance(finding, dict) or not ("window_start" in finding or "window_end" in finding):',
+     '    if not isinstance(finding, dict) or not ("window_start" in finding and "window_end" in finding):',
+     "RunWithFakes.test_a_finding_with_only_one_end_of_its_window_leaves_no_call_as_a_read"),
+    ("a call for other hours is reported as a failed call", "        return OTHER_HOURS if other_window else None",
+     "        return CALL_FAILED if other_window else None", "RunWithFakes.test_a_read_of_other_hours_is_not_called_a_failed_call"),
     ("a result with a status word of Lite is a call that worked", '    bad = bool(block.get("is_error")) or not answer_read(block.get("content"), inputs.get(block.get("tool_use_id")))',
      '    bad = bool(block.get("is_error"))',
      "RunWithFakes.test_a_result_with_a_status_word_of_lite_for_a_part_it_could_not_give_is_a_failed_call"),

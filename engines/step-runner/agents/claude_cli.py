@@ -956,12 +956,20 @@ def finding_window(finding):
     return _window_rules().window_of(finding)
 
 
+# Why a call of read_calls did not read: CALL_FAILED when the call itself failed, OTHER_HOURS when it worked for hours that are
+# not the window of the finding. A call that read has None, so the reason is false for a read and true for each way it did not.
+CALL_FAILED = "failed"
+OTHER_HOURS = "other hours"
+
+
 def read_calls(text, prefix, window=None):
     """The calls of the tools of one MCP server in a stream, once for each id, in the order they came: a list of
-    (bare name, the server_name the call gave or None, failed). A call of a tool that takes a window (every tool but the ones
-    of TOOLS_WITHOUT_WINDOW in check_input.py) also failed when `window` (finding_window) is given and the call's as_of and
+    (bare name, the server_name the call gave or None, why it did not read). The third item is None for a call that read,
+    CALL_FAILED for a call that failed, and OTHER_HOURS for a call of a tool that takes a window (every tool but the ones
+    of TOOLS_WITHOUT_WINDOW in check_input.py) that worked when `window` (finding_window) is given and the call's as_of and
     hours_back are not that window (check_input.call_window_problem): a read of other hours is no read of the window of the
-    finding, so it never clears a failed call of the same tool for the window. A call worked only when its result block comes before the
+    finding, so it never clears a failed call of the same tool for the window, and the step does not call it a failed
+    call. A call worked only when its result block comes before the
     last call of the answer tool in the stream, has no is_error (which is how the CLI marks a call that it denied or that
     did not answer), and holds an answer that read (answer_read). A result block that comes later, in the same
     message as the answer or after it, is one that the answer could not have read, and a call with no result block did
@@ -1007,12 +1015,14 @@ def read_calls(text, prefix, window=None):
                                     and _window_rules().call_window_problem(name[len(prefix):], tool_input, window) is not None)
                     calls.append((name[len(prefix):], server, block.get("id"), other_window))
 
-    def failed(call_id, other_window):
-        if other_window or call_id is None or call_id not in results:
-            return True
+    def reason(call_id, other_window):
+        if call_id is None or call_id not in results:
+            return CALL_FAILED
         position, bad = results[call_id]
-        return bad or (answer_at is not None and position > answer_at)
-    return [(name, server, failed(call_id, other_window)) for name, server, call_id, other_window in calls]
+        if bad or (answer_at is not None and position > answer_at):
+            return CALL_FAILED
+        return OTHER_HOURS if other_window else None
+    return [(name, server, reason(call_id, other_window)) for name, server, call_id, other_window in calls]
 
 
 # The keys that are not data, compared in lower case with the spaces at the ends cut off (Lite writes lower case, and a
@@ -1114,7 +1124,7 @@ def _is_this_server(called_server, keys, failed=False):
 
 
 def failures_for_server(calls, server, display_name=None):
-    """{bare tool name: [failed, ...]} for the calls of read_calls that are for this server, in the order of the first call of
+    """{bare tool name: [why it did not read (read_calls) or None, ...]} for the calls of read_calls that are for this server, in the order of the first call of
     each tool. A call is for this server when its server_name is the server or its display name (after a strip and a case
     fold, see _server_keys), when it gave no server_name, or when its server_name is blank or not text and the call failed."""
     mine = {}
@@ -1123,6 +1133,13 @@ def failures_for_server(calls, server, display_name=None):
         if _is_this_server(called_server, keys, failed):
             mine.setdefault(name, []).append(failed)
     return mine
+
+
+def read_for_other_hours_only(tools, calls, server, display_name=None):
+    """The tools of `tools` (a list) that every call for this server read only for other hours than the window of the finding
+    (OTHER_HOURS). A tool with a call that failed, or a call that read, is not one of them."""
+    mine = failures_for_server(calls, server, display_name)
+    return [t for t in tools if mine.get(t) and all(why == OTHER_HOURS for why in mine[t])]
 
 
 def cited_with_only_failed_calls(result, calls, server, display_name=None):
@@ -1438,13 +1455,26 @@ def run(raw_input, component_dir, config, get_token=None, list_tools=None, run_c
         if elsewhere:
             out["messages"] = out["messages"] + [
                 "the write-up cites " + ", ".join(elsewhere) + ", which the agent did not call for this server, so that part is not checked"]
-        if failed:
+        # A tool whose calls all read other hours than the window of the finding was not read for it, but no call of it failed,
+        # so the step says that and not "whose call failed".
+        failed_other_hours = read_for_other_hours_only(failed, calls, finding_server, finding_display)
+        unread_other_hours = read_for_other_hours_only(unread, calls, finding_server, finding_display)
+        if [t for t in failed if t not in failed_other_hours]:
             out["messages"] = out["messages"] + [
-                "the write-up cites " + ", ".join(failed) + ", whose call failed, so that part is not checked"]
-        if unread:
+                "the write-up cites " + ", ".join(t for t in failed if t not in failed_other_hours)
+                + ", whose call failed, so that part is not checked"]
+        if failed_other_hours:
             out["messages"] = out["messages"] + [
-                "the agent called " + ", ".join(unread) + " for this server and every call failed, so that part was not read "
-                "and the write-up does not say so"]
+                "the write-up cites " + ", ".join(failed_other_hours)
+                + ", which the agent read only for other hours than the window of the finding, so that part is not checked"]
+        if [t for t in unread if t not in unread_other_hours]:
+            out["messages"] = out["messages"] + [
+                "the agent called " + ", ".join(t for t in unread if t not in unread_other_hours)
+                + " for this server and every call failed, so that part was not read and the write-up does not say so"]
+        if unread_other_hours:
+            out["messages"] = out["messages"] + [
+                "the agent called " + ", ".join(unread_other_hours) + " for this server only for other hours than the window of the finding, "
+                "so that part was not read and the write-up does not say so"]
     out["model"] = config["model"]
     out["tool_data"] = tool_data
     out["tool_data_truncated"] = truncated

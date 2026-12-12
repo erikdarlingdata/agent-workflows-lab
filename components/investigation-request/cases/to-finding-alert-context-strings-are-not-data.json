@@ -1,5 +1,5 @@
 {
-  "description": "An alert carries a context keyed by display labels. A database name there holds a number on its own (4242), and the label has no snake_case key that the collected text rule of morning-check-check-input could match, so the number would back the same number in a write-up. The record for check-input holds no string of the context (a null stays for each one and the list keeps its length), and keeps the numbers and flags. The page and the detail text are the cut brief, with the context as Lite wrote it, so the agent reads all of it.",
+  "description": "An alert carries a context keyed by display labels, here in shapes that are not Lite's own (a list that holds an object and a bare string). A database name there holds a number on its own (4242), and the label has no snake_case key that the collected text rule of morning-check-check-input could match, so the number would back the same number in a write-up. The record for check-input holds no string of the context except a figure label with a number (a null stays for each other string and the list keeps its length), keeps the numbers and flags, and lists the values of the name labels (Database, Login) under context_names of the object that held them, where check-input reads them as names. A string that is the whole context of an item is null. The page and the detail text are the cut brief, with the context as Lite wrote it, so the agent reads all of it.",
   "step": "to-finding",
   "input": {
     "claim": {
@@ -22,6 +22,6 @@
     "status": "ok",
     "cut": false,
     "page_keys": ["alerts", "findings", "hints", "request"],
-    "check_context": [{"Database": null, "Blocked sessions": 3, "Wait type": null, "Is system": false, "Details": {"Login": null, "Spids": [51, null]}}, null]
+    "check_context": [{"Blocked sessions": 3, "Wait type": null, "Is system": false, "Details": {"Spids": [51, null], "context_names": ["app 5151"]}, "context_names": ["orders 4242"]}, null]
   }
 }

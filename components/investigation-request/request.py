@@ -241,40 +241,93 @@ def cut_brief(brief, limit):
     return kept, omitted
 
 
-def without_strings(value):
+# The labels of the context of an alert, as Lite writes them (`fields` of each item of the context: a label and a string).
+# The lab's own recording of a claim (engines/lite-replay/nights/lab-incident-1/claim_investigation_request.json) holds
+# `Blocked sessions`, `Head blocker session` and `Database`, and Lite's own sample of an alert holds `Longest wait` ("42 s"). The
+# blocking wait item of Lite adds `Total Blocked Wait` ("74s") and `Threshold` ("30s"). Every value is a string, so a rule that
+# reads the type of a value reads none of them.
+# FIGURE labels hold a count, a session id or a time that Lite measured. The value of such a label stays as data when it
+# reads as a number with an optional unit (`3`, `74 s`, `42 s`), so a write-up that quotes the figure of the alert from
+# its context is not stopped. A label of a figure whose value is anything else is not a figure.
+# NAME labels hold what a person on the monitored server chose: a database, a login, a program, a host or a file. The value
+# of such a label is moved under `context_names`, a key that morning-check-check-input reads as a name: it takes the string
+# out of the data and adds it to the strings that the number check blanks out of the write-up. So a write-up that
+# names the database of the alert is not stopped on the digits of its name, and a name is never support for a number.
+# A label on neither list (`Blocked Query`, `Wait Range`, a label that a later Lite adds) holds no data: every string under it
+# is null, and a query text is one of them.
+FIGURE_LABELS = frozenset(("blocked sessions", "head blocker session", "longest wait", "total blocked wait", "threshold"))
+NAME_LABELS = frozenset(("database", "login", "program", "client host", "file"))
+FIGURE_VALUE = re.compile(r"[0-9]{1,15}(?:\.[0-9]{1,6})?(?: ?[A-Za-z%]{1,3})?\Z", re.ASCII)
+NAMES_KEY = "context_names"
+
+
+def label_kind(key):
+    """`"figure"`, `"name"` or None for the key of an object in the context of an alert."""
+    if not isinstance(key, str):
+        return None
+    label = key.strip().lower()
+    return "figure" if label in FIGURE_LABELS else "name" if label in NAME_LABELS else None
+
+
+def strings_of(value):
+    """Every string in the value, at any depth, in order. A stack and not recursion, as without_strings."""
+    found, stack = [], [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            found.append(item)
+        elif isinstance(item, dict):
+            stack.extend(reversed(list(item.values())))
+        elif isinstance(item, list):
+            stack.extend(reversed(item))
+    return found
+
+
+def without_strings(value, labelled=False):
     """A copy of the value with every string in it, at any depth, replaced by null. A number or a flag stays, and a list keeps
     its length. The walk uses a stack and not recursion, so that a value nested as deep as json.loads reads it is no
-    RecursionError here."""
+    RecursionError here. With `labelled`, the key of an object says what its value is (label_kind): the string of a figure
+    label stays when it reads as a number with an optional unit, and the strings under a name label are not kept in place
+    but listed under NAMES_KEY of the same object."""
     if not isinstance(value, (dict, list)):
         return None if isinstance(value, str) else value
     root = {} if isinstance(value, dict) else []
     stack = [(value, root)]
     while stack:
         source, target = stack.pop()
+        names = []
         for key, item in source.items() if isinstance(source, dict) else enumerate(source):
+            kind = label_kind(key) if labelled and isinstance(source, dict) else None
+            if kind == "name":
+                names.extend(strings_of(item))
+                continue
             if isinstance(item, (dict, list)):
                 child = {} if isinstance(item, dict) else []
                 stack.append((item, child))
+            elif isinstance(item, str):
+                child = item if kind == "figure" and FIGURE_VALUE.match(item) else None
             else:
-                child = None if isinstance(item, str) else item
+                child = item
             if isinstance(source, dict):
                 target[key] = child
             else:
                 target.append(child)
+        if names:
+            target[NAMES_KEY] = names
     return root
 
 
 def checked_page(page):
-    """The page as the number check reads it as data: the same page, with every string under the `context` of each alert
-    taken out. The context holds what the alert measured, keyed by display labels (`Database`, `Wait type`), and the values
-    of some of them are names and texts that a person on the monitored server chose, such as a database name that holds a
-    number on its own. The collected text rule of morning-check-check-input matches key names in snake_case, so it does not
-    read those labels, and the number in such a value could back the same number in the write-up. So no string of the context
-    is data. The agent still reads the whole page (`detail`), and a number or a flag in the context stays."""
+    """The page as the number check reads it as data: the same page, with the `context` of each alert read by its labels
+    (without_strings with `labelled`). The context holds what the alert measured, keyed by display labels (`Database`,
+    `Blocked sessions`), and the collected text rule of morning-check-check-input matches key names in snake_case, so it does
+    not read those labels. A figure label keeps a value that reads as a number, a name label gives its value to NAMES_KEY,
+    and every other string is null, so no name or text of a person can back a number. The agent still reads the whole page
+    (`detail`)."""
     alerts = page.get("alerts")
     if not isinstance(alerts, list):
         return page
-    return {**page, "alerts": [{**alert, "context": without_strings(alert["context"])} if isinstance(alert, dict) and "context" in alert
+    return {**page, "alerts": [{**alert, "context": without_strings(alert["context"], True)} if isinstance(alert, dict) and "context" in alert
                                else alert for alert in alerts]}
 
 
