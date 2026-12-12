@@ -750,7 +750,7 @@ PLANTS = [
     ("a head that is not fetched has no row", "            if number in not_fetched:\n", "            if False:\n", NOT_FETCHED),
     ("a fetch that fails stops the run", "        except RuntimeError as error:\n", "        except KeyError as error:\n", NOT_FETCHED),
     ("a fetch has no time limit", "timeout=min(FETCH_SECONDS, left))", "timeout=None)", NOT_FETCHED),
-    ("the fetches have no total time", "        if left <= 0:\n", "        if False:\n", FETCH_TOTAL),
+    ("the fetches have no total time", "        if left <= 0:\n            print(f\"#{number}: not fetched", "        if False:\n            print(f\"#{number}: not fetched", FETCH_TOTAL),
     ("a fetch has the whole limit whatever is left of the total", "timeout=min(FETCH_SECONDS, left))", "timeout=FETCH_SECONDS)", FETCH_TOTAL),
     ("the heads are fetched with one command", "        try:\n            git(repo, \"fetch\", \"--no-tags\", \"origin\", f\"+refs/pull/{number}/head:refs/merge-check/{number}\", env=env,",
      "        try:\n            git(repo, \"fetch\", \"--no-tags\", \"origin\", *[f\"+refs/pull/{n}/head:refs/merge-check/{n}\" for n in sorted(heads)], env=env,", NOT_FETCHED),
