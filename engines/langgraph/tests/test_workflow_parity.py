@@ -1128,7 +1128,9 @@ def cross_points(fixture_text):
 RUN_LEVEL = "run"
 # The run_status of a case's finish_run when it is not "incomplete" (a failed write: the run failed). The rule of
 # ledger_step.pick_run_status, which the interpreter's ledger step runs, gives the word from the stop and the report.
-RUN_STATUS = {"stop-write": "failed", "stop-write-clean": "failed"}  # a clean stop at write leaves no report, so the table's no_report row gives failed
+# A clean stop at write (ok, continue false) still sends write's answer as the report, and that answer did not go on, so the table's
+# report_failed row gives failed (report_went_on wants continue true). The no_report row is for a stop with no report at all.
+RUN_STATUS = {"stop-write": "failed", "stop-write-clean": "failed"}
 
 
 def server_of(row):

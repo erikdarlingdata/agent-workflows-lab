@@ -594,6 +594,22 @@ class SmokeCases(unittest.TestCase):
         walk.modules(flow["value"]["modules"], {}, {})
         self.assertEqual(walk.calls[-1][1]["stop"], {"step": "listed", "status": "empty", "outcome": "no_servers"})
 
+    def test_a_clean_stop_of_the_write_ends_the_run_with_no_approval_wait_and_no_fix_test_call(self):
+        # LangGraph and n8n end the run at any stop, so Windmill asks no one to approve fixes after one: a write that answers ok with
+        # continue false (the night's files are already on disk) is a clean stop, and the run is not failed by it either.
+        flow = BUILDER.build(DOC)
+        stopped = {"morning-check-write-report-with-ledger": {"status": "ok", "continue": False, "output": {"continue": False}}}
+        walk = self.run_flow(flow, stopped)
+        steps = [s for s, _ in walk.calls]
+        self.assertEqual(walk.waits, [])
+        self.assertNotIn("fix-test", steps)
+        finish = [b for s, b in walk.calls if s == "run-ledger"][-1]
+        self.assertEqual((finish["call"], finish["stop"]["step"], finish["stop"]["status"]), ("finish_run", "write", "ok"))
+        # the same file with no stop asks once and runs the fixes, so the case above is the stop's doing
+        walk = self.run_flow(flow, {})
+        self.assertEqual(len(walk.waits), 1)
+        self.assertIn("fix-test", [s for s, _ in walk.calls])
+
     def test_a_step_level_when_runs_the_step_when_the_output_of_the_named_step_continues_and_skips_it_otherwise(self):
         # N1 of PR 207: the file of the morning check has no step-level when, so no case built one.
         doc = copy.deepcopy(DOC)

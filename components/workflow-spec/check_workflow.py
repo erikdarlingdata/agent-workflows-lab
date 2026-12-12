@@ -135,7 +135,7 @@ ENGINE_IDS = {
     "check_resume": ("windmill",), "wait_end": ("windmill",), "decide_input": ("windmill",),
     "run_failed_stop": ("windmill",), "parts_end": ("windmill",), "report_runs": ("windmill",), "finish_run_stopped": ("windmill",),
     "start_run_stopped": ("windmill",), "finish_run_continues": ("windmill",), "start_run_continues": ("windmill",),
-    "approval_after": ("windmill",),
+    "approval_after": ("windmill",), "approval_runs": ("windmill",),
     # engines/n8n/generate.py: the node names of the generator that are one word, so that an id can be one (the others hold a space
     # or a comma, which an id cannot). `decide` is also a node name, and is the approval step's own id.
     "Schedule": ("n8n",), "Stopped": ("n8n",),
