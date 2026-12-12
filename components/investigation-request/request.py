@@ -261,7 +261,7 @@ def cut_brief(brief, limit):
 # of such a label is moved under `context_names`, a key that morning-check-check-input reads as a name: it takes the string
 # out of the data and adds it to the strings that the number check blanks out of the write-up. So a write-up that
 # names the database of the alert is not stopped on the digits of its name, and a name is never support for a number.
-# A label on neither list (`Blocked Query`, `Wait Range`, a label that a later Lite adds) holds no data: every string under it
+# A label on neither list (`Blocked Query`, `Longest wait`, a label that a later Lite adds) holds no data: every string under it
 # is null, and a query text is one of them.
 FIGURE_LABELS = frozenset(("blocked sessions", "head blocker session", "total blocked wait", "threshold", "wait range"))
 NAME_LABELS = frozenset(("database", "databases", "contentious object", "program", "programs", "logins", "client host", "file"))
