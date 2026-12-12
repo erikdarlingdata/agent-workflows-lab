@@ -163,10 +163,10 @@ def wait_problems(flow):
     # those of the first build: check_resume compares the `aud` of a token with the resume_url of the requests it is given.
     if wait.get("continue_on_error") is True:
         problems.append("wait_for_approval goes on after its last try (continue_on_error), and it must fail the run")
-    check_body = transforms(mods["check_resume"]).get("body", {}).get("expr")
+    check_body = BUILDER.unwrapped(transforms(mods["check_resume"]).get("body", {}).get("expr"))
     if check_body != WAIT_CHECK_BODY:
         problems.append(f"check_resume does not get the answer body and the requests of the wait: {str(check_body)[:80]!r}")
-    end_in = {k: transforms(end).get(k, {}).get("expr") for k in WAIT_END_INPUTS}
+    end_in = {k: BUILDER.unwrapped(transforms(end).get(k, {}).get("expr")) for k in WAIT_END_INPUTS}
     problems += [f"wait_end {k} is {end_in[k]!r} and not {want!r}" for k, want in WAIT_END_INPUTS.items() if end_in[k] != want]
     return problems
 
@@ -275,7 +275,7 @@ def whole_body_problems(flow, doc):
     for e in doc_entries(doc):
         if "step" in e and isinstance(e.get("in"), str) and e["in"].split(".")[0] in go_on:
             m = next(x for x in walk(flow["value"]["modules"]) if x["id"] in (e["id"], e["id"] + "_call") and x["value"]["type"] == "rawscript")
-            if not transforms(m)["body"]["expr"].endswith(" ?? {}"):
+            if not BUILDER.unwrapped(transforms(m)["body"]["expr"]).endswith(" ?? {}"):
                 problems.append(f"{e['id']}: the body reads a step that goes on and does not end in `?? {{}}`")
     return problems
 
