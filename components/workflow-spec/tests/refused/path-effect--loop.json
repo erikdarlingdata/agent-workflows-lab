@@ -1,0 +1,19 @@
+{
+ "schema": 1,
+ "workflow": "lab-flow",
+ "trigger": {"poll_minutes": 5},
+ "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
+ "parts": [
+  {"id": "window", "step": "morning-check-run-window"},
+  {"id": "each", "for_each": "window.output.sets", "as": "s", "do": [
+   {"id": "claim", "step": "number-check", "in": "s"},
+   {"id": "note_effect", "effect": {"key": "window.output.key", "around": ["claim"], "stale_after_seconds": 600, "stops": {"already_done": "done", "in_progress": "busy"}}}
+  ]}
+ ],
+ "report": [
+  {"id": "more", "for_each": "window.output.sets", "as": "t", "do": [
+   {"id": "second", "step": "number-check", "in": "t"},
+   {"id": "second_effect", "effect": {"key": "window.output.key", "around": ["second"], "step_name": "y-step", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}}
+  ]}
+ ]
+}

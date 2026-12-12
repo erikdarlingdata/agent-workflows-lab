@@ -886,6 +886,21 @@ class Generated(unittest.TestCase):
             if out.exists():
                 out.unlink()
 
+    def test_the_command_line_reads_a_file_with_a_bom_or_in_utf16_as_the_checker_does(self):
+        # The checker accepts both (a PowerShell 5 redirect writes UTF-16), so the generator may not end in a traceback on them.
+        here = Path(__file__).resolve().parent
+        text = SOURCE.read_bytes().decode("utf-8")
+        for name, data in (("bom", b"\xef\xbb\xbf" + text.encode("utf-8")), ("utf16", b"\xff\xfe" + text.encode("utf-16-le"))):
+            source, out = here / f"{name}-source.tmp", here / f"{name}-generated.tmp"
+            try:
+                source.write_bytes(data)
+                self.assertEqual(generate.main([str(source), "--out", str(out)]), 0, name)
+                self.assertEqual(out.read_bytes(), COMMITTED.read_bytes(), name)
+            finally:
+                for each in (source, out):
+                    if each.exists():
+                        each.unlink()
+
     def test_generate_is_stable(self):
         self.assertEqual(generate.render(generate.generate(copy.deepcopy(DOC))), generate.render(EXPORT))
 

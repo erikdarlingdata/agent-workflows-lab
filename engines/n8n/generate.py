@@ -891,7 +891,8 @@ def main(argv=None):
     parser.add_argument("file")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
-    doc = json.loads(Path(args.file).read_bytes().decode("utf-8"))
+    # The checker's own reader, so a file it accepts (a BOM, or UTF-16 from a PowerShell 5 redirect) is read here too
+    doc = json.loads(check_workflow.decode(Path(args.file).read_bytes()))
     Path(args.out).write_bytes(render(generate(doc)))
     return 0
 

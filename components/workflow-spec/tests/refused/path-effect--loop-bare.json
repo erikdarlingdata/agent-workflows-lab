@@ -9,11 +9,7 @@
    {"id": "first", "step": "number-check", "in": "s"}
   ]},
   {"id": "claim", "step": "number-check"},
-  {"id": "claim_effect", "effect": {"key": "each", "around": ["claim"], "step_name": "x-step", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
-  {"id": "more", "for_each": "window.output.sets", "as": "t", "do": [
-   {"id": "second", "step": "number-check", "in": "t"},
-   {"id": "second_effect", "effect": {"key": "each", "around": ["second"], "step_name": "y-step", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}}
-  ]}
+  {"id": "claim_effect", "effect": {"key": "each", "around": ["claim"], "step_name": "x-step", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}}
  ],
  "report": []
 }
