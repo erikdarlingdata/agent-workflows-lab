@@ -452,7 +452,7 @@ def main():
     code, lines, bases = run_main(["--listen"], gate, Held, after="gate")
     stop = lines[0].get("stopped") if len(lines) == 1 and isinstance(lines[0], dict) else ""
     tried = list(Held.tried)
-    ok = (code == 1 and tried == [want] and "no wait_until" not in stop and "cannot listen on" in stop)
+    ok = (code == 1 and tried == [urllib.parse.urlsplit(default).port] and "no wait_until" not in stop and "cannot listen on" in stop)
     kept = run_main(["--listen"], Graph(default, end_in(3), key="gate"), Held)
     stop_kept = kept[1][0].get("stopped") if len(kept[1]) == 1 and isinstance(kept[1][0], dict) else ""
     ok = ok and kept[0] == 1 and "no wait_until" in stop_kept

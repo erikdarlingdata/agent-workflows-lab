@@ -956,6 +956,7 @@ class Generated(unittest.TestCase):
     def test_an_end_stop_before_start_run_and_a_file_with_no_report_make_no_copy(self):
         end = copy.deepcopy(FIRST_DOC)
         end["parts"][0]["on_false"] = "end"
+        end["ledger"]["start_after"] = "later"  # the checker refuses a start_after step that ends the run, so the end is before it
         bare = copy.deepcopy(FIRST_DOC)
         bare["report"] = []
         for what, doc in (("on_false end", end), ("no report", bare)):
