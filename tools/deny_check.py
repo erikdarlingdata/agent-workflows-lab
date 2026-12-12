@@ -91,38 +91,54 @@ def read_text(path):
     return decode_text(read_bytes(path))
 
 
-def decode_deny_list(raw):
-    """The text of a deny list. decode_text reads UTF-16 with no BOM only when the first hundred characters are all Latin-1, so a
+def deny_list_readings(raw):
+    """The texts a deny list can be read as, the UTF-16 one first when there are two, and the one decode_text gives last. decode_text reads UTF-16 with no BOM only when the first hundred characters are all Latin-1, so a
     list with a Cyrillic, Greek or CJK name read as garbage: the NULs were dropped, the rest was read as cp1252, no name matched
     anything, and every file passed. A list is short and is read whole, so a list with no BOM is read as UTF-16 when its NULs sit
     mostly in one byte position of each pair (the high byte of the Latin-1 characters and of each line break).
 
     That test also fires for a UTF-8 or cp1252 list that holds a single NUL byte, and the UTF-16 reading of such a list is garbage
-    that holds no name. So when the test picks UTF-16 the text has both readings, the UTF-16 one and the one decode_text gives
-    (the reading before this test existed), one after the other. A wrong reading then adds names that are garbage and never takes
+    that holds no name. So when the test picks UTF-16 the list has both readings, the UTF-16 one and the one decode_text gives
+    (the reading before this test existed). A wrong reading then adds names that are garbage and never takes
     a right one away. The UTF-16 reading takes an even number of bytes: an odd last byte would read as U+FFFD, a name on its own line.
     A list needs a BOM to be read as UTF-16 in every case: with no BOM it is read right only when its NULs sit mostly in one byte
-    position, which a list with no Latin-1 character and no line break does not have (#362)."""
+    position, which a list with no Latin-1 character and no line break does not have (#362).
+    The readings are kept apart, and not joined into one text, so each name is numbered in its own reading (see load_names)."""
     main_reading = decode_text(raw)
     if not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         low_nuls = raw[0::2].count(0)
         high_nuls = raw[1::2].count(0)
         even = raw[: len(raw) // 2 * 2]
         if high_nuls > 2 * low_nuls:
-            return even.decode("utf-16-le", errors="replace") + "\n" + main_reading
+            return [even.decode("utf-16-le", errors="replace"), main_reading]
         if low_nuls > 2 * high_nuls:
-            return even.decode("utf-16-be", errors="replace") + "\n" + main_reading
-    return main_reading
+            return [even.decode("utf-16-be", errors="replace"), main_reading]
+    return [main_reading]
 
 
-def load_names(path):
+def names_of(text):
+    """The names of one reading of a deny list, casefolded, each with its entry number: its place among the names of that reading."""
     names = []
-    for line in decode_deny_list(read_bytes(path)).splitlines():
+    for line in text.splitlines():
         name = line.strip()
         # A name that is only U+FFFD (a byte that did not decode) is in every file that has a bad byte, so it is no name.
         if name.strip("�").strip() and not name.startswith("#"):
             names.append(name.casefold())
-    return names
+    return list(enumerate(names, start=1))
+
+
+def load_names(path):
+    """A list of (entry number, name). An entry number is the name's place in its own reading, and the reading decode_text gives
+    (the one a reader counts in the file) is listed first, so its numbers match the file. A name that another reading has too is
+    kept once, under the number of the first reading that has it. A name repeated inside one reading keeps each of its entries."""
+    entries = []
+    seen = set()
+    # The decode_text reading is the last of the readings, and goes first here.
+    for text in reversed(deny_list_readings(read_bytes(path))):
+        found = names_of(text)
+        entries.extend((entry, name) for entry, name in found if name not in seen)
+        seen.update(name for _, name in found)
+    return entries
 
 
 def run_git(args, data=None):
@@ -194,7 +210,7 @@ def scan(source, raw, names, split):
     for text in decodings(raw):
         # One casefold and one search per name for the whole text, then the lines only for a name that is in it.
         whole = text.casefold()
-        present = [(entry, name) for entry, name in enumerate(names, start=1) if name in whole]
+        present = [(entry, name) for entry, name in names if name in whole]
         if not present:
             continue
         for number, line in enumerate(split(text), start=1):
@@ -229,7 +245,7 @@ def main(argv):
     for number, (path, raw) in enumerate(files, start=1):
         # A path that holds a name is never printed, so the output stays safe to paste.
         path_hits = 0
-        for entry, name in enumerate(names, start=1):
+        for entry, name in names:
             if name in path.casefold():
                 print(f"staged file {number}: its path: deny list entry {entry}")
                 path_hits += 1
