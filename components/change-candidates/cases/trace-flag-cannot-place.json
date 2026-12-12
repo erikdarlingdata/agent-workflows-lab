@@ -1,18 +1,72 @@
 {
-  "description": "A trace flag was turned on at a time that is otherwise ready. Trace flag rows have no previous_capture_time (the design's rule), so the set is cannot_place, also when a row carries a previous_capture_time field.",
+  "description": "A trace flag was turned on at a time that is otherwise ready. Trace flag rows have no previous_capture_time (the design's rule), so the set is cannot_place.",
   "input": {
-    "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "server": "lab-f",
+    "as_of": "2026-03-10T12:00:00Z",
+    "window_hours": 48,
+    "gate": {
+      "status": "ok",
+      "continue": true
+    },
     "answers": {
-      "server_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
-      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
-      "trace_flags": {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 2,
+      "server_config": {
+        "status": "empty",
+        "message": "none",
+        "hints": {
+          "effective_start": "2026-03-08T12:00:00.0000000Z",
+          "window_truncated": false,
+          "truncation_note": null
+        }
+      },
+      "database_config": {
+        "status": "empty",
+        "message": "none",
+        "hints": {
+          "effective_start": "2026-03-08T12:00:00.0000000Z",
+          "window_truncated": false,
+          "truncation_note": null
+        }
+      },
+      "trace_flags": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "effective_start": "2026-03-08T12:00:00.0000000Z",
+        "window_truncated": false,
+        "truncation_note": null,
+        "change_count": 1,
         "changes": [
-          {"change_time": "2026-03-09T20:00:00.0000000", "trace_flag": 3226, "previous_status": "Off", "new_status": "On", "scope": "Global", "is_global": "Yes", "is_session": "No", "change_description": "enabled"},
-          {"change_time": "2026-03-09T21:00:00.0000000", "trace_flag": 2371, "previous_status": "Off", "new_status": "On", "scope": "Global", "is_global": "Yes", "is_session": "No", "change_description": "enabled", "previous_capture_time": "2026-03-09T20:30:00.0000000"}
-        ]}
+          {
+            "change_time": "2026-03-09T20:00:00.0000000",
+            "trace_flag": 3226,
+            "previous_status": "Off",
+            "new_status": "On",
+            "scope": "Global",
+            "is_global": "Yes",
+            "is_session": "No",
+            "change_description": "enabled"
+          }
+        ]
+      }
     }
   },
-  "expect": {"status": "ok", "continue": true, "outcome": "candidates",
-    "sets": [{"source": "trace_flags", "change_time": "2026-03-09T20:00:00Z", "state": "cannot_place", "rows": 1}, {"source": "trace_flags", "change_time": "2026-03-09T21:00:00Z", "state": "cannot_place", "rows": 1}],
-    "counts": {"ready": 0, "too_recent": 0, "too_old": 0, "cannot_place": 2}, "reason_count": 2}
+  "expect": {
+    "status": "ok",
+    "continue": true,
+    "outcome": "candidates",
+    "sets": [
+      {
+        "source": "trace_flags",
+        "change_time": "2026-03-09T20:00:00Z",
+        "state": "cannot_place",
+        "rows": 1
+      }
+    ],
+    "counts": {
+      "ready": 0,
+      "too_recent": 0,
+      "too_old": 0,
+      "cannot_place": 1
+    },
+    "reason_count": 1
+  }
 }

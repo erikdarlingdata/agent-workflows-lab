@@ -1,0 +1,23 @@
+{
+  "description": "The same two server changes as change-at-the-edge-of-the-span, but the second is 1 second past the 12 hours. It is outside the span of the first, so the first stays ready and the second waits as too_recent.",
+  "input": {
+    "server": "lab-i", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {
+        "server": "lab-i", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 2,
+        "changes": [
+          {"change_time": "2026-03-09T13:00:00.0000000", "configuration_name": "cost threshold for parallelism", "old_value_in_use": 5, "new_value_in_use": 50, "previous_capture_time": "2026-03-09T12:00:00.0000000"},
+          {"change_time": "2026-03-10T01:00:01.0000000", "configuration_name": "max degree of parallelism", "old_value_in_use": 0, "new_value_in_use": 4, "previous_capture_time": "2026-03-10T00:00:00.0000000"}
+        ]
+      },
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}}
+    }
+  },
+  "expect": {"status": "ok", "continue": true, "outcome": "candidates",
+    "sets": [
+      {"source": "server_config", "change_time": "2026-03-09T13:00:00Z", "state": "ready", "rows": 1},
+      {"source": "server_config", "change_time": "2026-03-10T01:00:01Z", "state": "too_recent", "rows": 1}
+    ],
+    "counts": {"ready": 1, "too_recent": 1, "too_old": 0, "cannot_place": 0}}
+}

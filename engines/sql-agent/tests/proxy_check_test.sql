@@ -12,7 +12,8 @@ prefix awl_pcheck_. It runs the check batch of the install script against each l
 checks the answers and the decision: a plain login passes, and a login with IMPERSONATE on
 sa, with CONTROL on sa, with ALTER on another login, with ALTER, CONTROL or TAKE OWNERSHIP
 on a server role that holds CONTROL SERVER, or with VIEW SERVER STATE stops, and so does a
-right on a login or a server role that has a dot in its name. Then it drops everything it
+right on a login or a server role that has a dot in its name, and so does a right on a login made from a certificate (a login
+type other than S, U and G). Then it drops everything it
 made, also when a check fails.
 It touches nothing else: sa only gets a grant to a throwaway login, and the grant goes when
 the login is dropped.
@@ -58,7 +59,7 @@ DECLARE
         SELECT
             @name = MIN(p.name)
         FROM sys.server_principals AS p
-        WHERE p.type = N''S''
+        WHERE p.type IN (N''S'', N''C'')
         AND   LEFT(p.name, LEN(@prefix)) = @prefix;
 
         WHILE @name IS NOT NULL
@@ -72,8 +73,27 @@ DECLARE
             SELECT
                 @name = MIN(p.name)
             FROM sys.server_principals AS p
-            WHERE p.type = N''S''
+            WHERE p.type IN (N''S'', N''C'')
             AND   LEFT(p.name, LEN(@prefix)) = @prefix;
+        END;
+
+        SELECT
+            @name = MIN(c.name)
+        FROM sys.certificates AS c
+        WHERE LEFT(c.name, LEN(@prefix)) = @prefix;
+
+        WHILE @name IS NOT NULL
+        BEGIN
+            SELECT
+                @sql = N''DROP CERTIFICATE '' + QUOTENAME(@name) + N'';'';
+
+            EXECUTE sys.sp_executesql
+                @sql;
+
+            SELECT
+                @name = MIN(c.name)
+            FROM sys.certificates AS c
+            WHERE LEFT(c.name, LEN(@prefix)) = @prefix;
         END;
 
         SELECT
@@ -169,7 +189,7 @@ DECLARE
                         SELECT
                             COUNT_BIG(*)
                         FROM sys.server_principals AS p
-                        WHERE p.type IN (N''S'', N''U'', N''G'')
+                        WHERE p.type <> N''R''
                         AND   p.principal_id <> SUSER_ID()
                         AND
                         (
@@ -271,7 +291,8 @@ VALUES
     (7, N'TAKE OWNERSHIP on a role that holds CONTROL SERVER stops', @prefix + N'role_owner', 1, 0, 0, 0, 0, 0, 1, NULL),
     (8, N'IMPERSONATE on a login with a dot in its name stops', @prefix + N'imp_dot', 1, 0, 0, 0, 0, 1, 0, NULL),
     (9, N'ALTER on a role with a dot in its name stops', @prefix + N'role_dot_alter', 1, 0, 0, 0, 0, 0, 1, NULL),
-    (10, N'ALTER on another login stops', @prefix + N'login_alter', 1, 0, 0, 0, 0, 1, 0, NULL);
+    (10, N'ALTER on another login stops', @prefix + N'login_alter', 1, 0, 0, 0, 0, 1, 0, NULL),
+    (11, N'ALTER on a login made from a certificate stops', @prefix + N'imp_cert', 1, 0, 0, 0, 0, 1, 0, NULL);
 
 SELECT
     @case_count = COUNT_BIG(*)
@@ -404,6 +425,31 @@ BEGIN
         SELECT
             @password = NULL,
             @sql = N'GRANT ALTER ON LOGIN::' + QUOTENAME(@prefix + N'target') + N' TO ' + QUOTENAME(@prefix + N'login_alter') + N';';
+
+        EXECUTE sys.sp_executesql
+            @sql;
+
+        /* A right on a login that is not a Windows or SQL login. The login made from a certificate has type C, and the count of logins
+           the account can impersonate or alter must read every login type except a server role, not only S, U and G. The engine does
+           not allow IMPERSONATE on a login of this type, so the right is ALTER, which the count reads too. */
+        SELECT
+            @password = CONVERT(nvarchar(36), NEWID()) + N'-' + CONVERT(nvarchar(36), NEWID()),
+            @sql = N'CREATE CERTIFICATE ' + QUOTENAME(@prefix + N'cert') + N' ENCRYPTION BY PASSWORD = N''' + @password + N''' WITH SUBJECT = N''awl_pcheck_cert'';';
+
+        EXECUTE sys.sp_executesql
+            @sql;
+
+        SELECT
+            @password = NULL;
+
+        SELECT
+            @sql = N'CREATE LOGIN ' + QUOTENAME(@prefix + N'target_cert') + N' FROM CERTIFICATE ' + QUOTENAME(@prefix + N'cert') + N';';
+
+        EXECUTE sys.sp_executesql
+            @sql;
+
+        SELECT
+            @sql = N'GRANT ALTER ON LOGIN::' + QUOTENAME(@prefix + N'target_cert') + N' TO ' + QUOTENAME(@prefix + N'imp_cert') + N';';
 
         EXECUTE sys.sp_executesql
             @sql;

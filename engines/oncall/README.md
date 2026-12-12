@@ -8,7 +8,7 @@ The host steps of the on-call flow (#126, part 4, #131). They are fixed steps th
 | `oncall-window` | `oncall_window.py` | Copies the window end from `brief.composed_at` of the claim, reads `get_collector_schedules` for each collector of the family, and builds the entry that `morning-check-lite-to-gate` reads. |
 | `oncall-investigation-check` | `oncall_investigation_check.py` | Reads `{"investigation": <output of investigation-step or null>}` and stops the run (`continue` false, outcome `investigation_failed`, status the investigation's own or `error`) when the investigation's `continue` is not true and its status is `error` or `precondition` or it gave no output. Otherwise `ok` with `continue` true: `unavailable` and `not_collected` go on to a report. A missing key is read as null. |
 | `oncall-submit` | `oncall_submit.py` | Sends the `submit` of `investigation-report` to `submit_investigation_report`, after `tools/list` shows that Lite serves it. On `reported` it moves the local copy of this claim to the final files. On `already_reported` it makes or replaces no final file (Lite does not say whose report it holds), removes a temporary file only when its final file is there, and keeps the other temporary files with a reason line. |
-| `oncall-write-report` | `oncall_write_report.py` | Writes the local copy of the report under temporary names, `reports/oncall/<request_id>.<claim_id>.md.tmp` and `.json.tmp`, and never touches the final files `<request_id>.md` and `.json`. `oncall-submit` moves the temporary files to the final names when Lite answers `reported`, so the final files hold the report that Lite holds. The folder is in `.gitignore`. |
+| `oncall-write-report` | `oncall_write_report.py` | Writes the local copy of the report under temporary names, `reports/oncall/<request_id>.<claim_id>.md.tmp` and `.json.tmp`, and never touches the final files `<request_id>.md` and `.json`. `oncall-submit` moves the temporary files to the final names when Lite answers `reported`, so the final files hold the report that Lite holds. In the Markdown file the root cause, the summary and the proposed fix are fenced blocks (the fence is longer than any run of backticks in the text), and the verdict, the names and each evidence entry are code spans, so the agent's text and collected names show as text and never render as a link, an image or a heading. The folder is in `.gitignore`. |
 
 `config.json`: `families` (the families a run may work), `poll_minutes`, `agent_id` (`lab-oncall` in every recording), `collectors` (the collectors to read, for each family) and `max_brief_bytes` (the cap of `to-finding`). The module docstring of each step holds its input and output.
 
@@ -21,11 +21,11 @@ A step's `status` is one of the runner's six words. Lite's own word is `lite_sta
 | claim: `claimed` | ok | true | |
 | claim: `already_claimed`, `not_open` or any other refusal | empty | false | claim_refused |
 | claim: the tool is not served | precondition | false | claim_not_served |
-| claim: the call failed, or the answer is not a claim of this request | error | false | claim_failed |
+| claim: the call failed, or the answer is not a claim of this request (it names another request, or its `claim_id` is not a whole GUID) | error | false | claim_failed |
 | window: built | ok | true | |
 | window: the claim cannot give a window | precondition | false | bad_input |
 | window: Lite could not be reached | error | false | window_failed |
-| submit: `reported` | ok | true | submitted |
+| submit: `reported` | ok | true | submitted (`local_copy` says `moved`, `split` when only one of the two final files was replaced, `not_moved` or `none`, with a reason line for a split pair) |
 | submit: `already_reported` | ok | true | already_submitted |
 | submit: any other refusal (`refused`, `invalid`, `lease_lost`, ...) | error | false | submit_refused |
 | submit: the tool is not served | precondition | false | submit_not_served |

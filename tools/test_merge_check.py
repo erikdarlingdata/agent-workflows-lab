@@ -445,7 +445,7 @@ def case_the_no_conflict_sentence_covers_only_the_pairs_that_were_checked(m):
     if "Not checked in a pair, because it shares no history with main: #7, #8." not in orphan.splitlines():
         problems.append("a head with no merge base: the report does not name 7 and 8")
     problems += [] if "shares no history" not in left and "shares no history" not in whole else ["a report with no orphan head names one"]
-    for want in ("Only 1 of the 3 pairs were checked, the first by pull request number, because a run checks at most 1 pairs (MAX_PAIRS in tools/merge_check.py). The other 2 are not reported.",
+    for want in ("Only 1 of the 3 pairs were checked, the first by pull request number, because a run checks at most 500 pairs (MAX_PAIRS in tools/merge_check.py), gives all its merges 180 seconds (MERGE_TOTAL_SECONDS) and stops a merge after 60 seconds (MERGE_SECONDS). The other 2 are not reported.",
                  "Not checked at all, because the head fetch failed or ran out of time: #4."):
         if want not in both.splitlines():
             problems.append(f"a cut and a head not fetched: the report has no line {want!r}")
@@ -542,6 +542,109 @@ def case_a_git_command_over_its_time_limit_is_killed_with_what_it_started(m):
     return [] if len(answers) == 1 and "did not finish" in answers[0] else [f"the command gave {answers!r}"]
 
 
+def case_a_slow_merge_ends_with_a_row_and_a_line_and_the_merges_of_a_run_have_a_total_time(m):
+    """A merge that runs over its limit raises GitTimeout, and the check must not stop on it. The cases make merge_tree raise it, or
+    use a clock that moves, around the real merges of the cases' repository.
+      - The merge of pull request 2 with main is too slow: 2 is in no table of the check and no pair, its number is in `unmerged`,
+        the others are checked as without it, and each merge was given MERGE_SECONDS.
+      - A clock that moves 130 seconds for each merge, with the 180 seconds of MERGE_TOTAL_SECONDS: the first merge has the 60 seconds
+        of its own limit, the second has the 50 that are left, the third pull request is not merged at all, and the pair of the first
+        two is not merged either: the cut is 0 of 1.
+      - A clock that moves 70 seconds for each merge: the pair merge of 1 and 2 gets the 40 seconds that are left, so the limits are
+        60, 60 and 40.
+      - render() with pull requests not merged: each has its row, "No pull request is open." is not said when they are the only
+        ones, and "No pair of pull requests conflicts." is not said beside them.
+      - The second pair merge is too slow: the first pair is reported, and the cut is 1 of 10.
+      - main() puts the row "not merged" and the line that names the pull request into the summary, and exits 0."""
+    problems = []
+    original = m.merge_tree
+
+    def slow(wanted, seen):
+        def merge(repo, ours, theirs, timeout=None):
+            seen.append((ours, theirs, timeout))
+            if wanted(ours, theirs):
+                raise m.GitTimeout("git merge-tree did not finish in 60 seconds")
+            return original(repo, ours, theirs, timeout=timeout)
+        return merge
+
+    with tempfile.TemporaryDirectory() as folder:
+        repo, heads = make_repo(folder)
+        seen, unmerged = [], []
+        m.merge_tree = slow(lambda ours, theirs: theirs == heads[2] and ours == "main", seen)
+        try:
+            got = m.check(repo, "main", heads, unmerged=unmerged)
+        finally:
+            m.merge_tree = original
+        problems += is_exactly("check with the merge of 2 over its limit", got,
+                               ({1: [], 3: [], 4: ["c.txt"], 5: [], 6: []}, {(3, 6): ["b.txt"]}, [4], None))
+        problems += is_exactly("the pull requests not merged", unmerged, [2])
+        problems += is_exactly("the limit of each merge", sorted({timeout for _, _, timeout in seen}), [m.MERGE_SECONDS])
+        report = m.render("main", *got, unmerged=unmerged)
+        for want in ("| #2 | not merged |  |", "| #1 | clean |  |",
+                     "Not checked at all, because the merge with main ran over its time or the time for the merges was used: #2."):
+            problems += [] if want in report.splitlines() else [f"the report has no line {want!r}"]
+        problems += [] if "No pair of pull requests conflicts." not in report.splitlines() else ["a report with a pull request not merged says that no pair conflicts"]
+
+        seen, unmerged = [], []
+        m.merge_tree = slow(lambda ours, theirs: False, seen)
+        try:
+            got = m.check(repo, "main", {1: heads[1], 2: heads[2], 3: heads[3]}, clock=lambda: 130 * len(seen), unmerged=unmerged)
+        finally:
+            m.merge_tree = original
+        if (m.MERGE_SECONDS, m.MERGE_TOTAL_SECONDS) != (60, 180):
+            problems.append("the limits are not 60 and 180, so this case does not mean what it says")
+        problems += is_exactly("check with a total time that the merges use up", got, ({1: [], 2: []}, {}, [], (0, 1)))
+        problems += is_exactly("the pull requests not merged when the total is used", unmerged, [3])
+        problems += is_exactly("the limits of the merges under a total", [timeout for _, _, timeout in seen], [60, 50])
+
+        # A clock that moves 70 seconds for each merge, pull requests 1 and 2 and their pair: the pair merge gets what is left of the
+        # total (180 - 140), not the whole 60 seconds, so a run cannot go past the total by up to MERGE_SECONDS.
+        seen, unmerged = [], []
+        m.merge_tree = slow(lambda ours, theirs: False, seen)
+        try:
+            m.check(repo, "main", {1: heads[1], 2: heads[2]}, clock=lambda: 70 * len(seen), unmerged=unmerged)
+        finally:
+            m.merge_tree = original
+        problems += is_exactly("the limits of two merges and their pair merge under a total", [timeout for _, _, timeout in seen], [60, 60, 40])
+
+        # The report of pull requests that were not merged is checked on its own, with no pull request in the answer of check().
+        only = m.render("main", {}, {}, [], None, (), [1, 2]).splitlines()
+        for want in ("| #1 | not merged |  |", "| #2 | not merged |  |"):
+            problems += [] if want in only else [f"a report of only pull requests not merged has no row {want!r}"]
+        problems += [] if "No pull request is open." not in only else ["a report of only pull requests not merged says that no pull request is open"]
+        some = m.render("main", {1: [], 3: []}, {}, [], None, (), [2]).splitlines()
+        problems += [] if "No pair of pull requests conflicts." not in some else ["a report with a pull request not merged and the rest clean says that no pair conflicts"]
+
+        seen, unmerged = [], []
+        m.merge_tree = slow(lambda ours, theirs: ours != "main" and len([1 for s in seen if s[0] != "main"]) == 2, seen)
+        try:
+            got = m.check(repo, "main", heads, unmerged=unmerged)
+        finally:
+            m.merge_tree = original
+        problems += is_exactly("check with the second pair over its limit", got, (EXPECTED[0], {(1, 2): ["a.txt"]}, [4], (1, 10)))
+        problems += is_exactly("no pull request not merged when only a pair is slow", unmerged, [])
+        problems += [] if "Only 1 of the 10 pairs were checked" in m.render("main", *got) else ["the report does not say that the pairs were cut"]
+
+        # The same through main(): the summary has the row and the line, and a slow merge is no failed job.
+        for number in heads:
+            git(repo, "update-ref", f"refs/merge-check/{number}", heads[number])
+        summary = pathlib.Path(folder) / "summary.md"
+        originals = (m.list_open_pull_requests, m.fetch_heads)
+        m.list_open_pull_requests = lambda repository: dict(heads)
+        m.fetch_heads = lambda repo, listed: []
+        m.merge_tree = slow(lambda ours, theirs: theirs == heads[2] and ours == "main", [])
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = m.main(["--repository", "o/r", "--repo", str(repo), "--base", "main", "--summary", str(summary)])
+        finally:
+            m.list_open_pull_requests, m.fetch_heads = originals
+            m.merge_tree = original
+        lines = summary.read_text(encoding="utf-8").splitlines()
+        problems += is_exactly("the exit code of a slow merge", code, 0)
+        problems += [] if "| #2 | not merged |  |" in lines else ["main: the summary has no row not merged for 2"]
+    return problems
+
+
 def jobs_of(text):
     """{job name: its text} of the jobs section of a workflow file."""
     lines = text.split("\n")
@@ -621,29 +724,33 @@ CASES = [
     case_a_www_in_a_file_name_is_escaped_so_that_it_is_no_link,
     case_the_no_conflict_sentence_covers_only_the_pairs_that_were_checked,
     case_a_run_exits_1_when_no_head_was_fetched_and_a_failed_fetch_among_fetched_heads_is_exit_0,
+    case_a_slow_merge_ends_with_a_row_and_a_line_and_the_merges_of_a_run_have_a_total_time,
 ]
 CASES_BY_NAME = {case.__name__: case for case in CASES}
 (CHECK, TABLE, PIPE, ERROR, FILES, UNICODE_NAME, LIST, NO_BASE, UNTOUCHED, FETCH, MARKUP, NOT_FETCHED, FETCH_TOTAL, CAP, KILL,
- WORKFLOW_CASE, WWW, SENTENCE, EXIT) = (case.__name__ for case in CASES)
+ WORKFLOW_CASE, WWW, SENTENCE, EXIT, MERGE_TIME) = (case.__name__ for case in CASES)
 
-PAIR_LOOP = ("    for done, (a, b) in enumerate(itertools.combinations(sorted(merged), 2)):\n        if done == max_pairs:\n"
-             "            cut = (max_pairs, len(merged) * (len(merged) - 1) // 2)\n            break\n"
-             "        _, files = merge_tree(repo, merged[a], merged[b])\n")
+PAIR_LOOP = ("    for done, (a, b) in enumerate(itertools.combinations(sorted(merged), 2)):\n"
+             "        left = MERGE_TOTAL_SECONDS - (clock() - started)\n        if done == max_pairs or left <= 0:\n"
+             "            cut = (done, total)\n            break\n"
+             "        try:\n            _, files = merge_tree(repo, merged[a], merged[b], timeout=min(MERGE_SECONDS, left))\n"
+             "        except GitTimeout as error:\n            print(f\"pair #{a} and #{b}: not merged, {error}\", file=sys.stderr)\n"
+             "            cut = (done, total)\n            break\n")
 
 # (name, the exact text to replace once, its replacement, the case that must fail on it)
 PLANTS = [
     ("the pair check skips main", PAIR_LOOP,
      "    for a, b in itertools.combinations(sorted(heads), 2):\n        _, files = merge_tree(repo, heads[a], heads[b])\n", CHECK),
-    ("a run has no cap on its pairs", "        if done == max_pairs:\n", "        if False:\n", CAP),
-    ("a run checks one pair past its cap", "        if done == max_pairs:\n", "        if done > max_pairs:\n", CAP),
+    ("a run has no cap on its pairs", "        if done == max_pairs or left <= 0:\n", "        if left <= 0:\n", CAP),
+    ("a run checks one pair past its cap", "        if done == max_pairs or left <= 0:\n", "        if done > max_pairs or left <= 0:\n", CAP),
     ("a cut is not said", "    if cut:\n", "    if False:\n", CAP),
-    ("a report of pairs not all checked says that no pair conflicts", "    elif not_fetched or cut or left_out or no_base:\n", "    elif False:\n", SENTENCE),
-    ("a report of a cut says that no pair conflicts", "    elif not_fetched or cut or left_out or no_base:\n", "    elif not_fetched or left_out or no_base:\n", CAP),
-    ("a report of heads not fetched says that no pair conflicts", "    elif not_fetched or cut or left_out or no_base:\n", "    elif cut or left_out or no_base:\n", SENTENCE),
-    ("a report of a head that conflicts with main says that no pair conflicts", "    elif not_fetched or cut or left_out or no_base:\n",
-     "    elif not_fetched or cut or no_base:\n", SENTENCE),
-    ("a report of a head with no merge base says that no pair conflicts", "    elif not_fetched or cut or left_out or no_base:\n",
-     "    elif not_fetched or cut or left_out:\n", SENTENCE),
+    ("a report of pairs not all checked says that no pair conflicts", "    elif not_fetched or unmerged or cut or left_out or no_base:\n", "    elif False:\n", SENTENCE),
+    ("a report of a cut says that no pair conflicts", "    elif not_fetched or unmerged or cut or left_out or no_base:\n", "    elif not_fetched or unmerged or left_out or no_base:\n", CAP),
+    ("a report of heads not fetched says that no pair conflicts", "    elif not_fetched or unmerged or cut or left_out or no_base:\n", "    elif unmerged or cut or left_out or no_base:\n", SENTENCE),
+    ("a report of a head that conflicts with main says that no pair conflicts", "    elif not_fetched or unmerged or cut or left_out or no_base:\n",
+     "    elif not_fetched or unmerged or cut or no_base:\n", SENTENCE),
+    ("a report of a head with no merge base says that no pair conflicts", "    elif not_fetched or unmerged or cut or left_out or no_base:\n",
+     "    elif not_fetched or unmerged or cut or left_out:\n", SENTENCE),
     ("a head with no merge base is not named", "    if no_base:\n", "    if False:\n", SENTENCE),
     ("the line of a cut is dropped when a head is not fetched", "    if cut:\n", "    if cut and not not_fetched:\n", SENTENCE),
     ("a run exits 1 when every fetched head conflicts with main", "    if opened and not heads:\n",
@@ -654,7 +761,7 @@ PLANTS = [
     ("a run exits 1 for any head not fetched", "    if opened and not heads:\n", "    if not_fetched:\n", EXIT),
     ("a run with no open pull request exits 1", "    if opened and not heads:\n", "    if not heads:\n", EXIT),
     ("a run writes no report when no head was fetched", "    print(report)\n    if args.summary:\n", "    if not heads:\n        return 1\n    print(report)\n    if args.summary:\n", EXIT),
-    ("main leaves the heads not fetched out of the report", "render(args.base, against_main, pairs, left_out, cut, not_fetched)",
+    ("main leaves the heads not fetched out of the report", "render(args.base, against_main, pairs, left_out, cut, not_fetched, unmerged)",
      "render(args.base, against_main, pairs, left_out, cut)", EXIT),
     ("main reads the ref of a head that was not fetched", "for n in opened if n not in not_fetched}", "for n in opened}", EXIT),
     ("a www in a name is not escaped", '    return WWW.sub(lambda found: found.group()[:-1] + "\\\\.", escaped)\n', "    return escaped\n", WWW),
@@ -665,7 +772,7 @@ PLANTS = [
     ("a head that is not fetched has no row", "            if number in not_fetched:\n", "            if False:\n", NOT_FETCHED),
     ("a fetch that fails stops the run", "        except RuntimeError as error:\n", "        except KeyError as error:\n", NOT_FETCHED),
     ("a fetch has no time limit", "timeout=min(FETCH_SECONDS, left))", "timeout=None)", NOT_FETCHED),
-    ("the fetches have no total time", "        if left <= 0:\n", "        if False:\n", FETCH_TOTAL),
+    ("the fetches have no total time", "        if left <= 0:\n            print(f\"#{number}: not fetched", "        if False:\n            print(f\"#{number}: not fetched", FETCH_TOTAL),
     ("a fetch has the whole limit whatever is left of the total", "timeout=min(FETCH_SECONDS, left))", "timeout=FETCH_SECONDS)", FETCH_TOTAL),
     ("the heads are fetched with one command", "        try:\n            git(repo, \"fetch\", \"--no-tags\", \"origin\", f\"+refs/pull/{number}/head:refs/merge-check/{number}\", env=env,",
      "        try:\n            git(repo, \"fetch\", \"--no-tags\", \"origin\", *[f\"+refs/pull/{n}/head:refs/merge-check/{n}\" for n in sorted(heads)], env=env,", NOT_FETCHED),
@@ -712,6 +819,23 @@ PLANTS = [
     ("the merge runs without -z", '"--write-tree", "-z", ', '"--write-tree", ', UNICODE_NAME),
     ("the pair loop drops the last clean pull request", "enumerate(itertools.combinations(sorted(merged), 2))",
      "enumerate(itertools.combinations(sorted(merged)[:-1], 2))", CHECK),
+    ("a merge has no time limit", "merge_tree(repo, base, heads[number], timeout=min(MERGE_SECONDS, left))", "merge_tree(repo, base, heads[number])", MERGE_TIME),
+    ("a merge has the whole limit whatever is left of the total", "merge_tree(repo, base, heads[number], timeout=min(MERGE_SECONDS, left))",
+     "merge_tree(repo, base, heads[number], timeout=MERGE_SECONDS)", MERGE_TIME),
+    ("a slow merge with main stops the run", "        except GitTimeout as error:\n            print(f\"#{number}: not merged,", "        except KeyError as error:\n            print(f\"#{number}: not merged,", MERGE_TIME),
+    ("a slow merge with main is merged as a clean one", "            unmerged.append(number)\n            continue\n        if not has_merge_base", "            unmerged.append(number)\n            against_main[number] = []\n            continue\n        if not has_merge_base", MERGE_TIME),
+    ("the merges with main have no total time", "        if left <= 0:\n            print(f\"#{number}: not merged", "        if False:\n            print(f\"#{number}: not merged", MERGE_TIME),
+    ("the pair merges have no total time", "        if done == max_pairs or left <= 0:\n", "        if done == max_pairs:\n", MERGE_TIME),
+    ("a slow pair merge stops the run", "        except GitTimeout as error:\n            print(f\"pair #", "        except KeyError as error:\n            print(f\"pair #", MERGE_TIME),
+    ("a pair merge has the whole limit whatever is left of the total", "merge_tree(repo, merged[a], merged[b], timeout=min(MERGE_SECONDS, left))",
+     "merge_tree(repo, merged[a], merged[b], timeout=MERGE_SECONDS)", MERGE_TIME),
+    ("the table is not made when only pull requests are not merged", "    if against_main or not_fetched or unmerged:\n", "    if against_main or not_fetched:\n", MERGE_TIME),
+    ("a report of a pull request not merged and the rest clean says that no pair conflicts", "    elif not_fetched or unmerged or cut or left_out or no_base:\n",
+     "    elif not_fetched or cut or left_out or no_base:\n", MERGE_TIME),
+    ("a pair merge has no time limit","merge_tree(repo, merged[a], merged[b], timeout=min(MERGE_SECONDS, left))", "merge_tree(repo, merged[a], merged[b])", MERGE_TIME),
+    ("the table has no row for a pull request not merged", "            if number in unmerged:\n", "            if False:\n", MERGE_TIME),
+    ("the report does not name the pull requests not merged", "    if unmerged:\n        lines +=", "    if False:\n        lines +=", MERGE_TIME),
+    ("main leaves the pull requests not merged out of the report", "cut, not_fetched, unmerged)\n", "cut, not_fetched)\n", MERGE_TIME),
     ("the list asks for every state", "pulls?state=open&base=main", "pulls?state=all&base=main", LIST),
     ("the list reads one page", '"api", "--paginate", ', '"api", ', LIST),
 ]

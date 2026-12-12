@@ -5,11 +5,9 @@
  "ledger": {"step": "morning-check-run-ledger", "start_after": "window", "run_key": "$run_key"},
  "parts": [
   {"id": "window", "step": "morning-check-run-window"},
-  {"id": "each", "for_each": "window.output.sets", "as": "s", "do": [
-   {"id": "claim", "step": "number-check", "in": "s"},
-   {"id": "read", "step": "collection-health-gate", "in": "claim.output"},
-   {"id": "note_effect", "effect": {"key": "s.change_key", "around": ["claim", "read"], "stale_after_seconds": 600, "stops": {"already_done": "done", "in_progress": "busy"}}}
-  ]}
+  {"id": "claim", "step": "number-check", "in": "window.output"},
+  {"id": "read", "step": "collection-health-gate", "in": "claim.output"},
+  {"id": "note_effect", "effect": {"key": "window.output.key", "around": ["claim", "read"], "stale_after_seconds": 600, "stops": {"already_done": "done", "in_progress": "busy"}}}
  ],
  "report": [
   {"id": "prepare", "step": "number-check"},

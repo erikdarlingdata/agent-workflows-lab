@@ -10,7 +10,7 @@
         "server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 2,
         "changes": [
           {"change_time": "2026-03-10T06:00:00.0000000", "configuration_name": "max server memory (MB)", "new_value_in_use": 61440, "old_value_in_use": 49152, "previous_capture_time": "2026-03-10T05:00:00.0000000"},
-          {"change_time": "2026-03-09T20:00:00.0000000", "configuration_name": "cost threshold for parallelism", "new_value_in_use": 5, "old_value_in_use": 50, "previous_capture_time": "2026-03-09T19:00:00.0000000"}
+          {"change_time": "2026-03-09T14:00:00.0000000", "configuration_name": "cost threshold for parallelism", "new_value_in_use": 5, "old_value_in_use": 50, "previous_capture_time": "2026-03-09T13:00:00.0000000"}
         ]
       },
       "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
@@ -22,7 +22,7 @@
     "continue": true,
     "outcome": "candidates",
     "sets": [
-      {"source": "server_config", "change_time": "2026-03-09T20:00:00Z", "state": "ready", "rows": 1},
+      {"source": "server_config", "change_time": "2026-03-09T14:00:00Z", "state": "ready", "rows": 1},
       {"source": "server_config", "change_time": "2026-03-10T06:00:00Z", "state": "too_recent", "rows": 1}
     ],
     "counts": {"ready": 1, "too_recent": 1, "too_old": 0, "cannot_place": 0},

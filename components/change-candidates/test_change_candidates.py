@@ -28,7 +28,7 @@ CASES_DIR = os.path.join(HERE, "cases")
 STEP = os.path.join(HERE, "change_candidates.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass.
-MIN_CASES = 63
+MIN_CASES = 70
 
 
 def load_cases():
@@ -207,7 +207,7 @@ def all_problems():
 
 ORIGINAL = {name: getattr(cc, name) for name in (
     "read_answer", "read_notice", "read_row", "read_run", "read_gate", "read_one", "parse_time", "state_of", "group_rows",
-    "placement_problem", "truncation_of", "change_key", "canonical", "stop_document", "outcome_of", "utc_text")}
+    "placement_problem", "overlap_problem", "truncation_of", "change_key", "canonical", "stop_document", "outcome_of", "utc_text")}
 GOOD_NOTICE = {"truncated": False, "effective_start": None}
 
 
@@ -509,6 +509,9 @@ DEFECTS = [
     ("MAX_MESSAGES is one over", "MAX_MESSAGES", 51),
     ("a previous capture equal to the change time is refused", "previous_is_after",
      lambda previous, change_time: previous is not None and previous >= change_time),
+    ("two changes in one span are each judged on their own", "overlap_problem", lambda change_time, changes: None),
+    ("a change exactly 12 hours after a set is outside its span", "overlap_problem",
+     lambda change_time, changes: ORIGINAL["overlap_problem"](change_time, [c for c in changes if c[1] != change_time + timedelta(hours=12)])),
 ]
 
 
@@ -539,7 +542,7 @@ class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defects_are_all_named_once(self):
         names = [description for description, _, _ in DEFECTS]
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(len(DEFECTS), 84)
+        self.assertEqual(len(DEFECTS), 86)
 
     def test_every_planted_defect_names_a_rule_of_the_module(self):
         for description, target, _ in DEFECTS:

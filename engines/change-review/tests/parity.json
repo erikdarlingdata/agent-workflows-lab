@@ -1054,8 +1054,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3180,
-       "sha256": "c4009a8a1d9c3ff3fd765dcfe0a996c4f2e4bc0f60db5f34575b83f0d9bc5ee5"
+       "bytes": 3212,
+       "sha256": "bdbf3671a97d85a5ca8d5140b6b49dafd19409b6252c641ecf1a53183209922e"
       },
       "note": {
        "bytes": 1631,
@@ -1153,8 +1153,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3180,
-       "sha256": "c4009a8a1d9c3ff3fd765dcfe0a996c4f2e4bc0f60db5f34575b83f0d9bc5ee5"
+       "bytes": 3212,
+       "sha256": "bdbf3671a97d85a5ca8d5140b6b49dafd19409b6252c641ecf1a53183209922e"
       },
       "note": {
        "bytes": 1631,
@@ -1256,7 +1256,7 @@
       "sets": [
        {
         "bytes": 5289,
-        "sha256": "211188fef8bb7975ca2c4c9b41f404838f2f0da12001f97d1ea779530844b7f5"
+        "sha256": "33bc8118377cad687640c78d3ea9b566f074ab20c81ec02c1aa48319c3be7ecf"
        }
       ]
      },
@@ -1349,8 +1349,8 @@
      "sha256": "fc0eeecab96500054e5c602487aabe7dfc61663c24be6b5b338bf8a2fe6dd21b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3180,
-     "sha256": "c4009a8a1d9c3ff3fd765dcfe0a996c4f2e4bc0f60db5f34575b83f0d9bc5ee5"
+     "bytes": 3212,
+     "sha256": "bdbf3671a97d85a5ca8d5140b6b49dafd19409b6252c641ecf1a53183209922e"
     }
    },
    "outcome": "noted",
@@ -2510,8 +2510,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3366,
-       "sha256": "6afddbd04c77703767003775294c06dacda601d6ea8b46cbb2a3d644dd9749b1"
+       "bytes": 3418,
+       "sha256": "946c6f955de5cff75d63666b7744a304e9ac3c5cb69ff2ae2855ab854663855d"
       },
       "note": {
        "bytes": 1774,
@@ -2616,8 +2616,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3366,
-       "sha256": "6afddbd04c77703767003775294c06dacda601d6ea8b46cbb2a3d644dd9749b1"
+       "bytes": 3418,
+       "sha256": "946c6f955de5cff75d63666b7744a304e9ac3c5cb69ff2ae2855ab854663855d"
       },
       "note": {
        "bytes": 1774,
@@ -2719,7 +2719,7 @@
       "sets": [
        {
         "bytes": 6509,
-        "sha256": "f716553311e9d91166bbef094e135700597cd3d6bea3dff55759342864d768ab"
+        "sha256": "626533fa6623fb60a314a66b5c71b70ce9ca2df2d4f5e2d33753987d14c797a4"
        }
       ]
      },
@@ -2812,8 +2812,8 @@
      "sha256": "a39ec7215b85a8d4f0e06d82ffb15e6d7df73e8feb36a0cc72f0730d659d5386"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3366,
-     "sha256": "6afddbd04c77703767003775294c06dacda601d6ea8b46cbb2a3d644dd9749b1"
+     "bytes": 3418,
+     "sha256": "946c6f955de5cff75d63666b7744a304e9ac3c5cb69ff2ae2855ab854663855d"
     }
    },
    "outcome": "noted",
@@ -3980,8 +3980,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3216,
-       "sha256": "b461f68a0efddd2965270d02b7cb7668654d85cd064e39afa4b9e3ca08f5f438"
+       "bytes": 3248,
+       "sha256": "c5ba9fd5e9df3054b56341ef900485a7740c727938a6daccda9ca30ee96010e2"
       },
       "note": {
        "bytes": 1667,
@@ -4093,8 +4093,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3216,
-       "sha256": "b461f68a0efddd2965270d02b7cb7668654d85cd064e39afa4b9e3ca08f5f438"
+       "bytes": 3248,
+       "sha256": "c5ba9fd5e9df3054b56341ef900485a7740c727938a6daccda9ca30ee96010e2"
       },
       "note": {
        "bytes": 1667,
@@ -4196,7 +4196,7 @@
       "sets": [
        {
         "bytes": 6699,
-        "sha256": "5dacf619c0172fcf2eeb9cea84f1856e2a667d649f4c1cb9f190e0f8a01a4e47"
+        "sha256": "d75c695e98b922a8adc9762b4fc663006e961896dc5c2d403107f404a1df39fb"
        }
       ]
      },
@@ -4289,8 +4289,8 @@
      "sha256": "53db94ed013857c6c8078ac4f5f98b8327712c0fa2d0620e1a226dc9c7e64f27"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3216,
-     "sha256": "b461f68a0efddd2965270d02b7cb7668654d85cd064e39afa4b9e3ca08f5f438"
+     "bytes": 3248,
+     "sha256": "c5ba9fd5e9df3054b56341ef900485a7740c727938a6daccda9ca30ee96010e2"
     }
    },
    "outcome": "noted",
@@ -5456,8 +5456,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3278,
-       "sha256": "3757f508e5dc8258cd4091bad10a376c413170fc7014d3f04905acd9ebc8bc6e"
+       "bytes": 3310,
+       "sha256": "4b84cd62829f2b739c5917ec6fb9413e66b905440efa3a257ef1ee9d63b6e418"
       },
       "note": {
        "bytes": 1729,
@@ -5562,8 +5562,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3278,
-       "sha256": "3757f508e5dc8258cd4091bad10a376c413170fc7014d3f04905acd9ebc8bc6e"
+       "bytes": 3310,
+       "sha256": "4b84cd62829f2b739c5917ec6fb9413e66b905440efa3a257ef1ee9d63b6e418"
       },
       "note": {
        "bytes": 1729,
@@ -5665,7 +5665,7 @@
       "sets": [
        {
         "bytes": 6539,
-        "sha256": "bab7dba99cda15e7ff0a1f2e6700cca4db34802002e466e6b0c4b6ecf628e07a"
+        "sha256": "b7923fa81356d0a1404042ae794a7738edc0a213dd7e265497b462f853c62f4d"
        }
       ]
      },
@@ -5758,8 +5758,8 @@
      "sha256": "79499a74919ca5c420d84691a9e1edda52f88272839f08cf0bb62b33352dc21c"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3278,
-     "sha256": "3757f508e5dc8258cd4091bad10a376c413170fc7014d3f04905acd9ebc8bc6e"
+     "bytes": 3310,
+     "sha256": "4b84cd62829f2b739c5917ec6fb9413e66b905440efa3a257ef1ee9d63b6e418"
     }
    },
    "outcome": "noted",
@@ -6925,8 +6925,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3270,
-       "sha256": "d33978ec486f0f09c38d0772d2b650a77e1a9523854922c54e2ddccb906f9a91"
+       "bytes": 3302,
+       "sha256": "76a17413d06b899b799a25236358e2688ecf68e4103c06f223077ad29c4c27a2"
       },
       "note": {
        "bytes": 1721,
@@ -7031,8 +7031,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3270,
-       "sha256": "d33978ec486f0f09c38d0772d2b650a77e1a9523854922c54e2ddccb906f9a91"
+       "bytes": 3302,
+       "sha256": "76a17413d06b899b799a25236358e2688ecf68e4103c06f223077ad29c4c27a2"
       },
       "note": {
        "bytes": 1721,
@@ -7134,7 +7134,7 @@
       "sets": [
        {
         "bytes": 6537,
-        "sha256": "66ce1ba06bdd22b666681f1d97af13aba8f4aa4558bf87d5f55793c2038bc1cd"
+        "sha256": "881a794f3f96b5f7ba0db02ba211f239ec9c107a404051362f0f2256bdf56bed"
        }
       ]
      },
@@ -7227,8 +7227,8 @@
      "sha256": "2fe600d684370d2139f9283fea4b7acfcb82b26227da2bf459f5dd68f769f25f"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3270,
-     "sha256": "d33978ec486f0f09c38d0772d2b650a77e1a9523854922c54e2ddccb906f9a91"
+     "bytes": 3302,
+     "sha256": "76a17413d06b899b799a25236358e2688ecf68e4103c06f223077ad29c4c27a2"
     }
    },
    "outcome": "noted",
@@ -8250,8 +8250,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3179,
-       "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
+       "bytes": 3211,
+       "sha256": "5ea7d56dc800719152682a61cf5b3fcdb178a10ad03e6e34882f2e05985978cc"
       },
       "note": {
        "bytes": 1630,
@@ -8392,8 +8392,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3179,
-       "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
+       "bytes": 3211,
+       "sha256": "5ea7d56dc800719152682a61cf5b3fcdb178a10ad03e6e34882f2e05985978cc"
       },
       "note": {
        "bytes": 1630,
@@ -8495,7 +8495,7 @@
       "sets": [
        {
         "bytes": 5938,
-        "sha256": "22f47fa86c49e71c168838ff243c426763869510a4b1551ac0c8f04748318bdd"
+        "sha256": "05b4f2faf01b6bd837a3d0be1b23737de07e7d9e2f4c1b98da5960c4f3cd2c77"
        }
       ]
      },
@@ -8588,8 +8588,8 @@
      "sha256": "38a0807b57066ad97aacad89b59096f336f0102ea0516574c132a9cdf18bd29b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3179,
-     "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
+     "bytes": 3211,
+     "sha256": "5ea7d56dc800719152682a61cf5b3fcdb178a10ad03e6e34882f2e05985978cc"
     }
    },
    "outcome": "noted",
@@ -9747,8 +9747,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3192,
-       "sha256": "3b9ee228e35359b59ef5b0caecbf3c574e2f2c5a75efaf447705d371dd0a9ee5"
+       "bytes": 3224,
+       "sha256": "41a9f7c2e074214c630098681599d818b955f7c0fd51009fc21f07dc806a7463"
       },
       "note": {
        "bytes": 1643,
@@ -9851,8 +9851,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3192,
-       "sha256": "3b9ee228e35359b59ef5b0caecbf3c574e2f2c5a75efaf447705d371dd0a9ee5"
+       "bytes": 3224,
+       "sha256": "41a9f7c2e074214c630098681599d818b955f7c0fd51009fc21f07dc806a7463"
       },
       "note": {
        "bytes": 1643,
@@ -9954,7 +9954,7 @@
       "sets": [
        {
         "bytes": 6506,
-        "sha256": "98dd981dadab4f3404d383c6707aa4abf7bbddf243fbd3886c1b6a8919f725d1"
+        "sha256": "dc891aba49d80a4e8ea6082430f55fd2524307b85bb336c8348ce191f94ed240"
        }
       ]
      },
@@ -10047,8 +10047,8 @@
      "sha256": "29a6dafc8e3e404464fa0ee61243f8de7c09236cdd9eca1a81c2accdcb002c39"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3192,
-     "sha256": "3b9ee228e35359b59ef5b0caecbf3c574e2f2c5a75efaf447705d371dd0a9ee5"
+     "bytes": 3224,
+     "sha256": "41a9f7c2e074214c630098681599d818b955f7c0fd51009fc21f07dc806a7463"
     }
    },
    "outcome": "noted",
@@ -11024,8 +11024,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3179,
-       "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
+       "bytes": 3211,
+       "sha256": "5ea7d56dc800719152682a61cf5b3fcdb178a10ad03e6e34882f2e05985978cc"
       },
       "note": {
        "bytes": 1630,
@@ -11120,8 +11120,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3179,
-       "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
+       "bytes": 3211,
+       "sha256": "5ea7d56dc800719152682a61cf5b3fcdb178a10ad03e6e34882f2e05985978cc"
       },
       "note": {
        "bytes": 1630,
@@ -11223,7 +11223,7 @@
       "sets": [
        {
         "bytes": 4970,
-        "sha256": "a07b37d19802576299a7e0571409e5995f77d258b2ec6705672179029a40f284"
+        "sha256": "e1a0dce151d4be328f1bc37f29b93f3daea3de0a253227b4d84995bf9b103a95"
        }
       ]
      },
@@ -11316,8 +11316,8 @@
      "sha256": "38a0807b57066ad97aacad89b59096f336f0102ea0516574c132a9cdf18bd29b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3179,
-     "sha256": "8d55a90655994030adce5410501178a09c6ef9c9a3c6be53f2bc689db2676b01"
+     "bytes": 3211,
+     "sha256": "5ea7d56dc800719152682a61cf5b3fcdb178a10ad03e6e34882f2e05985978cc"
     }
    },
    "outcome": "noted",
@@ -12361,8 +12361,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3199,
-       "sha256": "7963c96e0d0949d46326e18d8e83347591582304673d3428ba7ab86756e87e6c"
+       "bytes": 3231,
+       "sha256": "e87bdeeeac6eb0756dcd07f7895e89107e2a1cff51f0fa9efb0369db5d32bda3"
       },
       "note": {
        "bytes": 1650,
@@ -12460,8 +12460,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3199,
-       "sha256": "7963c96e0d0949d46326e18d8e83347591582304673d3428ba7ab86756e87e6c"
+       "bytes": 3231,
+       "sha256": "e87bdeeeac6eb0756dcd07f7895e89107e2a1cff51f0fa9efb0369db5d32bda3"
       },
       "note": {
        "bytes": 1650,
@@ -12563,7 +12563,7 @@
       "sets": [
        {
         "bytes": 5023,
-        "sha256": "7731eb21e32a7aa60f5fa1397c562666d38f0b416906759f9cfaed55b55f4c20"
+        "sha256": "6997404db1b07c72621a7cfe649c2d4f545eb1d521426ddcd746831e09cbf4dd"
        }
       ]
      },
@@ -12656,8 +12656,8 @@
      "sha256": "d2288bb077c873d19adfe95ffde1f129157d4b083ee78bd3ad9c45335247c0fc"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3199,
-     "sha256": "7963c96e0d0949d46326e18d8e83347591582304673d3428ba7ab86756e87e6c"
+     "bytes": 3231,
+     "sha256": "e87bdeeeac6eb0756dcd07f7895e89107e2a1cff51f0fa9efb0369db5d32bda3"
     }
    },
    "outcome": "noted",
@@ -16343,8 +16343,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -16449,8 +16449,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -16629,7 +16629,7 @@
     {
      "answer": {
       "continue": true,
-      "markdown": "# Change review: lab-f, trace_flags at 2026-03-09T20:00:00Z\nOnly server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds previous_capture_time to trace flag rows and captures database settings on a schedule.\nVerdict: could not check\n\nWhy: The change was not checked: it is cannot_place. a trace flag row has no previous_capture_time\n\n## Change\nKey: e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1\nRun time: 2026-03-10T12:00:00Z\nChanged at (T): 2026-03-09T20:00:00Z\nPrevious capture (P): none, so the change cannot be placed.\nWindow baseline: 2026-03-08T20:00:00Z to 2026-03-09T08:00:00Z\nWindow current: 2026-03-09T20:00:00Z to 2026-03-10T02:00:00Z\nWindow confirm: 2026-03-10T02:00:00Z to 2026-03-10T08:00:00Z\nRow: {\"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"enabled\": true, \"trace_flag\": 1117}\n\n## Metrics\nNo metric was read.\n\n## Gates and what was not judged\nGates: not run for this set.\nCPU is not judged: the check has no percent unit, so no change in CPU is reported either way.\n\n## Explanation\nNo explanation was asked for: the data of this change cannot be trusted.\n",
+      "markdown": "# Change review: `lab-f`, trace_flags at 2026-03-09T20:00:00Z\nOnly server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds previous_capture_time to trace flag rows and captures database settings on a schedule.\nVerdict: could not check\n\n```\nWhy: The change was not checked: it is cannot_place. a trace flag row has no previous_capture_time\n```\n\n## Change\n```\nKey: e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1\nRun time: 2026-03-10T12:00:00Z\nChanged at (T): 2026-03-09T20:00:00Z\nPrevious capture (P): none, so the change cannot be placed.\nWindow baseline: 2026-03-08T20:00:00Z to 2026-03-09T08:00:00Z\nWindow current: 2026-03-09T20:00:00Z to 2026-03-10T02:00:00Z\nWindow confirm: 2026-03-10T02:00:00Z to 2026-03-10T08:00:00Z\nRow: {\"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"enabled\": true, \"trace_flag\": 1117}\n```\n\n## Metrics\n```\nNo metric was read.\n```\n\n## Gates and what was not judged\nGates: not run for this set.\nCPU is not judged: the check has no percent unit, so no change in CPU is reported either way.\n\n## Explanation\nNo explanation was asked for: the data of this change cannot be trusted.\n",
       "note": {
        "as_of": "2026-03-10T12:00:00Z",
        "change_key": "e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1",
@@ -16808,7 +16808,7 @@
       "attempts": 1,
       "change_key": "e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1",
       "ledger_run_key": "n8n:<execution_id>",
-      "markdown": "# Change review: lab-f, trace_flags at 2026-03-09T20:00:00Z\nOnly server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds previous_capture_time to trace flag rows and captures database settings on a schedule.\nVerdict: could not check\n\nWhy: The change was not checked: it is cannot_place. a trace flag row has no previous_capture_time\n\n## Change\nKey: e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1\nRun time: 2026-03-10T12:00:00Z\nChanged at (T): 2026-03-09T20:00:00Z\nPrevious capture (P): none, so the change cannot be placed.\nWindow baseline: 2026-03-08T20:00:00Z to 2026-03-09T08:00:00Z\nWindow current: 2026-03-09T20:00:00Z to 2026-03-10T02:00:00Z\nWindow confirm: 2026-03-10T02:00:00Z to 2026-03-10T08:00:00Z\nRow: {\"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"enabled\": true, \"trace_flag\": 1117}\n\n## Metrics\nNo metric was read.\n\n## Gates and what was not judged\nGates: not run for this set.\nCPU is not judged: the check has no percent unit, so no change in CPU is reported either way.\n\n## Explanation\nNo explanation was asked for: the data of this change cannot be trusted.\n",
+      "markdown": "# Change review: `lab-f`, trace_flags at 2026-03-09T20:00:00Z\nOnly server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds previous_capture_time to trace flag rows and captures database settings on a schedule.\nVerdict: could not check\n\n```\nWhy: The change was not checked: it is cannot_place. a trace flag row has no previous_capture_time\n```\n\n## Change\n```\nKey: e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1\nRun time: 2026-03-10T12:00:00Z\nChanged at (T): 2026-03-09T20:00:00Z\nPrevious capture (P): none, so the change cannot be placed.\nWindow baseline: 2026-03-08T20:00:00Z to 2026-03-09T08:00:00Z\nWindow current: 2026-03-09T20:00:00Z to 2026-03-10T02:00:00Z\nWindow confirm: 2026-03-10T02:00:00Z to 2026-03-10T08:00:00Z\nRow: {\"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"enabled\": true, \"trace_flag\": 1117}\n```\n\n## Metrics\n```\nNo metric was read.\n```\n\n## Gates and what was not judged\nGates: not run for this set.\nCPU is not judged: the check has no percent unit, so no change in CPU is reported either way.\n\n## Explanation\nNo explanation was asked for: the data of this change cannot be trusted.\n",
       "note": {
        "as_of": "2026-03-10T12:00:00Z",
        "change_key": "e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1",
@@ -16900,11 +16900,11 @@
       "sets": [
        {
         "bytes": 6528,
-        "sha256": "eda0b8fd7dcdafd112d97979bf0908386a19187dc0e43040c327018f6cc6a49c"
+        "sha256": "c1c17b7a38228273c3e0b0b197b06cef4b069f0b114a6f835d8367a684bb48a2"
        },
        {
         "bytes": 3671,
-        "sha256": "1954eba78c6b27816f59fd7bc551569499121dd98f6d0cf29864bf54e148cd4a"
+        "sha256": "9db0526aac436209c47bfac400fc32de07ee77aa2cfdbc9b84d39dea43f2c621"
        }
       ]
      },
@@ -17026,11 +17026,11 @@
      "sha256": "433124bcc97070da48788f0d1599ef6f4f20113fe5c9d962021b023ee3f8e64b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3385,
-     "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+     "bytes": 3437,
+     "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
     },
     "lab-f/e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1.json": "{\n  \"server\": \"lab-f\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"change_key\": \"e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1\",\n  \"source\": \"trace_flags\",\n  \"change_time\": \"2026-03-09T20:00:00Z\",\n  \"previous_capture_times\": [],\n  \"windows\": {\n    \"baseline\": {\n      \"start\": \"2026-03-08T20:00:00Z\",\n      \"end\": \"2026-03-09T08:00:00Z\"\n    },\n    \"current\": {\n      \"start\": \"2026-03-09T20:00:00Z\",\n      \"end\": \"2026-03-10T02:00:00Z\"\n    },\n    \"confirm\": {\n      \"start\": \"2026-03-10T02:00:00Z\",\n      \"end\": \"2026-03-10T08:00:00Z\"\n    }\n  },\n  \"rows\": [\n    {\n      \"change_time\": \"2026-03-09T20:00:00.0000000Z\",\n      \"trace_flag\": 1117,\n      \"enabled\": true\n    }\n  ],\n  \"verdict\": \"could not check\",\n  \"rule\": \"not_placed\",\n  \"reasons\": [\n    \"The change was not checked: it is cannot_place. a trace flag row has no previous_capture_time\"\n  ],\n  \"per_metric\": [],\n  \"restart\": {\n    \"flag\": false,\n    \"flagged_settings\": [],\n    \"start_in_window\": false,\n    \"server_start\": null,\n    \"counted_from\": null\n  },\n  \"gates\": null,\n  \"not_judged\": [\n    \"CPU is not judged: the check has no percent unit, so no change in CPU is reported either way.\"\n  ],\n  \"explanation\": {\n    \"kept\": false,\n    \"text\": \"No explanation was asked for: the data of this change cannot be trusted.\"\n  },\n  \"proposed_fix\": null\n}\n",
-    "lab-f/e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1.md": "# Change review: lab-f, trace_flags at 2026-03-09T20:00:00Z\nOnly server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds previous_capture_time to trace flag rows and captures database settings on a schedule.\nVerdict: could not check\n\nWhy: The change was not checked: it is cannot_place. a trace flag row has no previous_capture_time\n\n## Change\nKey: e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1\nRun time: 2026-03-10T12:00:00Z\nChanged at (T): 2026-03-09T20:00:00Z\nPrevious capture (P): none, so the change cannot be placed.\nWindow baseline: 2026-03-08T20:00:00Z to 2026-03-09T08:00:00Z\nWindow current: 2026-03-09T20:00:00Z to 2026-03-10T02:00:00Z\nWindow confirm: 2026-03-10T02:00:00Z to 2026-03-10T08:00:00Z\nRow: {\"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"enabled\": true, \"trace_flag\": 1117}\n\n## Metrics\nNo metric was read.\n\n## Gates and what was not judged\nGates: not run for this set.\nCPU is not judged: the check has no percent unit, so no change in CPU is reported either way.\n\n## Explanation\nNo explanation was asked for: the data of this change cannot be trusted.\n"
+    "lab-f/e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1.md": "# Change review: `lab-f`, trace_flags at 2026-03-09T20:00:00Z\nOnly server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds previous_capture_time to trace flag rows and captures database settings on a schedule.\nVerdict: could not check\n\n```\nWhy: The change was not checked: it is cannot_place. a trace flag row has no previous_capture_time\n```\n\n## Change\n```\nKey: e32309fc2dd66a06108f01b7942ad8bd8244f093e15fc1e6bdfc43beb4cba3e1\nRun time: 2026-03-10T12:00:00Z\nChanged at (T): 2026-03-09T20:00:00Z\nPrevious capture (P): none, so the change cannot be placed.\nWindow baseline: 2026-03-08T20:00:00Z to 2026-03-09T08:00:00Z\nWindow current: 2026-03-09T20:00:00Z to 2026-03-10T02:00:00Z\nWindow confirm: 2026-03-10T02:00:00Z to 2026-03-10T08:00:00Z\nRow: {\"change_time\": \"2026-03-09T20:00:00.0000000Z\", \"enabled\": true, \"trace_flag\": 1117}\n```\n\n## Metrics\n```\nNo metric was read.\n```\n\n## Gates and what was not judged\nGates: not run for this set.\nCPU is not judged: the check has no percent unit, so no change in CPU is reported either way.\n\n## Explanation\nNo explanation was asked for: the data of this change cannot be trusted.\n"
    },
    "outcome": "noted",
    "run_key": "n8n:<execution_id>",
@@ -21091,8 +21091,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 1692,
-       "sha256": "791989cdae76b4d9aee949b9fa54c2e05264ef49693a5ca0c5add013b49efbaf"
+       "bytes": 1724,
+       "sha256": "abd4a965bc73d6e8ba892cba3013ddfaf3e76fdc7d90d9efdd421dea449ec0e9"
       },
       "note": {
        "bytes": 1618,
@@ -21186,8 +21186,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 1692,
-       "sha256": "791989cdae76b4d9aee949b9fa54c2e05264ef49693a5ca0c5add013b49efbaf"
+       "bytes": 1724,
+       "sha256": "abd4a965bc73d6e8ba892cba3013ddfaf3e76fdc7d90d9efdd421dea449ec0e9"
       },
       "note": {
        "bytes": 1618,
@@ -21289,7 +21289,7 @@
       "sets": [
        {
         "bytes": 3962,
-        "sha256": "c01eaf6bac062deede819c0187bdc785956485969eac42867bb0f884c00b476e"
+        "sha256": "6c1356da94eec98fce0cc290ad7e69af3b52f068cec4228849ccb7d03f7c648b"
        }
       ]
      },
@@ -21382,8 +21382,8 @@
      "sha256": "d126b759241dab77ab1c00b7eb70f271ad2f83508964c8825cd11a137e6530b9"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 1692,
-     "sha256": "791989cdae76b4d9aee949b9fa54c2e05264ef49693a5ca0c5add013b49efbaf"
+     "bytes": 1724,
+     "sha256": "abd4a965bc73d6e8ba892cba3013ddfaf3e76fdc7d90d9efdd421dea449ec0e9"
     }
    },
    "outcome": "noted",
@@ -22543,8 +22543,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -22649,8 +22649,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -22752,7 +22752,7 @@
       "sets": [
        {
         "bytes": 6528,
-        "sha256": "eda0b8fd7dcdafd112d97979bf0908386a19187dc0e43040c327018f6cc6a49c"
+        "sha256": "c1c17b7a38228273c3e0b0b197b06cef4b069f0b114a6f835d8367a684bb48a2"
        }
       ]
      },
@@ -22845,8 +22845,8 @@
      "sha256": "433124bcc97070da48788f0d1599ef6f4f20113fe5c9d962021b023ee3f8e64b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3385,
-     "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+     "bytes": 3437,
+     "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
     }
    },
    "outcome": "ledger_failed",
@@ -24006,8 +24006,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -24112,8 +24112,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -24215,7 +24215,7 @@
       "sets": [
        {
         "bytes": 6528,
-        "sha256": "eda0b8fd7dcdafd112d97979bf0908386a19187dc0e43040c327018f6cc6a49c"
+        "sha256": "c1c17b7a38228273c3e0b0b197b06cef4b069f0b114a6f835d8367a684bb48a2"
        }
       ]
      },
@@ -24308,8 +24308,8 @@
      "sha256": "433124bcc97070da48788f0d1599ef6f4f20113fe5c9d962021b023ee3f8e64b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3385,
-     "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+     "bytes": 3437,
+     "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
     }
    },
    "outcome": "ledger_failed",
@@ -25469,8 +25469,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -25576,8 +25576,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -25679,7 +25679,7 @@
       "sets": [
        {
         "bytes": 6689,
-        "sha256": "8a1e77cfd402454244ae38d9221a138f43c43dd31f3e7290a23c979040e42757"
+        "sha256": "255d1126b187787c1a28137a79c8e8b2e7aaaa8448be85477619dabfc2fc5b02"
        }
       ]
      },
@@ -25772,8 +25772,8 @@
      "sha256": "433124bcc97070da48788f0d1599ef6f4f20113fe5c9d962021b023ee3f8e64b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3385,
-     "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+     "bytes": 3437,
+     "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
     }
    },
    "outcome": "ledger_failed",
@@ -27583,8 +27583,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -27689,8 +27689,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -27792,7 +27792,7 @@
       "sets": [
        {
         "bytes": 6528,
-        "sha256": "eda0b8fd7dcdafd112d97979bf0908386a19187dc0e43040c327018f6cc6a49c"
+        "sha256": "c1c17b7a38228273c3e0b0b197b06cef4b069f0b114a6f835d8367a684bb48a2"
        }
       ]
      },
@@ -27885,8 +27885,8 @@
      "sha256": "433124bcc97070da48788f0d1599ef6f4f20113fe5c9d962021b023ee3f8e64b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3385,
-     "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+     "bytes": 3437,
+     "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
     }
    },
    "outcome": "noted",
@@ -29129,7 +29129,7 @@
         "change_count": 1,
         "changes": [
          {
-          "change_time": "2026-03-10T02:00:00.0000000Z",
+          "change_time": "2026-03-10T09:00:00.0000000Z",
           "enabled": true,
           "trace_flag": 1117
          }
@@ -29319,7 +29319,7 @@
       },
       "outcome": "candidates",
       "reasons": [
-       "trace_flags set at 2026-03-10T02:00:00Z: too_recent: the confirm window is not over: the change waits until 2026-03-10T14:15:00Z"
+       "trace_flags set at 2026-03-10T09:00:00Z: too_recent: the confirm window is not over: the change waits until 2026-03-10T21:15:00Z"
       ],
       "server": "lab-f",
       "sets": [
@@ -29360,12 +29360,12 @@
         }
        },
        {
-        "change_key": "cffdf98e5c3bbf02a8091e346631d9ec88f9c571a47e1672105539d3d7e40905",
-        "change_time": "2026-03-10T02:00:00Z",
-        "reason": "the confirm window is not over: the change waits until 2026-03-10T14:15:00Z",
+        "change_key": "0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f",
+        "change_time": "2026-03-10T09:00:00Z",
+        "reason": "the confirm window is not over: the change waits until 2026-03-10T21:15:00Z",
         "rows": [
          {
-          "change_time": "2026-03-10T02:00:00.0000000Z",
+          "change_time": "2026-03-10T09:00:00.0000000Z",
           "enabled": true,
           "trace_flag": 1117
          }
@@ -29374,16 +29374,16 @@
         "state": "too_recent",
         "windows": {
          "baseline": {
-          "end": "2026-03-09T14:00:00Z",
-          "start": "2026-03-09T02:00:00Z"
+          "end": "2026-03-09T21:00:00Z",
+          "start": "2026-03-09T09:00:00Z"
          },
          "confirm": {
-          "end": "2026-03-10T14:00:00Z",
-          "start": "2026-03-10T08:00:00Z"
+          "end": "2026-03-10T21:00:00Z",
+          "start": "2026-03-10T15:00:00Z"
          },
          "current": {
-          "end": "2026-03-10T08:00:00Z",
-          "start": "2026-03-10T02:00:00Z"
+          "end": "2026-03-10T15:00:00Z",
+          "start": "2026-03-10T09:00:00Z"
          }
         }
        }
@@ -29431,7 +29431,7 @@
         "change_count": 1,
         "changes": [
          {
-          "change_time": "2026-03-10T02:00:00.0000000Z",
+          "change_time": "2026-03-10T09:00:00.0000000Z",
           "enabled": true,
           "trace_flag": 1117
          }
@@ -29534,7 +29534,7 @@
       "status": "ok",
       "too_recent": [
        {
-        "change_key": "cffdf98e5c3bbf02a8091e346631d9ec88f9c571a47e1672105539d3d7e40905",
+        "change_key": "0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f",
         "outcome": "too_recent",
         "server": "lab-f",
         "state": "too_recent"
@@ -29584,7 +29584,7 @@
       "servers": [
        {
         "bytes": 1658,
-        "sha256": "b49cadb423cd7d5956e68ddfb2edf2343b1f103dcbba28a76c6895162147605c"
+        "sha256": "ce8c2473717fe9a3186221a20c7de6f5090bfa013aa125fac6cf8b6a4dfcfbbb"
        }
       ]
      },
@@ -30200,8 +30200,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -30306,8 +30306,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -30403,7 +30403,7 @@
         "status": "ok",
         "too_recent": [
          {
-          "change_key": "cffdf98e5c3bbf02a8091e346631d9ec88f9c571a47e1672105539d3d7e40905",
+          "change_key": "0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f",
           "outcome": "too_recent",
           "server": "lab-f",
           "state": "too_recent"
@@ -30417,7 +30417,7 @@
       "sets": [
        {
         "bytes": 6528,
-        "sha256": "eda0b8fd7dcdafd112d97979bf0908386a19187dc0e43040c327018f6cc6a49c"
+        "sha256": "c1c17b7a38228273c3e0b0b197b06cef4b069f0b114a6f835d8367a684bb48a2"
        }
       ]
      },
@@ -30511,15 +30511,15 @@
      "sha256": "433124bcc97070da48788f0d1599ef6f4f20113fe5c9d962021b023ee3f8e64b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3385,
-     "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+     "bytes": 3437,
+     "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
     }
    },
    "outcome": "too_recent",
    "run_key": "n8n:<execution_id>",
    "run_report": {
-    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"noted\"\n    },\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"cffdf98e5c3bbf02a8091e346631d9ec88f9c571a47e1672105539d3d7e40905\",\n      \"state\": \"too_recent\",\n      \"outcome\": \"too_recent\"\n    }\n  ],\n  \"skipped\": []\n}\n",
-    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: reviewed\n\n## Sets\n\n- lab-f 916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 (ready): noted\n- lab-f cffdf98e5c3bbf02a8091e346631d9ec88f9c571a47e1672105539d3d7e40905 (too_recent): too_recent\n\n## Skipped (no note)\n\n- none\n"
+    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"noted\"\n    },\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f\",\n      \"state\": \"too_recent\",\n      \"outcome\": \"too_recent\"\n    }\n  ],\n  \"skipped\": []\n}\n",
+    "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: reviewed\n\n## Sets\n\n- lab-f 916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 (ready): noted\n- lab-f 0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f (too_recent): too_recent\n\n## Skipped (no note)\n\n- none\n"
    },
    "run_status": "succeeded"
   },
@@ -31464,8 +31464,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3176,
-       "sha256": "557e3f85fd17efe5eefe575d631ab2f2002e3efc9f270681ed067cce7f6d28f4"
+       "bytes": 3208,
+       "sha256": "6a9367ba39190a4e3abaaf6b8366d38b25bdbc05d934af7ccaabb00e0839c120"
       },
       "note": {
        "bytes": 1790,
@@ -31559,8 +31559,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3176,
-       "sha256": "557e3f85fd17efe5eefe575d631ab2f2002e3efc9f270681ed067cce7f6d28f4"
+       "bytes": 3208,
+       "sha256": "6a9367ba39190a4e3abaaf6b8366d38b25bdbc05d934af7ccaabb00e0839c120"
       },
       "note": {
        "bytes": 1790,
@@ -31662,7 +31662,7 @@
       "sets": [
        {
         "bytes": 4814,
-        "sha256": "176d84ba6b86a8749ea8db3dfdde5330cdc762e106c66725fbe2c1ef168ddeb8"
+        "sha256": "4df742b4e8cdbb6b944a18edd0d7768e1c4f26b4be8f7e0e213be8b553005393"
        }
       ]
      },
@@ -31755,8 +31755,8 @@
      "sha256": "2c532e165d79e419861e4f1c89639bc1bc3fa7304544d897c9dd56c02ad17c0f"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3176,
-     "sha256": "557e3f85fd17efe5eefe575d631ab2f2002e3efc9f270681ed067cce7f6d28f4"
+     "bytes": 3208,
+     "sha256": "6a9367ba39190a4e3abaaf6b8366d38b25bdbc05d934af7ccaabb00e0839c120"
     }
    },
    "outcome": "noted",
@@ -32916,8 +32916,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -33022,8 +33022,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -33109,7 +33109,7 @@
       "sets": [
        {
         "bytes": 6528,
-        "sha256": "eda0b8fd7dcdafd112d97979bf0908386a19187dc0e43040c327018f6cc6a49c"
+        "sha256": "c1c17b7a38228273c3e0b0b197b06cef4b069f0b114a6f835d8367a684bb48a2"
        }
       ]
      },
@@ -33191,8 +33191,8 @@
      "sha256": "433124bcc97070da48788f0d1599ef6f4f20113fe5c9d962021b023ee3f8e64b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3385,
-     "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+     "bytes": 3437,
+     "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
     }
    },
    "outcome": null,
@@ -33961,8 +33961,8 @@
      "sha256": "433124bcc97070da48788f0d1599ef6f4f20113fe5c9d962021b023ee3f8e64b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3385,
-     "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+     "bytes": 3437,
+     "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
     }
    },
    "outcome": "already_noted",
@@ -35360,8 +35360,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -35466,8 +35466,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -35576,7 +35576,7 @@
       "sets": [
        {
         "bytes": 5537,
-        "sha256": "c0cb0425f29f5b6e2625c38e9fb1db068511438dc7d3221fffd9c6ff783471ae"
+        "sha256": "70d06192332d12241bd67c849525c04989472a35d0a2b4867f8c267169f6130b"
        }
       ]
      },
@@ -35669,8 +35669,8 @@
      "sha256": "433124bcc97070da48788f0d1599ef6f4f20113fe5c9d962021b023ee3f8e64b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3385,
-     "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+     "bytes": 3437,
+     "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
     }
    },
    "outcome": "noted",
@@ -36830,8 +36830,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3241,
-       "sha256": "c8ad191d02a2fe531305107f67aa16587f609b4b42dc7b171d141da89b3cad3d"
+       "bytes": 3293,
+       "sha256": "39a29d872db7170f90717f60c471d40f8ebaedac4961b6dac1c9e2903b529058"
       },
       "note": {
        "bytes": 1811,
@@ -36936,8 +36936,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3241,
-       "sha256": "c8ad191d02a2fe531305107f67aa16587f609b4b42dc7b171d141da89b3cad3d"
+       "bytes": 3293,
+       "sha256": "39a29d872db7170f90717f60c471d40f8ebaedac4961b6dac1c9e2903b529058"
       },
       "note": {
        "bytes": 1811,
@@ -37039,7 +37039,7 @@
       "sets": [
        {
         "bytes": 6488,
-        "sha256": "a2c08f96a375d70bf75b90a4265ddcfe43b3ef6220100398537175dd216c226f"
+        "sha256": "77c0a8b0810870040a4878c8ce9bf07f474f6985ecc6b1a998e1abfe31aa37fd"
        }
       ]
      },
@@ -37132,8 +37132,8 @@
      "sha256": "58cef142798528a7336d1e41a0ad2494110d9c921d14bdc36787bac55a9244e9"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3241,
-     "sha256": "c8ad191d02a2fe531305107f67aa16587f609b4b42dc7b171d141da89b3cad3d"
+     "bytes": 3293,
+     "sha256": "39a29d872db7170f90717f60c471d40f8ebaedac4961b6dac1c9e2903b529058"
     }
    },
    "outcome": "noted",
@@ -40141,8 +40141,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -40247,8 +40247,8 @@
       "change_key": "916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 3385,
-       "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+       "bytes": 3437,
+       "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
       },
       "note": {
        "bytes": 1793,
@@ -40365,7 +40365,7 @@
       "sets": [
        {
         "bytes": 6642,
-        "sha256": "bb6ccf9f22b0f01f405b77b4d4febf9c90ae17768483782321b3c91dec6a0ce4"
+        "sha256": "72077d447ac7e37513e42673673f5f77dd0e656de12bed33ba84362beda44063"
        }
       ]
      },
@@ -40460,8 +40460,8 @@
      "sha256": "433124bcc97070da48788f0d1599ef6f4f20113fe5c9d962021b023ee3f8e64b"
     },
     "lab-f/916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53.md": {
-     "bytes": 3385,
-     "sha256": "4a35938226c45f3969f1b514f662ee3c6f25bcee066ebf0f6c98aeed57f8c1eb"
+     "bytes": 3437,
+     "sha256": "496857c89c968b359873669c7b91980c4cc0fffb471f8757ea346084161036a3"
     }
    },
    "outcome": "noted",
@@ -41207,8 +41207,8 @@
      "answer": {
       "continue": true,
       "markdown": {
-       "bytes": 1552,
-       "sha256": "1f0e2c054198240b9b0da036176751530ad251c56383e0b5a425fd7324f893a2"
+       "bytes": 1584,
+       "sha256": "faf242a5be32df3e47ce45804e4bbbdab5beec6f488973d5123a58c380935660"
       },
       "note": {
        "bytes": 1520,
@@ -41292,8 +41292,8 @@
       "change_key": "c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be",
       "ledger_run_key": "n8n:<execution_id>",
       "markdown": {
-       "bytes": 1552,
-       "sha256": "1f0e2c054198240b9b0da036176751530ad251c56383e0b5a425fd7324f893a2"
+       "bytes": 1584,
+       "sha256": "faf242a5be32df3e47ce45804e4bbbdab5beec6f488973d5123a58c380935660"
       },
       "note": {
        "bytes": 1520,
@@ -41395,7 +41395,7 @@
       "sets": [
        {
         "bytes": 3180,
-        "sha256": "e1b83826b9bc4effbe271ee827c70b39e5b7edf8d9291fa665f9e95c9543f947"
+        "sha256": "e964d2a2b192bf1ef1a5aa85e982933ae0334425e58612a9fc162cf64383d3b0"
        }
       ]
      },
@@ -41488,8 +41488,8 @@
      "sha256": "4ecfe435ced2a96884396ba32d786a42d90fc7f6c00a92c32c229c9eeedea1ae"
     },
     "lab-f/c891f858585a7f9bff5ef48fd6b14b37aed5443347c9396fbb2cc3fb861294be.md": {
-     "bytes": 1552,
-     "sha256": "1f0e2c054198240b9b0da036176751530ad251c56383e0b5a425fd7324f893a2"
+     "bytes": 1584,
+     "sha256": "faf242a5be32df3e47ce45804e4bbbdab5beec6f488973d5123a58c380935660"
     }
    },
    "outcome": "noted",
