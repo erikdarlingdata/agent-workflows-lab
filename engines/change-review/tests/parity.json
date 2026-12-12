@@ -35203,7 +35203,7 @@
    "outcome": "step_failed",
    "run_key": "n8n:<execution_id>",
    "run_report": {
-    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": \"step_failed\",\n  \"servers\": [],\n  \"sets\": [],\n  \"skipped\": []\n}\n",
+    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": \"step_failed\",\n  \"unread\": null,\n  \"servers\": [],\n  \"sets\": [],\n  \"skipped\": []\n}\n",
     "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: step_failed\n\n## Servers\n\n- none\n\n## Sets\n\n- none\n\n## Skipped (no note)\n\n- none\n"
    },
    "run_status": "failed"
