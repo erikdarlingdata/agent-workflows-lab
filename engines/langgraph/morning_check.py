@@ -1849,10 +1849,11 @@ class AnswerServer(http.server.HTTPServer):
         print(json.dumps({"listener": f"a request failed: {sys.exc_info()[0].__name__}"}), file=sys.stderr)
 
 
-def listen(graph, config, base, thread_id, invoke):
+def listen(graph, config, base, thread_id, invoke, after="approvals"):
     """resume --listen: take the approver's POST at the wait's link on 127.0.0.1 until the wait's end, and make the call
     with no token at the end, as the n8n Wait at its limit. A refused answer keeps the listener and the same end. The
-    call at the end is the listener's decision that the wait ran out (LISTENER_WAKE), so it always goes to decide."""
+    call at the end is the listener's decision that the wait ran out (LISTENER_WAKE), so it always goes to decide. `after` is the
+    state key of the step that holds wait_until, the id of the file's approval.after."""
     def state():
         snap = graph.get_state(config)
         return {"next": list(snap.next), "interrupts": [i.value for i in snap.interrupts]}, snap
@@ -1860,7 +1861,7 @@ def listen(graph, config, base, thread_id, invoke):
     st, snap = state()
     if st["next"] != ["wait_for_approval"]:
         return {"stopped": "the thread does not wait for approval, so there is nothing to listen for"}, 1
-    end = parse_end(((snap.values.get("approvals") or {}).get("output") or {}).get("wait_until"))
+    end = parse_end(((snap.values.get(after) or {}).get("output") or {}).get("wait_until"))
     if end is None:
         return {"stopped": "the wait has no wait_until, so a listener would never end"}, 1
     link = urllib.parse.urlsplit(resume_link(base, thread_id))
@@ -1990,9 +1991,10 @@ IN_REPO_STOP = ("Not run: the checkpoint file holds the claim answer of an on-ca
                 "morning-check night, so it lives outside the repository")
 
 
-def main(argv, build, pick_up, ended):
+def main(argv, build, pick_up, ended, after="approvals"):
     """The command line. interpreter.py gives `build` (the graph builder), `pick_up` (the check of a thread that stopped)
-    and `ended` (the last line after a run that raised no stop)."""
+    and `ended` (the last line after a run that raised no stop). `after` is the id of the step whose answer holds the wait's
+    wait_until: the file's approval.after, which `resume --listen` reads."""
     if not tracing_off():
         print(json.dumps({"stopped": "Not run: LangSmith tracing is still on after the engine turned it off"}))
         return 1
@@ -2068,7 +2070,8 @@ def main(argv, build, pick_up, ended):
             print(json.dumps({"next": list(snap.next), "interrupts": [i.value for i in snap.interrupts]}))
             return 0
         if a.listen:
-            result, code = listen(graph, config, a.resume_url, a.thread, lambda arg, **kw: graph.invoke(arg, config, durability="sync", **kw))
+            result, code = listen(graph, config, a.resume_url, a.thread, lambda arg, **kw: graph.invoke(arg, config, durability="sync", **kw),
+                                  after=after)
             print(json.dumps(result))
             return code
         if a.command == "resume":

@@ -17,6 +17,7 @@ import json
 import math
 import re
 import sys
+import unicodedata
 
 STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
 INVESTIGATION_STATUS_WORDS = ("ok", "unavailable", "not_collected", "precondition", "error")
@@ -78,7 +79,7 @@ AS_OF_SHAPE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-9]
 # components/investigation-request/request.py).
 WINDOW_HOURS = 1
 
-GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 # Text of the agent goes into a fixed text only in these shapes, and only when it is also the name of a tool in tool_data
 # or a key of that tool's answer: a bare tool name, a field name, a number as the number check wrote it. Each is matched
 # whole with fullmatch: "$" would let one trailing newline through.
@@ -162,7 +163,7 @@ def read_claim(doc, problems):
         problems.append(f"claim.status is {shown(claim.get('status'))}, expected 'claimed'")
     for field in ("request_id", "claim_id"):
         value = claim.get(field)
-        if not isinstance(value, str) or not GUID.match(value):
+        if not isinstance(value, str) or not GUID.fullmatch(value):
             problems.append(f"claim.{field} is not a GUID: {shown(value)}")
     return claim
 
@@ -311,9 +312,28 @@ def agent_verdict(agent):
     return agent["verdict"] if agent["verdict"] in VERDICTS else None
 
 
+# The categories of a character that no text of this step may hold, except the line feed, the carriage return and the tab of a
+# summary: Cc (an escape, a bell, a null, DEL, a C1 control), Cf (format characters: bidi controls such as U+202E, zero-width
+# characters such as U+200B, U+FEFF), Zl and Zp (the line and paragraph separators U+2028 and U+2029). Lite takes the text as
+# written, and a reader of the report sees such a character as nothing, or as a changed order of the text around it.
+STRAY_CATEGORIES = frozenset(("Cc", "Cf", "Zl", "Zp"))
+
+
+def is_stray_character(char):
+    return unicodedata.category(char) in STRAY_CATEGORIES
+
+
+def summary_has_stray_control(agent):
+    """The summary holds a character of STRAY_CATEGORIES (a control, format, line separator or paragraph separator character)
+    other than a line feed, a carriage return or a tab. The summary goes to Lite as written, so such a character would reach
+    every reader of the report."""
+    return any(is_stray_character(c) and c not in "\n\r\t" for c in agent["summary"])
+
+
 def write_up_fits(agent):
-    """The summary has text, and is short enough for Lite, which refuses a long one and never cuts it."""
-    return 0 < utf16_len(agent["summary"].strip()) <= MAX_SUMMARY_CHARS
+    """The summary has text, is short enough for Lite, which refuses a long one and never cuts it, and holds no control,
+    format, line separator or paragraph separator character but a line break or a tab."""
+    return 0 < utf16_len(agent["summary"].strip()) <= MAX_SUMMARY_CHARS and not summary_has_stray_control(agent)
 
 
 def scalar_leaves(value):
@@ -357,9 +377,95 @@ def answer_pairs(value):
             stack.extend(value)
 
 
+# The echo rule of the number check, copied here because a component never imports an engine (CONTRIBUTING.md, rule 1). It is the
+# same code as _whole_number, NUMBER_WITH_UNIT, _plain_number, _read_number, same_input_value and without_echoed_inputs of
+# engines/morning-check/check_input.py. A test of this folder (test_report.py, the parity of the echo rule) runs both on the same
+# inputs and fails when they decide differently, so the two cannot drift apart (the same way as REPORT_WORKFLOWS of
+# components/workflow-spec/check_workflow.py).
+def _whole_number(value):
+    """The int that an integer or the text of one stands for, or None. A flag is not one."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+# A number and a unit of letters after it, with no space or one: `37h`, `37 h`, `1.5 hours`. A word after it, a letter
+# before it or a second space is not a unit.
+NUMBER_WITH_UNIT = re.compile(r"([+-]?[0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?|[+-]?[0-9]+\.)[ ]?[A-Za-z]+\Z")
+
+
+def _plain_number(text):
+    """The int or the float that the text stands for, or None. Integer text is read as an int, so it stays exact."""
+    whole = _whole_number(text)
+    if whole is not None:
+        return whole
+    try:
+        return float(text.strip())
+    except ValueError:
+        return None
+
+
+def _read_number(value):
+    """The number that a value stands for, or None: an int or a float is itself, a flag is none, and a string is the number
+    that it reads as, with or without a unit of letters after it."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    if not isinstance(value, str):
+        return None
+    plain = _plain_number(value)
+    if plain is not None:
+        return plain
+    unit = NUMBER_WITH_UNIT.match(value.strip())
+    if unit is None:
+        return None
+    return _plain_number(unit.group(1))
+
+
+def same_input_value(left, right):
+    """True when two JSON values are the same value. A flag is not a number here. A number and a string that reads as that
+    number are the same value, in either order. Two integers, or integers and the text of integers, are compared as integers,
+    so the comparison is exact above 2**53. Any other pair reads text as a float. Two strings that both read as numbers are
+    compared as numbers, and a number followed by a unit of letters (`37h`, `37 h`) is the same value as the bare number."""
+    if isinstance(left, bool) != isinstance(right, bool):
+        return False
+    whole_left, whole_right = _whole_number(left), _whole_number(right)
+    if whole_left is not None and whole_right is not None:
+        return whole_left == whole_right
+    if isinstance(left, str) or isinstance(right, str):
+        read_left, read_right = _read_number(left), _read_number(right)
+        if read_left is not None and read_right is not None:
+            return read_left == read_right
+    return left == right
+
+
+def without_echoed_inputs(result, given):
+    """The result of a call without the top-level keys that repeat an input of the call, by name and by value. Lite answers a
+    read with the window it was asked for, so a `hours_back` that the agent chose comes back as a number of the answer. Only
+    the top level of the result is read, and only a key with the same name and the same value."""
+    if not isinstance(result, dict) or not isinstance(given, dict):
+        return result
+    return {k: v for k, v in result.items() if not (k in given and same_input_value(given[k], v))}
+
+
+def answer_of(call):
+    """The answer of a call without the top-level keys that repeat an input of the call. Lite answers a read with the window
+    that it was asked for, so a `hours_back` or `server_name` that the agent chose comes back in the answer: it is the agent's
+    own text, not something Lite measured, so a cited value that only an echo holds is not in the answer."""
+    return without_echoed_inputs(call.get("result"), call.get("input"))
+
+
 def field_in_calls(field, calls):
     """The field is a key, at any depth, of the answer of one of the calls."""
-    return any(key == field for call in calls for key, _ in answer_pairs(call.get("result")))
+    return any(key == field for call in calls for key, _ in answer_pairs(answer_of(call)))
 
 
 def pair_in_calls(field, value, calls):
@@ -376,7 +482,7 @@ def pair_in_calls(field, value, calls):
             return any(leaf_key(item) == wanted for item in child)
         return leaf_key(child) == wanted
 
-    return any(key == field and holds(child) for call in calls for key, child in answer_pairs(call.get("result")))
+    return any(key == field and holds(child) for call in calls for key, child in answer_pairs(answer_of(call)))
 
 
 def argument_value_ok(value):
@@ -406,9 +512,19 @@ def tool_arguments(call):
     return allowed_arguments(call.get("input", {}))
 
 
+def has_control_character(value):
+    """The text holds a character of STRAY_CATEGORIES (a line feed, an escape, DEL, a C1 control, a bidi or zero-width format
+    character, a line or paragraph separator). Such a character goes to Lite as written, and a person reads the evidence as
+    plain text."""
+    return isinstance(value, str) and any(is_stray_character(c) for c in value)
+
+
 def pair_text(field, value):
-    text = json.dumps(value) if not isinstance(value, str) else value
-    return f"{field}={text}"
+    """field=value, with a text value written as JSON text, quotes and escapes included, so that a name which holds a comma
+    and an equals sign reads as one value, never as a further field=value pair. A field that is not shaped as a field name is
+    written as JSON text too, so a key such as `a, b=2` is one name and never a further pair."""
+    name = field if FIELD_NAME.fullmatch(field) else json.dumps(field, ensure_ascii=False)
+    return f"{name}={json.dumps(value, ensure_ascii=False)}"
 
 
 def key_numbers_text(pairs):
@@ -483,6 +599,9 @@ def call_is_for_run(call, run):
         return False
     servers, end, hours = run
     given = call.get("input", {})
+    if call["tool"] == "list_servers" and not given:
+        # The prompt tells the agent to call list_servers with no arguments: it lists every server, so it has no server to name.
+        return True
     name = given.get("server_name")
     if not isinstance(name, str) or name.strip().casefold() not in servers:
         return False
@@ -529,9 +648,17 @@ def cited_evidence(agent, tool_data, claim):
             continue
         held = {}
         for field, value in pairs[tool]:
+            if has_control_character(value):
+                missing.append(f"a value of {field_label(field, calls)} from {tool_label(tool, known)} has a control or format character, "
+                               "so it is not cited")
+                continue
             index = next((i for i, call in enumerate(calls) if pair_in_calls(field, value, [call])), None)
             if index is None:
                 missing.append(f"a value of {field_label(field, calls)} from {tool_label(tool, known)} is not in its answers: {value_label(value)}")
+            elif has_control_character(field):
+                # The key is in the answer, so it would be written as a name in the evidence that goes to Lite.
+                missing.append(f"a value of {field_label(field, calls)} from {tool_label(tool, known)} has a control or format character, "
+                               "so it is not cited")
             else:
                 held.setdefault(index, []).append((field, value))
         for index, chosen in held.items():
@@ -779,6 +906,9 @@ def evaluate(doc):
         elif not agent["evidence"]:
             reasons.append("the write-up cites no evidence")
             texts.append("The write-up cites no evidence.")
+        elif summary_has_stray_control(agent):
+            reasons.append("the summary holds a control, format or separator character")
+            texts.append("The write-up holds a control, format or separator character.")
         elif not write_up_fits(agent):
             reasons.append(f"the summary is empty or longer than the {MAX_SUMMARY_CHARS} characters that Lite accepts")
             texts.append(f"The write-up is empty or longer than the {MAX_SUMMARY_CHARS} characters that Lite accepts.")

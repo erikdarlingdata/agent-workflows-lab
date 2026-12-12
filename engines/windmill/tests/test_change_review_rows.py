@@ -615,13 +615,13 @@ class ChangeReviewRows(unittest.TestCase):
         self.assertEqual(len(FIXTURE["cases"]), 46)
 
     # One test method for each case of the fixture (test_the_case_<name>) and for each file plant (test_the_plant_<name>), made after
-    # the class: a loop in one method put all 45 cases in a case of 156 s and the plants in one of 71 s. CI has no limit for one
+    # the class: a loop in one method put all 46 cases in a case of 156 s and the plants in one of 71 s. CI has no limit for one
     # method: tools/ci_select.py cuts a whole file at FILE_TIMEOUT_SECONDS (600 s), and the split keeps one slow method from
     # hiding which case is slow and lets a failure name its case (#320).
 
     def test_each_generated_method_runs_its_own_case_and_together_they_run_every_case_and_plant_once(self):
-        # Review of PR 324 (#123): a late-bound name made all 45 methods run the last case and every other test stayed green, and a
-        # dropped case left 44 methods and a fixture of 45. The methods run here with the case and the plant check swapped for a
+        # Review of PR 324 (#123): a late-bound name made all 46 methods run the last case and every other test stayed green, and a
+        # dropped case left 45 methods and a fixture of 46. The methods run here with the case and the plant check swapped for a
         # recorder, so this costs no Node run, and each name that arrives is the name of the method.
         saved_rows = dict(FILE_ROWS)
         real = {"check": check, "plant_problem": plant_problem}

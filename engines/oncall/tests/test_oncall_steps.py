@@ -9,6 +9,7 @@ defective copy of one rule, made by patching the step: the case of that rule mus
 """
 import http.client
 import importlib.util
+import itertools
 import json
 import subprocess
 import sys
@@ -171,6 +172,14 @@ class TheClaim(ReplayCase):
         out = oncall_claim.run({"request_id": REQUEST_ID}, CONFIG, call=lambda n, a: answer, list_tools=lambda: [oc.CLAIM_TOOL])
         self.assertEqual((out["status"], out["continue"], out["outcome"]), ("error", False, "claim_failed"))
 
+    def test_a_claimed_answer_whose_claim_id_is_not_a_whole_guid_is_an_error(self):
+        # A claim_id with a line feed at its end passes a pattern that ends in "$". It names a file and a field of the report.
+        for bad in (CLAIM_ID + "\n", "c", "../x", CLAIM_ID + "0"):
+            with self.subTest(claim_id=bad):
+                answer = {"status": "claimed", "request_id": REQUEST_ID, "claim_id": bad}
+                out = oncall_claim.run({"request_id": REQUEST_ID}, CONFIG, call=lambda n, a: answer, list_tools=lambda: [oc.CLAIM_TOOL])
+                self.assertEqual((out["status"], out["continue"], out["outcome"], out["claim"]), ("error", False, "claim_failed", None))
+
     def test_the_client_of_the_runner_reaches_the_replay_and_claims(self):
         out = oncall_claim.run({"request_id": REQUEST_ID}, CONFIG, get_token=lambda c: TOKEN, lite_config=self.lite.lite_config())
         self.assertEqual((out["status"], out["lite_status"]), ("ok", "claimed"))
@@ -271,6 +280,13 @@ class TheSubmit(ReplayCase):
         self.assertEqual(json.loads(final["json"].read_text(encoding="utf-8"))["report"], submit_args())
         self.assertIn(REQUEST_ID, final["md"].read_text(encoding="utf-8"))
 
+    def test_a_reported_answer_with_no_temporary_file_says_the_local_copy_is_none(self):
+        # The write step did not run, so there is nothing to move: `none`, and no final file is made.
+        self.claimed()
+        out = self.submit()
+        self.assertEqual((out["outcome"], out["promoted"], out["local_copy"]), ("submitted", [], "none"))
+        self.assertFalse(any(p.exists() for p in oc.local_paths(REQUEST_ID, folder=self.tmp / "reports").values()))
+
     def test_an_already_reported_answer_keeps_the_final_files_and_removes_the_temporary_ones(self):
         self.claimed()
         self.submit()  # the report that Lite holds
@@ -314,6 +330,23 @@ class TheSubmit(ReplayCase):
         self.assertEqual({kind: path.read_text(encoding="utf-8") for kind, path in a_temporary.items()}, a_text)
         self.assertEqual(len([r for r in out["reasons"] if "may be another claim's" in r]), 2, out["reasons"])
 
+    def test_a_reported_answer_leaves_the_temporary_pair_of_another_claim_and_makes_the_final_pair_from_this_claim(self):
+        # Two claims have a temporary pair on disk. Lite answers `reported` to this claim, so its pair becomes the final pair and the
+        # other claim's pair is left as it is: a pair is never mixed from two claims.
+        other = "22222222-2222-2222-2222-222222222222"
+        self.claimed()
+        final, a_temporary = self.write_local(claim_id=other, summary="run A says this")
+        _, b_temporary = self.write_local(summary="run B says another thing", verdict="needs_person")
+        a_text = {kind: path.read_text(encoding="utf-8") for kind, path in a_temporary.items()}
+        out = self.submit(summary="run B says another thing", verdict="needs_person")
+        self.assertEqual((out["outcome"], out["local_copy"], out["promoted"]), ("submitted", "moved", [final["md"].name, final["json"].name]))
+        self.assertFalse(any(p.exists() for p in b_temporary.values()))
+        self.assertEqual({kind: path.read_text(encoding="utf-8") for kind, path in a_temporary.items()}, a_text)
+        saved = json.loads(final["json"].read_text(encoding="utf-8"))["report"]
+        self.assertEqual((saved["claim_id"], saved["summary"]), (CLAIM_ID, "run B says another thing"))
+        self.assertIn("run B says another thing", final["md"].read_text(encoding="utf-8"))
+        self.assertNotIn("run A says this", final["md"].read_text(encoding="utf-8"))
+
     def test_an_already_reported_answer_removes_a_temporary_file_only_when_its_final_file_is_there(self):
         self.claimed()
         self.submit()
@@ -352,7 +385,7 @@ class TheSubmit(ReplayCase):
         self.assertEqual([r for r in out["reasons"] if temporary["json"].name in r],
                          [f"the local file {temporary['json'].name} could not be removed: PermissionError"])
 
-    def test_a_reported_answer_with_a_temporary_file_that_cannot_be_moved_gives_one_reason_and_goes_on(self):
+    def test_a_reported_answer_with_a_temporary_file_that_cannot_be_moved_says_the_final_pair_is_split_and_goes_on(self):
         # #123, C29.1: the md temporary replaces its final file, the json temporary cannot be moved, so it stays and the old json final
         # stays. promoted lists only the file that moved.
         self.claimed()
@@ -369,6 +402,9 @@ class TheSubmit(ReplayCase):
         with mock.patch.object(oncall_submit.os, "replace", replace):
             out = self.submit()
         self.assertEqual((out["status"], out["continue"], out["outcome"], out["promoted"]), ("ok", True, "submitted", [final["md"].name]))
+        # The final pair now holds two reports: the output says so, in its own field and in one reason line, beside the line of the move.
+        self.assertEqual(out["local_copy"], "split")
+        self.assertEqual(len([r for r in out["reasons"] if "the local copy is split" in r and final["md"].name in r]), 1, out["reasons"])
         self.assertIn(REQUEST_ID, final["md"].read_text(encoding="utf-8"))
         self.assertEqual(final["json"].read_text(encoding="utf-8"), "an earlier run")
         self.assertFalse(temporary["md"].exists())
@@ -444,7 +480,7 @@ class TheReport(unittest.TestCase):
         self.assertEqual(saved["report"], submit_args())  # what Lite gets, and nothing of the fix in it
         self.assertEqual(saved["proposed_fix"]["note"], "for a person, not sent")
         text = self.md.read_text(encoding="utf-8")
-        for part in (REQUEST_ID, "Verdict: real", "Session 57 held a row lock", "lab-f", "Shorten the transaction", "for a person, not sent"):
+        for part in (REQUEST_ID, "Verdict: `real`", "Session 57 held a row lock", "lab-f", "Shorten the transaction", "for a person, not sent"):
             self.assertIn(part, text)
 
     def test_the_final_files_are_never_touched_and_never_made(self):
@@ -480,9 +516,25 @@ class TheReport(unittest.TestCase):
         flip = chr(0x202e)  # a right-to-left override, written as chr() so the source holds no hidden character
         self.write(submit_args(root_cause=f"line one\n# A heading\n{flip}flipped", summary="s"))
         text = self.md.read_text(encoding="utf-8")
-        self.assertNotIn("\n# A heading", text)
-        self.assertIn("> # A heading", text)
+        self.assertIn("```\nline one\n# A heading\n\\u202eflipped\n```", text)
         self.assertNotIn(flip, text)
+
+    def test_the_summary_is_fenced_with_a_fence_longer_than_its_backticks_and_names_are_code_spans(self):
+        summary = "![x](http://example.invalid/a.png) and ``` inside"
+        evidence = json.dumps([{"tool": "get_x", "arguments": {}, "key_numbers": 'name="a`b", n=3', "basis": "verified"}])
+        self.write(submit_args(summary=summary, evidence=evidence), request={"server": "lab`f", "family": "blocking"})
+        text = self.md.read_text(encoding="utf-8")
+        self.assertIn("## Summary\n\n````\n" + summary + "\n````\n", text)
+        self.assertIn("- Server: ``lab`f``", text)
+        self.assertIn("- Verdict: `real`", text)
+        self.assertIn("- `get_x`: ``name=\"a`b\", n=3`` (`verified`)", text)
+
+    def test_a_name_that_starts_or_ends_with_a_backtick_is_padded_in_its_code_span(self):
+        # A span of two backticks that holds a name starting with a backtick would read as a longer fence, so a space pads each end.
+        self.write(submit_args(), request={"server": "`lab", "family": "lab`"})
+        text = self.md.read_text(encoding="utf-8")
+        self.assertIn("- Server: `` `lab ``", text)
+        self.assertIn("- Family: `` lab` ``", text)
 
     def test_a_folder_that_cannot_be_made_is_an_error_that_stops(self):
         blocker = Path(self._tmp.name) / "file"
@@ -744,9 +796,27 @@ class Plants(unittest.TestCase):
         def ask(name, arguments, call, list_tools, token):
             kind, payload = real(name, arguments, call, list_tools, token)
             if kind == "answer" and payload.get("status") == "already_claimed":
-                payload = {**payload, "status": "claimed", "request_id": arguments["request_id"], "claim_id": "x"}
+                payload = {**payload, "status": "claimed", "request_id": arguments["request_id"], "claim_id": CLAIM_ID}
             return kind, payload
         return mock.patch.object(oc, "ask", ask)
+
+    @staticmethod
+    def a_code_span_is_not_padded():
+        def code(text):
+            shown = mc.shown(text) or "(empty)"
+            fence = "`" * (max((len(list(run)) for char, run in itertools.groupby(shown) if char == "`"), default=0) + 1)
+            return f"{fence}{shown}{fence}"
+        return mock.patch.object(oncall_write_report, "code", code)
+
+    @staticmethod
+    def no_temporary_file_is_moved():
+        """local_copy_state as the first version read it: a pair that is gone counts as moved, even when nothing was promoted."""
+        def state(request_id, claim_id, report_dir, promoted):
+            left = [p for p in oc.local_paths(request_id, claim_id, report_dir).values() if p.exists()]
+            if not left:
+                return "moved"
+            return "split" if promoted else "not_moved"
+        return mock.patch.object(oncall_submit, "local_copy_state", state)
 
     @staticmethod
     def caught(case_class, method, patch):
@@ -781,8 +851,10 @@ class Plants(unittest.TestCase):
             ("a refused submit ends the run as a success", self.a_refused_submit_ends_the_run_as_succeeded(), TheEnds, "test_each_stop_has_the_ledger_end_of_r5"),
             ("the check stops for unavailable and not_collected", self.stops_for_every_word_but_ok(), TheInvestigationCheck, "test_each_status_word_with_continue_false_stops_only_for_error_and_precondition"),
             ("the check stops for error only", self.stops_for_error_only(), TheInvestigationCheck, "test_each_status_word_with_continue_false_stops_only_for_error_and_precondition"),
+            ("a code span is not padded for a name that starts or ends with a backtick", self.a_code_span_is_not_padded(), TheReport, "test_a_name_that_starts_or_ends_with_a_backtick_is_padded_in_its_code_span"),
+            ("a report with no temporary file counts as moved", self.no_temporary_file_is_moved(), TheSubmit, "test_a_reported_answer_with_no_temporary_file_says_the_local_copy_is_none"),
         ]
-        self.assertEqual(len(plants), 23)
+        self.assertEqual(len(plants), 25)
         for description, patch, case_class, method in plants:
             with self.subTest(plant=description):
                 self.assertTrue(self.caught(case_class, method, patch), f"the planted defect '{description}' passed its case")

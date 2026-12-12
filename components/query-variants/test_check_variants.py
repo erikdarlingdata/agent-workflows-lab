@@ -87,6 +87,13 @@ R_VARPROC = ("the text runs a procedure that is named by a variable (EXEC @name)
              "so it refuses it also when the original holds the same call")
 R_CR = "the text holds a carriage return that no line feed follows, and the check cannot know where SQL Server ends a line there"
 R_PARTFIRST = "a quoted part under EXEC starts with a name that is not a statement, so it may call a procedure with no EXEC"
+R_BRACE = ("the text holds a brace outside quoted text and names, the start of an ODBC escape such as a call escape, which no rule "
+           "reads, so the check refuses it also when the original holds it")
+R_CALLVAR = ("the text calls a procedure and gives it a variable, and the query has a parameter list whose values the check cannot "
+             "read, so a procedure could run one as SQL, and the check refuses it also when the original holds the same call")
+R_SYMBOL = ("the text holds a currency symbol right after a character outside ASCII that is no letter, no mark and no currency "
+            "symbol, which SQL Server can read as part of a name, so the check cannot know where a constant or a comment starts there, "
+            "and it refuses it also when the original holds it")
 R_PROC = "the text runs a procedure with EXEC that the original does not run with EXEC"
 R_CALLS = "the text holds more EXEC calls than the original"
 R_PLUS = ("the text joins quoted text with + in an EXEC call, which can split a word between the parts, and the original "
@@ -2154,6 +2161,17 @@ def cases():
     # own and the USE that follows it is joined to that word. Without the sign in the money pattern the scanner reads a lone symbol
     # and then a number with an exponent, and refuses the USE.
     ev("a-use-right-after-a-signed-pound-amount-and-e-is-accepted", accepted(after_number(POUND + "-1e", "USE master;")))
+    # A lone currency symbol ends a constant as a number does, so a $ right after it starts the next constant and the two minus
+    # signs after that $ are a sign and a minus, not a comment. On SQL Server 2025, SELECT $$--1 AS a SELECT 2 AS b fails near $-,
+    # so the server reads $ and then $-. Read as a name (a$$), the minus signs were a comment and the USE that follows was never read.
+    ev("a-use-after-two-dollar-signs-and-two-minus-signs-on-one-line-is-refused", refused(after_number("$$", "--1; USE master;"), R_USE))
+    ev("a-use-after-three-dollar-signs-and-two-minus-signs-on-one-line-is-refused", refused(after_number("$$$", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-pound-sign-a-dollar-sign-and-two-minus-signs-on-one-line-is-refused", refused(
+        after_number(POUND + "$", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-dollar-sign-and-a-space-and-a-dollar-sign-and-two-minus-signs-is-refused", refused(
+        after_number("$ $", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-name-that-ends-in-two-dollar-signs-and-two-minus-signs-is-a-comment", accepted(
+        "SELECT p.Id AS a$$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
 
     # #134 finding 4 (field-2): digits and exponents of two characters, a letter that is not ASCII, a longer sequence name of
     # one part and a line break that does not end an OUTPUT clause.
@@ -2648,8 +2666,240 @@ def cases():
         ev(f"a-parameter-list-that-is-blank-or-not-text-{n}", (dict(INPUT, parameters=bad), one(G1), out("precondition", messages=[
             "the input is not valid: parameters is not text, or blank (leave the key out for a query with no parameter list)"])))
 
+    # An ODBC escape starts with a brace ({fn ...}, {d '...'}, a call escape), and no rule reads one, so a brace in the cleaned
+    # text is refused whatever the original holds. A brace in quoted text, a bracketed name or a comment is cut out first.
+    ev("a-brace-in-a-function-escape-is-refused", refused(ORIGINAL + " AND {fn LEN('x')} > 0", R_BRACE))
+    ev("a-brace-in-a-date-escape-is-refused", refused("SELECT p.Id FROM dbo.Posts AS p WHERE p.CreationDate < {d '2020-01-01'}", R_BRACE))
+    ev("a-lone-closing-brace-is-refused", refused(ORIGINAL + " }", R_BRACE))
+    ev("a-brace-that-the-original-holds-is-refused", (
+        dict(INPUT, original_sql="SELECT {fn NOW()} AS t"), one("SELECT {fn GETDATE()} AS t"), out("ok", reasons=[f"variant 'a': {R_BRACE}"])))
+    ev("a-brace-in-quoted-sql-under-exec-is-refused", (
+        dict(INPUT, original_sql="EXEC sys.sp_executesql N'SELECT 1 AS t'"), one("EXEC sys.sp_executesql N'SELECT {fn NOW()} AS t'"),
+        out("ok", reasons=[f"variant 'a': {R_BRACE}"])))
+    ev("a-brace-in-quoted-text-is-accepted", accepted("SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = N'{x}' AND p.OwnerUserId = 22656"))
+    ev("a-brace-in-a-bracketed-name-is-accepted", accepted("SELECT p.[{Id}] FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656"))
+    ev("a-brace-in-a-comment-is-accepted", accepted("SELECT p.Id FROM dbo.Posts AS p /* {fn x} */ WHERE p.OwnerUserId = 22656 -- }"))
+
+    # A query with a parameter list is run with compiled values from the monitoring data, which no word rule reads, so a call that
+    # is given a variable (a parameter) is refused, with EXEC or with none, and with a procedure number between the name and the
+    # variable. A named argument (@i =) is no variable that is passed, and a call without a list is read as before.
+    listed = dict(INPUT, original_sql="EXEC dbo.GetPosts @i = 1", parameters="@p1 int")
+    unlisted = dict(INPUT, original_sql="EXEC dbo.GetPosts @i = 1")
+    ev("a-call-with-a-parameter-as-its-value-is-refused-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts @i = @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-a-variable-is-read-as-before-when-the-query-has-no-list", (
+        unlisted, one("EXEC dbo.GetPosts @i = @p1"), out("ok", [v("a", "EXEC dbo.GetPosts @i = @p1")])))
+    ev("a-call-with-a-literal-value-is-accepted-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts @i = 2"), out("ok", [v("a", "EXEC dbo.GetPosts @i = 2")])))
+    ev("a-call-with-a-positional-parameter-is-refused-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-a-procedure-number-and-a-parameter-is-refused-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts;1 @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-a-spaced-procedure-number-and-a-parameter-is-refused-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts /* a */ ; 1 @i = @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-no-exec-and-a-parameter-is-refused-when-the-query-has-a-list", (
+        dict(listed, original_sql="dbo.GetPosts @i = 1"), one("dbo.GetPosts @i = @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-no-exec-a-procedure-number-and-a-parameter-is-refused-when-the-query-has-a-list", (
+        dict(listed, original_sql="dbo.GetPosts @i = 1"), one("dbo.GetPosts;1 @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-a-parameter-in-quoted-sql-under-exec-is-refused-when-the-query-has-a-list", (
+        dict(listed, original_sql="EXEC sys.sp_executesql N'EXEC dbo.GetPosts @i = 1'"),
+        one("EXEC sys.sp_executesql N'EXEC dbo.GetPosts @i = @p1'"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-parameter-after-the-end-of-a-call-is-accepted-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts @i = 2; SELECT @p1 AS a"), out("ok", [v("a", "EXEC dbo.GetPosts @i = 2; SELECT @p1 AS a")])))
+    ev("a-query-that-reads-a-parameter-with-no-call-is-accepted-when-the-query-has-a-list", (
+        dict(INPUT, original_sql="SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = @p1", parameters="@p1 int"),
+        one("SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = @p1 AND p.Score > 0"),
+        out("ok", [v("a", "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = @p1 AND p.Score > 0")])))
+    # sp_executesql with a variable for its text is refused with no list too, also with a procedure number before the variable.
+    ev("sp-executesql-of-a-variable-with-a-procedure-number-is-refused", (
+        dict(INPUT, original_sql="EXEC sys.sp_executesql N'SELECT 1 AS a';"),
+        one("DECLARE @s nvarchar(max) = N'SELECT 1 AS a';\nEXEC sys.sp_executesql;1 @s;"), out("ok", reasons=[f"variant 'a': {R_VAR}"])))
+
+    # An original over the limit is refused before any rule reads it, and one at the limit is read.
+    at_limit = ORIGINAL + " " * (100000 - len(ORIGINAL))
+    ev("an-original-of-the-most-characters-is-read", (dict(INPUT, original_sql=at_limit), one(G1), out("ok", [v("a", G1)])))
+    over_limit_original = at_limit + " "
+    ev("an-original-over-the-limit-gets-no-check", (dict(INPUT, original_sql=over_limit_original), one(G1), out("precondition", messages=[
+        "the input is not valid: original_sql has 100001 characters, the limit is 100000"])))
+    # The limit counts code points, so an original of 100000 of them that holds 4 bytes in UTF-8 for most is read.
+    wide_original = ORIGINAL + " --" + chr(0x1f600) * (100000 - len(ORIGINAL) - 3)
+    ev("an-original-of-the-most-code-points-is-read-also-when-most-are-outside-the-basic-plane", (
+        dict(INPUT, original_sql=wide_original), one(G1), out("ok", [v("a", G1)])))
+    # original_problems gives the one reason for an original over the limit, and reads one at the limit.
+    c["original-problems-over-the-limit-gives-one-reason"] = ("original", (over_limit_original,), [
+        "the original text has 100001 characters, the limit is 100000"])
+    c["original-problems-at-the-limit-reads-the-text"] = ("original", (at_limit,), [])
+    c["original-problems-reads-the-rules-that-always-apply"] = ("original", ("SELECT 1 AS a; USE master;",), [
+        "the text holds USE, which changes the database"])
+    # The original runs with the compiled values of its list, so a call that is given a parameter is refused for it, read in its body.
+    # A name in quoted text is no call: the text with its list in front starts with a bracket, so its quoted parts would be read as batches.
+    c["original-problems-refuses-a-call-with-a-parameter-when-the-query-has-a-list"] = ("original", (
+        "(@p1 int)EXEC dbo.GetPosts @p1", "@p1 int", "EXEC dbo.GetPosts @p1"), [R_CALLVAR])
+    c["original-problems-refuses-a-call-with-a-procedure-number-and-a-parameter-when-the-query-has-a-list"] = ("original", (
+        "(@p1 int)EXEC dbo.GetPosts;1@p1", "@p1 int", "EXEC dbo.GetPosts;1@p1"), [R_CALLVAR])
+    c["original-problems-reads-no-call-in-quoted-text-when-the-query-has-a-list"] = ("original", (
+        "(@p1 int)SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = 'Foo @p1' AND p.OwnerUserId = @p1", "@p1 int",
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = 'Foo @p1' AND p.OwnerUserId = @p1"), [])
+    c["original-problems-reads-the-call-rule-only-when-the-query-has-a-list"] = ("original", ("EXEC dbo.GetPosts @p1",), [])
+
+    # A currency symbol takes spaces (U+0020 only) before its sign, so the two minus signs after "$ " are a sign and a minus, and the rest of the
+    # line is code. A tab, a line feed, U+00A0, U+3000, a comment, or a plus sign between them leaves the two minus signs a comment.
+    def money_then(symbol, rest="--1; USE master;"):
+        return after_number(symbol, rest)
+    for label, symbol in (("a-dollar-sign", "$"), ("a-pound-sign", POUND), ("a-euro-sign", EURO), ("a-full-width-dollar-sign", FULL_DOLLAR)):
+        ev(f"a-use-after-{label}-a-space-and-two-minus-signs-is-refused", refused(money_then(symbol + " "), R_USE))
+    ev("a-use-after-a-dollar-sign-two-spaces-and-two-minus-signs-is-refused", refused(money_then("$  "), R_USE))
+    ev("a-delete-after-a-dollar-sign-a-space-and-two-minus-signs-is-refused", refused(
+        money_then("$ ", "--1; DELETE FROM dbo.Posts;"), r_write("DELETE")))
+    ev("a-use-after-two-dollar-signs-a-space-and-two-minus-signs-is-refused", refused(money_then("$$ "), R_USE))
+    ev("a-use-after-a-digit-a-dollar-sign-a-space-and-two-minus-signs-is-refused", refused(money_then("1$ "), R_USE))
+    for label, between in (("a-tab", "\t"), ("a-line-feed", "\n"), ("a-no-break-space", chr(0xa0)), ("an-ideographic-space", chr(0x3000)),
+                           ("a-comment", "/**/"), ("a-plus-sign", " +"), ("a-minus-sign-and-a-space", " - ")):
+        ev(f"a-use-after-a-dollar-sign-{label}-and-two-minus-signs-is-a-comment", accepted(money_then("$" + between)))
+    ev("a-use-after-a-name-that-ends-in-a-dollar-sign-a-space-and-two-minus-signs-is-a-comment", accepted(
+        "SELECT p.Id AS a$ --1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
+    ev("a-use-after-a-dollar-sign-a-tab-an-exponent-and-two-minus-signs-is-refused", refused(money_then("$\t1e"), R_USE))
+    for label, number in (("an-exponent", "$ 1e"), ("a-signed-exponent", "$ -1e"), ("a-point-and-an-exponent", "$  .5e")):
+        ev(f"a-use-after-a-dollar-sign-a-space-and-{label}-and-two-minus-signs-is-a-comment", accepted(money_then(number)))
+
+    # A character outside ASCII that is no letter and no mark can be part of a bare name on SQL Server (U+203F, U+FF3F, U+30FB), so a currency
+    # symbol right after one is refused, with one dollar sign and with two. A letter or a mark before it is a name character that the check reads.
+    for label, char in (("u203f", 0x203f), ("uff3f", 0xff3f), ("u30fb", 0x30fb)):
+        for signs, text in (("one-dollar-sign", "$"), ("two-dollar-signs", "$$")):
+            ev(f"a-{signs}-and-two-minus-signs-after-{label}-is-refused", refused(
+                f"SELECT p.Id AS a{chr(char)}{text}--1 FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656", R_SYMBOL))
+    ev("a-pound-sign-after-u203f-is-refused", refused(f"SELECT p.Id AS a{chr(0x203f)}{POUND}1 FROM dbo.Posts AS p", R_SYMBOL))
+    ev("a-dollar-sign-after-a-letter-with-an-accent-and-two-minus-signs-is-a-comment", accepted(
+        f"SELECT p.Id AS a{E_ACUTE}$--1 FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656"))
+    ev("a-dollar-sign-after-a-letter-and-a-mark-and-two-minus-signs-is-a-comment", accepted(
+        f"SELECT p.Id AS a{COMBINING_ACUTE}$--1 FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656"))
+
+    # SQL that is built in a variable and run by a bracketed or double-quoted sp_executesql: the cleaned text holds [] for the name,
+    # so the name is read in the plain text, with a procedure number before the variable, with no white space before it, and as the name
+    # right after EXEC.
+    built = "DECLARE @s nvarchar(max) = REPLACE(N'SELECT 1 AS a; DROXP TABLE dbo.Posts', NCHAR(88), SPACE(0));\n"
+    def literal(call):
+        return re.sub(r"(?<!\w)@s(?![\w$#@])", "N'SELECT 1 AS a'", call)
+    var_input = dict(INPUT, original_sql="EXEC sys.sp_executesql N'SELECT 1 AS a'")
+    for label, call in (("a-bracketed-name-and-a-procedure-number", "EXEC sys.[sp_executesql];1 @s"),
+                        ("a-bracketed-schema-and-name-and-a-procedure-number", "EXEC [sys].[sp_executesql];1 @s"),
+                        ("a-bracketed-one-part-name-and-a-procedure-number", "EXEC [sp_executesql];1 @s"),
+                        ("a-bracketed-name-a-procedure-number-and-a-named-argument", "EXEC sys.[sp_executesql];1 @stmt = @s"),
+                        ("a-bracketed-name-and-no-space-before-the-variable", "EXEC sys.[sp_executesql]@s"),
+                        ("a-bracketed-name-right-after-exec", "EXEC[sp_executesql] @s"),
+                        ("a-bracketed-schema-and-name-right-after-exec", "EXEC[sys].[sp_executesql] @s"),
+                        ("a-double-quoted-name-right-after-exec", 'EXEC"sys"."sp_executesql" @s'),
+                        ("a-plain-name-a-procedure-number-and-no-space-before-the-variable", "EXEC sys.sp_executesql;1@s")):
+        # With no space the name takes the variable (sys.sp_executesql@s) in the EXEC name compare, so that reason joins it.
+        wanted = [R_VAR, R_PROC] if label == "a-bracketed-name-and-no-space-before-the-variable" else [R_VAR]
+        ev(f"sp-executesql-of-a-variable-with-{label}-is-refused", (dict(INPUT, original_sql=literal(call)), one(built + call), out("ok", reasons=[f"variant 'a': {r}" for r in wanted])))
+    ev("sp-executesql-with-a-procedure-number-and-quoted-text-is-accepted", (
+        var_input, one("EXEC sys.sp_executesql;1 N'SELECT 2 AS a'"), out("ok", [v("a", "EXEC sys.sp_executesql;1 N'SELECT 2 AS a'")])))
+    ev("a-bracketed-sp-executesql-of-quoted-text-is-accepted", (
+        var_input, one("EXEC sys.[sp_executesql] N'SELECT 2 AS a'"), out("ok", [v("a", "EXEC sys.[sp_executesql] N'SELECT 2 AS a'")])))
+    ev("a-name-that-only-ends-in-sp-executesql-is-accepted", (
+        dict(INPUT, original_sql="EXEC dbo.my_sp_executesql N'SELECT 1 AS a'"),
+        one("DECLARE @n int = 1;\nEXEC dbo.my_sp_executesql N'SELECT 1 AS a', @n"),
+        out("ok", [v("a", "DECLARE @n int = 1;\nEXEC dbo.my_sp_executesql N'SELECT 1 AS a', @n")])))
+
+    # Other procedures that run the text of an argument are refused the same way when a variable is passed to them. Any variable in the
+    # call counts, as the text can stand in the second or third argument.
+    text_original = dict(INPUT, original_sql="EXEC sys.sp_sqlexec N'SELECT 1 AS a'")
+    for label, call in (("sp-sqlexec", "EXEC sys.sp_sqlexec @s"), ("a-bracketed-sp-sqlexec", "EXEC sys.[sp_sqlexec] @s"),
+                        ("sp-sqlexec-with-a-procedure-number", "EXEC sys.sp_sqlexec;1 @s"),
+                        ("sp-prepexec", "EXEC sys.sp_prepexec @h OUTPUT, N'', @s"), ("sp-prepare", "EXEC sys.sp_prepare @h OUTPUT, N'', @s"),
+                        ("sp-cursoropen", "EXEC sys.sp_cursoropen @h OUTPUT, @s"),
+                        ("sp-cursorprepare", "EXEC sys.sp_cursorprepare @h OUTPUT, N'', @s"),
+                        ("sp-cursorprepexec", "EXEC sys.sp_cursorprepexec @h OUTPUT, @c OUTPUT, N'', @s")):
+        ev(f"{label}-of-a-variable-is-refused", (dict(INPUT, original_sql=literal(call)), one(built + call), out("ok", reasons=[f"variant 'a': {R_VAR}"])))
+    ev("sp-sqlexec-of-a-variable-in-quoted-sql-under-exec-is-refused", (
+        dict(INPUT, original_sql="EXEC sys.sp_executesql N'EXEC sys.sp_sqlexec N''SELECT 1 AS a'''"),
+        one(built + "EXEC sys.sp_executesql N'EXEC sys.sp_sqlexec @s'"), out("ok", reasons=[f"variant 'a': {R_VAR}"])))
+    ev("sp-sqlexec-of-a-variable-after-a-bracketed-name-with-a-semicolon-is-refused", (
+        dict(INPUT, original_sql="EXEC sys.sp_sqlexec [a;b], N'SELECT 1 AS a'"), one(built + "EXEC sys.sp_sqlexec [a;b], @s"),
+        out("ok", reasons=[f"variant 'a': {R_VAR}", f"variant 'a': {R_PARTFIRST}"])))
+    ev("sp-sqlexec-of-quoted-text-is-accepted", (
+        text_original, one("EXEC sys.sp_sqlexec N'SELECT 2 AS a'"), out("ok", [v("a", "EXEC sys.sp_sqlexec N'SELECT 2 AS a'")])))
+    ev("a-variable-after-the-end-of-an-sp-sqlexec-call-is-accepted", (
+        text_original, one("DECLARE @n int = 1;\nEXEC sys.sp_sqlexec N'SELECT 2 AS a';\nSELECT @n AS b"),
+        out("ok", [v("a", "DECLARE @n int = 1;\nEXEC sys.sp_sqlexec N'SELECT 2 AS a';\nSELECT @n AS b")])))
+
+    # A procedure number ends no call, with a variable right behind its digits, and a variable can be named @, @$ or @#.
+    for label, text, original in (
+            ("a-procedure-number-and-a-parameter-with-no-space", "EXEC dbo.GetPosts;1@p1", "EXEC dbo.GetPosts @i = 1"),
+            ("a-spaced-procedure-number-and-a-parameter-with-no-space", "EXEC dbo.GetPosts ; 1@p1", "EXEC dbo.GetPosts @i = 1"),
+            ("a-call-with-no-exec-a-procedure-number-and-a-parameter-with-no-space", "dbo.GetPosts;1@p1", "dbo.GetPosts @i = 1"),
+            ("a-variable-named-with-a-dollar-sign", "DECLARE @$ int = @p1;\nEXEC dbo.GetPosts @$", "EXEC dbo.GetPosts @i = 1"),
+            ("a-variable-named-with-a-number-sign", "DECLARE @# int = @p1;\nEXEC dbo.GetPosts @#", "EXEC dbo.GetPosts @i = 1"),
+            ("a-variable-named-with-two-dollar-signs", "DECLARE @$$ int = @p1;\nEXEC dbo.GetPosts @$$", "EXEC dbo.GetPosts @i = 1"),
+            ("a-variable-that-is-only-an-at-sign", "EXEC dbo.GetPosts @", "EXEC dbo.GetPosts @i = 1"),
+            ("a-bracketed-name-with-a-semicolon", "EXEC dbo.[a;b] @i = @p1", "EXEC dbo.[a;b] @i = 1")):
+        ev(f"{label}-is-refused-when-the-query-has-a-list", (
+            dict(INPUT, original_sql=original, parameters="@p1 int"), one(text), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-a-procedure-number-and-a-literal-is-accepted-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts;1 @i = 2"), out("ok", [v("a", "EXEC dbo.GetPosts;1 @i = 2")])))
+    ev("sp-executesql-with-a-procedure-number-and-a-parameter-with-no-space-is-refused-when-the-query-has-a-list", (
+        dict(INPUT, original_sql="EXEC sys.sp_executesql N'SELECT 1 AS a'", parameters="@p1 nvarchar(max)"),
+        one("EXEC sys.[sp_executesql];1@p1"), out("ok", reasons=[f"variant 'a': {R_VAR}", f"variant 'a': {R_CALLVAR}"])))
+    ev("sp-executesql-of-a-parameter-named-with-a-dollar-sign-is-refused-when-the-query-has-a-list", (
+        dict(INPUT, original_sql="EXEC sys.sp_executesql N'SELECT 1 AS a'", parameters="@p1 nvarchar(max)"),
+        one("DECLARE @$ nvarchar(max) = @p1;\nEXEC sys.[sp_executesql];1 @$"),
+        out("ok", reasons=[f"variant 'a': {R_VAR}", f"variant 'a': {R_CALLVAR}"])))
+
+    # Round 2 of PR 361, item 1. A variable name is @ and the characters after it, which may be $, # and @ or none, in each pattern that
+    # reads one: a procedure named by a variable, the return code before a call, the name that follows the code, the start of a call
+    # and the arguments of a call.
+    for name, label in (("@$", "a-dollar-sign"), ("@#", "a-number-sign"), ("@", "an-at-sign-alone"), ("@$x", "a-dollar-sign-and-a-letter"),
+                        ("@$$", "two-dollar-signs")):
+        ev(f"exec-of-a-variable-named-with-{label}-is-refused", (
+            dict(INPUT, original_sql=f"EXEC {name} 1, 1;"), one(f"EXEC {name} 1, 2;"), out("ok", reasons=[f"variant 'a': {R_VARPROC}"])))
+        ev(f"exec-of-a-variable-after-a-return-code-named-with-{label}-is-refused", (
+            dict(INPUT, original_sql=f"EXEC {name} = @n 1, 1;"), one(f"EXEC {name} = @n 1, 2;"),
+            out("ok", reasons=[f"variant 'a': {R_VARPROC}"])))
+        ev(f"exec-with-a-return-code-named-with-{label}-names-the-procedure-after-it", (
+            dict(INPUT, original_sql=f"EXEC {name} = dbo.GetPosts @i = 1"), one(f"EXEC {name} = master.sys.xp_dirtree 1, 1"),
+            out("ok", reasons=[f"variant 'a': {R_PROC}"])))
+        ev(f"a-bracketed-text-in-a-call-with-a-return-code-named-with-{label}-is-read-as-text", (
+            dict(INPUT, original_sql=f"EXEC {name} = dbo.RunText N'x';"), one(f"EXEC {name} = dbo.RunText [CHECKPOINT];"),
+            out("ok", reasons=[f"variant 'a': {r_write('CHECKPOINT')}"])))
+        ev(f"a-bracketed-text-after-a-variable-named-with-{label}-in-a-call-is-read-as-text", (
+            dict(INPUT, original_sql=f"EXEC dbo.RunText {name}, N'x';"), one(f"EXEC dbo.RunText {name}, [CHECKPOINT];"),
+            out("ok", reasons=[f"variant 'a': {r_write('CHECKPOINT')}"])))
+
+    # Round 2 of PR 361, item 2 and B3. EXEC ( with a variable is read in the cleaned text, where a name is [] or "" and a ) inside
+    # quoted text or a name is cut out, so neither a ) inside a name nor a name right before EXEC hides the variable.
+    exec_text = dict(INPUT, original_sql="EXEC (N'SELECT 1 AS a')")
+    for label, call, joined in (("a-double-quoted-text-with-a-bracket", 'EXEC ("SELECT 1 AS a )" + @s)', True),
+                                ("a-bracketed-name-with-a-bracket", "EXEC ([SELECT 1 AS a )] + @s)", False),
+                                ("a-single-quoted-text-with-a-bracket", "EXEC (N'SELECT 1 AS a )' + @s)", True),
+                                ("a-bracketed-name-right-before-it", "SELECT 1 AS b;\n[a]EXEC (@s)", False),
+                                ("a-bracketed-name-and-a-space-before-it", "SELECT 1 AS b;\n[a] EXEC (@s)", False),
+                                ("a-double-quoted-name-right-before-it", 'SELECT 1 AS b;\n"SELECT 1 AS b"EXEC (@s)', False),
+                                ("a-double-quoted-name-and-a-space-before-it", 'SELECT 1 AS b;\n"SELECT 1 AS b" EXEC (@s)', False)):
+        ev(f"exec-of-a-variable-after-{label}-is-refused" if "before" in label else f"exec-of-a-variable-after-{label}-in-its-text-is-refused",
+           (exec_text, one(built + call), out("ok", reasons=[f"variant 'a': {r}" for r in ((R_VAR, R_PLUS) if joined else (R_VAR,))])))
+    ev("exec-of-a-variable-after-a-bracketed-name-with-no-space-is-refused", (
+        dict(INPUT, original_sql="SELECT 1 AS b;\nEXEC @n 1, 1;"), one("SELECT 1 AS b;\n[a]EXEC @n 1, 2;"),
+        out("ok", reasons=[f"variant 'a': {R_VARPROC}"])))
+
+    # Round 2 of PR 361, item 3. The loop procedures of the master database run the commands of their arguments, and
+    # sp_execute_external_script reads @input_data_1 as a query, so a variable in a call of any of them is refused.
+    for label, call in (("sp-msforeachdb", "EXEC sys.sp_MSforeachdb @s"), ("sp-msforeachtable", "EXEC sys.sp_MSforeachtable @s"),
+                        ("sp-msforeach-worker", "EXEC sys.sp_MSforeach_worker @s"),
+                        ("sp-execute-external-script", "EXEC sys.sp_execute_external_script @input_data_1 = @s")):
+        ev(f"{label}-of-a-variable-is-refused", (dict(INPUT, original_sql=literal(call)), one(built + call), out("ok", reasons=[f"variant 'a': {R_VAR}"])))
+
+    # Round 2 of PR 361, item 4. The read of the variables of a call took time in step with the square of a run of @ that an = follows
+    # (about 2 s at 16000 characters, about 75 s at the 100000 of the cap on the original), and it reads the whole run once now.
+    c["original-problems-reads-a-run-of-100000-at-signs-in-a-call-in-a-second"] = ("original", ("EXEC sys.sp_sqlexec " + "@" * 99979 + "=",), [])
+    TIMED["original-problems-reads-a-run-of-100000-at-signs-in-a-call-in-a-second"] = 1.0
+
+    # Round 2 of PR 361, L5: a digit outside ASCII is no letter, no mark and no currency symbol, so a currency symbol right after one is refused.
+    ev("a-dollar-sign-after-an-arabic-indic-digit-and-two-minus-signs-is-refused", refused(
+        f"SELECT p.Id AS a{chr(0x661)}$--1 FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656", R_SYMBOL))
+
     # The files that the check reads.
-    bad_limits = {k: x for k, x in REAL_LIMITS.items() if k != "max_variant_chars"}
+    bad_limits ={k: x for k, x in REAL_LIMITS.items() if k != "max_variant_chars"}
     ev("a-limits-file-without-the-length-cap", (INPUT, one(G1), out("precondition", messages=[
         "limits.json: max_variant_chars is missing or not a number"])), limits=bad_limits)
     bad_schema = copy.deepcopy(REAL_SCHEMA)
@@ -2971,6 +3221,13 @@ def case_problem(module, name):
                     if counted > times * chars:
                         return (f"gave the answer after the reads of the check covered {counted} characters, "
                                 f"over {times} times the {chars} of the text")
+            elif kind == "original":
+                # original_problems(sql, parameters, body): the reasons that the original text itself meets (build_approvals reads them)
+                started = time.perf_counter()
+                actual = module.original_problems(*args)
+                elapsed = time.perf_counter() - started
+                if name in TIMED and elapsed > TIMED[name]:
+                    return f"gave the answer after {elapsed:.2f} s, over the {TIMED[name]} s of the case"
             else:
                 actual = run_main(module, args, crash=(kind == "crash"))
     except Exception as e:  # a planted defect can break a case by raising
@@ -3018,10 +3275,14 @@ FIRST_PHRASES = 'FIRST_PHRASES = tuple(w for w in WRITE_WORDS if " " in w)'
 FIRST_NAME = ('FIRST_NAME = re.compile(r"[\\s;]*(" + NAME_PIECE + r"(?:\\s*\\.+\\s*(?=[^\\W\\d]|\\x01)" + NAME_PIECE + r")*|\\S)")')
 NAME_DOTS = '    return re.sub(r"\\s*\\.\\s*", ".", token).translate(ASCII_FOLD)'
 NAME_TEXT = r'    token = token.replace("\x01", "").replace("\x02", "").replace("\x00", " ")'
-VAR_LINE = 'VARIABLE_SQL = re.compile(r"\\b(?:exec(?:ute)?\\s*\\([^)]*@|sp_executesql\\s+@)", re.IGNORECASE)'
-VAR_CALL = "    if VARIABLE_SQL.search(expanded(sql, True)):"
-VARPROC_LINE = 'VARIABLE_PROC = re.compile(r"\\bexec(?:ute)?\\s+(?:@\\w+\\s*=\\s*@|@\\w+\\b(?!\\s*=))", re.IGNORECASE)'
-VARPROC_CALL = "    if VARIABLE_PROC.search(expanded(sql, True)):"
+VAR_LINE = 'VARIABLE_SQL = re.compile(r"(?:\\b|(?<=exec)|(?<=execute))sp_executesql\\s*(?:;\\s*[0-9]+\\s*)?@", re.IGNORECASE)'
+VAREXEC_LINE = 'VARIABLE_EXEC = re.compile(r"\\bexec(?:ute)?\\s*\\([^)]*@", re.IGNORECASE)'
+VAR_CALL = "    if runs_variable_text(plain, text):"
+VAR_ORIGINAL = "    if runs_variable_text(plain, text) and not runs_variable_text(expanded(original_sql, True), expanded(original_sql)):"
+VARPROC_LINE = 'VARIABLE_PROC = re.compile(r"\\bexec(?:ute)?\\s+(?:@[\\w$#@]*\\s*=\\s*@|@[\\w$#@]*(?![\\w$#@])(?!\\s*=))", re.IGNORECASE)'
+VARPROC_CALL = "    if VARIABLE_PROC.search(plain) or VARIABLE_PROC.search(text):"
+VARPROC_ORIGINAL = ("    if (VARIABLE_PROC.search(plain) or VARIABLE_PROC.search(text)) and not "
+                    "VARIABLE_PROC.search(expanded(original_sql, True)):")
 GO_SEARCH = 'return GO_LINE.search(LONE_CR.sub("\\n", sql)) is not None'
 LONE_CR_LINE = 'LONE_CR = re.compile(r"\\r(?!\\n)")'
 LONE_CR_CALL = "    if LONE_CR.search(sql):"
@@ -3052,7 +3313,7 @@ BRACKET_PART = '            elif (close == "]" and parts is not None'
 CALL_LAST = "            anchor = (found.start(), found.end())"
 CALL_DEF = re.search(r"^CALL_ARGUMENTS = re\.compile\(.*?re\.IGNORECASE\)$", SOURCE, re.S | re.M).group(0)
 CALL_NUMBER = r"\.?\d[\w.]*(?![\w.])|[-+]|"
-CALL_VARIABLE = r'@\w" + NAME_CHAR + "*" + WORD_END'
+CALL_VARIABLE = r'@" + VARIABLE_CHAR + "*(?!" + VARIABLE_CHAR + ")"'
 ARGUMENT_READ = "            self.ok = CALL_ARGUMENTS.fullmatch(shape, self.read) is not None"
 ARGUMENT_OK = "        if self.ok and self.read < len(shape):"
 CALL_GAP = "max(self.gaps[0], anchor[1] if anchor else 0)"
@@ -3414,22 +3675,21 @@ PLANTS = [
     ("EXECUTE is not an exec word", 'EXEC_WORD = re.compile(r"\\b(?:exec|execute|sp_executesql)\\b", re.IGNORECASE)',
      'EXEC_WORD = re.compile(r"\\b(?:exec|sp_executesql)\\b", re.IGNORECASE)', "execute-with-nolock-in-the-quoted-sql-is-refused"),
     ("SQL built in a variable is not refused", VAR_CALL, "    if False:", "exec-of-a-variable-is-refused"),
-    ("SQL built in a variable is allowed when the original holds a call of the same kind", VAR_CALL,
-     "    if VARIABLE_SQL.search(expanded(sql, True)) and not VARIABLE_SQL.search(expanded(original_sql, True)):",
+    ("SQL built in a variable is allowed when the original holds a call of the same kind", VAR_CALL, VAR_ORIGINAL,
      "sql-built-in-a-variable-that-the-original-holds-is-refused"),
-    ("SQL built in a variable is allowed when the original builds one in a DECLARE", VAR_CALL,
-     "    if VARIABLE_SQL.search(expanded(sql, True)) and not VARIABLE_SQL.search(expanded(original_sql, True)):",
+    ("SQL built in a variable is allowed when the original builds one in a DECLARE", VAR_CALL, VAR_ORIGINAL,
      "sql-built-in-a-variable-with-replace-and-nolock-is-refused-when-the-original-builds-one"),
     ("a procedure named by a variable is not refused", VARPROC_CALL, "    if False:",
      "exec-of-a-variable-built-with-replace-is-refused-when-the-original-holds-exec-of-a-variable"),
-    ("a procedure named by a variable is allowed when the original holds the same call", VARPROC_CALL,
-     "    if VARIABLE_PROC.search(expanded(sql, True)) and not VARIABLE_PROC.search(expanded(original_sql, True)):",
+    ("a procedure named by a variable is allowed when the original holds the same call", VARPROC_CALL, VARPROC_ORIGINAL,
      "exec-of-the-same-variable-name-as-the-original-is-refused"),
     ("a procedure named by a variable after a return code is not read", VARPROC_LINE,
-     'VARIABLE_PROC = re.compile(r"\\bexec(?:ute)?\\s+@\\w+\\b(?!\\s*=)", re.IGNORECASE)',
+     'VARIABLE_PROC = re.compile(r"\\bexec(?:ute)?\\s+@[\\w$#@]*(?![\\w$#@])(?!\\s*=)", re.IGNORECASE)',
      "exec-of-a-return-code-and-a-variable-is-refused"),
     ("a procedure named by a variable is not read in the quoted SQL", VARPROC_CALL,
      "    if VARIABLE_PROC.search(clean(sql)):", "exec-of-a-variable-in-the-quoted-sql-is-refused"),
+    ("a procedure named by a variable is read in the plain text only", VARPROC_CALL, "    if VARIABLE_PROC.search(plain):",
+     "exec-of-a-variable-after-a-bracketed-name-with-no-space-is-refused"),
     ("the names with their marks removed are not read for EXEC", "    if EXEC_WORD.search(text) or EXEC_WORD.search(_scan(sql, False, False, None, False, True)):",
      "    if EXEC_WORD.search(text):", "a-bracketed-sp-executesql-after-a-statement-reads-its-quoted-sql"),
     ("a first name that is not a statement does not read its quoted parts", RUNS_FIRST,
@@ -3566,10 +3826,26 @@ PLANTS = [
      "a-use-after-a-dollar-sign-after-two-marks-and-two-minus-signs-is-a-comment"),
     ("a dollar sign after a number is part of a name", " and i != number_end", "",
      "a-use-after-a-number-then-a-dollar-sign-and-two-minus-signs-is-refused"),
-    ("a money symbol takes no sign after it", 'elif symbol and sql.startswith("-", i + 1):', "elif False:",
+    ("a money symbol takes no sign after it", "elif symbol and (sign := MONEY_SIGN.match(sql, i + 1)):", "elif False:",
      "a-use-after-a-dollar-sign-and-two-minus-signs-on-one-line-is-refused"),
-    ("a money symbol takes a plus sign only", 'elif symbol and sql.startswith("-", i + 1):',
-     'elif symbol and sql.startswith("+", i + 1):', "a-use-after-a-pound-sign-and-two-minus-signs-on-one-line-is-refused"),
+    ("a money symbol takes a plus sign only", 'MONEY_SIGN = re.compile(r" *-")', 'MONEY_SIGN = re.compile(r" *\\+")',
+     "a-use-after-a-pound-sign-and-two-minus-signs-on-one-line-is-refused"),
+    ("a money symbol takes no spaces before its sign", 'MONEY_SIGN = re.compile(r" *-")', 'MONEY_SIGN = re.compile(r"-")',
+     "a-use-after-a-dollar-sign-a-space-and-two-minus-signs-is-refused"),
+    ("a money symbol takes any white space before its sign", 'MONEY_SIGN = re.compile(r" *-")', 'MONEY_SIGN = re.compile(r"\\s*-")',
+     "a-use-after-a-dollar-sign-a-tab-and-two-minus-signs-is-a-comment"),
+    ("a money symbol takes no spaces before its digits", 'MONEY_VALUE + r" *[-+]?(?:[0-9]+', 'MONEY_VALUE + r"[-+]?(?:[0-9]+',
+     "a-use-after-a-dollar-sign-a-space-and-an-exponent-and-two-minus-signs-is-a-comment"),
+    ("a money symbol takes any white space before its digits", 'MONEY_VALUE + r" *[-+]?(?:[0-9]+', 'MONEY_VALUE + r"\\s*[-+]?(?:[0-9]+',
+     "a-use-after-a-dollar-sign-a-tab-an-exponent-and-two-minus-signs-is-refused"),
+    ("a currency symbol after a name character outside ASCII is not refused", "    if symbol_after_name_character(sql):", "    if False:",
+     "a-one-dollar-sign-and-two-minus-signs-after-u203f-is-refused"),
+    ("a currency symbol after a letter is refused", '            if kind[0] not in "LM" and kind != "Sc":',
+     '            if kind != "Sc":', "a-dollar-sign-after-a-letter-with-an-accent-and-two-minus-signs-is-a-comment"),
+    ("a currency symbol after a mark is refused", '            if kind[0] not in "LM" and kind != "Sc":',
+     '            if kind[0] != "L" and kind != "Sc":', "a-dollar-sign-after-a-letter-and-a-mark-and-two-minus-signs-is-a-comment"),
+    ("a currency symbol after a currency symbol is refused", '            if kind[0] not in "LM" and kind != "Sc":',
+     '            if kind[0] not in "LM":', "a-use-after-a-pound-sign-a-dollar-sign-and-two-minus-signs-on-one-line-is-refused"),
     ("a dollar sign after a digit in a name starts a money constant", " and i != number_end", " and not sql[i - 1].isdigit()",
      "a-use-after-a-dollar-sign-after-a-digit-inside-a-name-and-two-minus-signs-is-a-comment"),
     ("a variable name in a call ends at any character", CALL_DEF, CALL_DEF.replace(CALL_VARIABLE, r'@\w+"'),
@@ -3705,18 +3981,45 @@ PLANTS = [
     ("a return code before a named procedure is read as the variable", VARPROC_LINE,
      'VARIABLE_PROC = re.compile(r"\\bexec(?:ute)?\\s+@", re.IGNORECASE)',
      "exec-with-a-return-code-and-a-named-procedure-is-not-a-variable-call"),
-    ("SQL built in a variable is read with the marks of its names", VAR_CALL,
-     "    if VARIABLE_SQL.search(expanded(sql)):", "a-bracketed-sp-executesql-with-no-schema-of-a-variable-is-refused"),
+    ("SQL built in a variable is read with the marks of its names", "    plain = expanded(sql, True)\n",
+     "    plain = expanded(sql)\n", "a-bracketed-sp-executesql-with-no-schema-of-a-variable-is-refused"),
     ("the quoted parts of a call are read with the marks of their names", EXTEND_PART,
      "        texts.extend(expanded(part) for part in parts)",
      "a-bracketed-sp-executesql-of-a-variable-in-quoted-sql-is-refused"),
-    ("EXECUTE of a variable is not refused", VAR_LINE, VAR_LINE.replace("exec(?:ute)?", "exec"), "execute-of-a-variable-is-refused"),
-    ("sp_executesql of a variable is not refused", VAR_LINE, VAR_LINE.replace("|sp_executesql\\s+@", ""),
-     "sp-executesql-of-a-variable-is-refused"),
-    ("any EXEC with a bracket is a variable", VAR_LINE, VAR_LINE.replace("[^)]*@", "[^)]*"), "exec-of-quoted-sql-is-not-a-variable"),
-    ("EXEC takes a variable only at the start of its bracket", VAR_LINE, VAR_LINE.replace("[^)]*@", "\\s*@"),
+    ("EXECUTE of a variable is not refused", VAREXEC_LINE, VAREXEC_LINE.replace("exec(?:ute)?", "exec"), "execute-of-a-variable-is-refused"),
+    ("sp_executesql of a variable is not refused", VAR_LINE,
+     VAR_LINE.replace(r"(?:\b|(?<=exec)|(?<=execute))sp_executesql\s*(?:;\s*[0-9]+\s*)?@", "(?!)"), "sp-executesql-of-a-variable-is-refused"),
+    ("sp_executesql takes no procedure number", VAR_LINE, VAR_LINE.replace(r"(?:;\s*[0-9]+\s*)?", ""),
+     "sp-executesql-of-a-variable-with-a-procedure-number-is-refused"),
+    ("sp_executesql needs white space before its variable", VAR_LINE, VAR_LINE.replace(r"sp_executesql\s*(?:", r"sp_executesql\s+(?:"),
+     "sp-executesql-of-a-variable-with-a-bracketed-name-and-no-space-before-the-variable-is-refused"),
+    ("sp_executesql starts at a word edge only", VAR_LINE, VAR_LINE.replace(r"(?:\b|(?<=exec)|(?<=execute))sp_executesql", r"\bsp_executesql"),
+     "sp-executesql-of-a-variable-with-a-bracketed-name-right-after-exec-is-refused"),
+    ("other procedures that run text are not read", "    while (call := TEXT_PROCEDURE.search(plain, pos)):", "    while False:",
+     "sp-sqlexec-of-a-variable-is-refused"),
+    ("the plain text keeps a ; inside a name as an end of the call", '.replace(close * 2, close).replace(";", " "))',
+     ".replace(close * 2, close))", "sp-sqlexec-of-a-variable-after-a-bracketed-name-with-a-semicolon-is-refused"),
+    ("a procedure number ends a call when a variable follows its digits", 'STATEMENT_END = re.compile(r";(?!\\s*[0-9])")',
+     'STATEMENT_END = re.compile(r";(?!\\s*[0-9]+(?![\\w$#@]))")',
+     "a-procedure-number-and-a-parameter-with-no-space-is-refused-when-the-query-has-a-list"),
+    ("a variable name takes word characters only", 'VARIABLE_NAME = re.compile(r"@[\\w$#@]*")',
+     'VARIABLE_NAME = re.compile(r"@\\w+")', "a-variable-named-with-a-dollar-sign-is-refused-when-the-query-has-a-list"),
+    ("a variable name needs a character after the at sign", 'VARIABLE_NAME = re.compile(r"@[\\w$#@]*")',
+     'VARIABLE_NAME = re.compile(r"@[\\w$#@]+")', "a-variable-that-is-only-an-at-sign-is-refused-when-the-query-has-a-list"),
+    ("a ; inside a bracketed name ends a call", '        names = NAME_MARKS.sub(lambda m: m.group(0).replace(";", "\\x00"), names)\n',
+     "", "a-bracketed-name-with-a-semicolon-is-refused-when-the-query-has-a-list"),
+    ("the original is read with no cap", "    if len(sql) > MAX_ORIGINAL_CHARS:", "    if False:", "original-problems-over-the-limit-gives-one-reason"),
+    ("the cap counts UTF-8 bytes", "    if isinstance(original, str) and len(original) > MAX_ORIGINAL_CHARS:",
+     '    if isinstance(original, str) and len(original.encode("utf-8")) > MAX_ORIGINAL_CHARS:',
+     "an-original-of-the-most-code-points-is-read-also-when-most-are-outside-the-basic-plane"),
+    ("the call rule is not read for the original", "    if parameters is not None and body is not None and calls_with_a_variable(body):", "    if False:",
+     "original-problems-refuses-a-call-with-a-parameter-when-the-query-has-a-list"),
+    ("the call rule reads the text with its list for the original", "calls_with_a_variable(body):", "calls_with_a_variable(sql):",
+     "original-problems-reads-no-call-in-quoted-text-when-the-query-has-a-list"),
+    ("any EXEC with a bracket is a variable", VAREXEC_LINE, VAREXEC_LINE.replace("[^)]*@", "[^)]*"), "exec-of-quoted-sql-is-not-a-variable"),
+    ("EXEC takes a variable only at the start of its bracket", VAREXEC_LINE, VAREXEC_LINE.replace("[^)]*@", "\\s*@"),
      "exec-of-quoted-text-and-a-variable-is-refused"),
-    ("EXEC takes a variable with no space in front of it", VAR_LINE, VAR_LINE.replace("[^)]*@", "@"),
+    ("EXEC takes a variable with no space in front of it", VAREXEC_LINE, VAREXEC_LINE.replace("[^)]*@", "@"),
      "exec-of-a-variable-with-a-space-inside-the-bracket-is-refused"),
     # Which procedures EXEC calls, the first word of each quoted part, + between quoted parts, the name original
     ("a procedure that the original does not call is not refused", "        if any(name not in original_names for name in names):",
@@ -3742,12 +4045,12 @@ PLANTS = [
      "a-double-quoted-name-of-the-originals-procedure-is-allowed"),
     ("a double-quoted name is a name only after a dot", DOTTED, DOTTED.replace("_ends_with_dot(out) or ", ""),
      "a-double-quoted-name-of-the-originals-procedure-is-allowed"),
-    ("a name in a variable is not a procedure name", r'EXEC_NAME = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*)?([^\s;,()]+(?:(?<=\.)',
-     r'EXEC_NAME = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*)?([^\s;,()@]+(?:(?<=\.)',
+    ("a name in a variable is not a procedure name", r'EXEC_NAME = re.compile(r"\bexec(?:ute)?\s+(?:@[\w$#@]*\s*=\s*)?([^\s;,()]+(?:(?<=\.)',
+     r'EXEC_NAME = re.compile(r"\bexec(?:ute)?\s+(?:@[\w$#@]*\s*=\s*)?([^\s;,()@]+(?:(?<=\.)',
      "exec-of-a-variable-name-is-another-procedure"),
     ("a name after EXEC is compared in its case", ".translate(ASCII_FOLD)\n                     for m in EXEC_NAME", "\n                     for m in EXEC_NAME",
      "a-name-of-the-originals-procedure-in-other-case-is-allowed"),
-    ("the name after EXEC @code = is the code", 'EXEC_NAME = re.compile(r"\\bexec(?:ute)?\\s+(?:@\\w+\\s*=\\s*)?(',
+    ("the name after EXEC @code = is the code", 'EXEC_NAME = re.compile(r"\\bexec(?:ute)?\\s+(?:@[\\w$#@]*\\s*=\\s*)?(',
      'EXEC_NAME = re.compile(r"\\bexec(?:ute)?\\s+(', "exec-with-a-return-code-names-the-procedure-after-it"),
     ("white space in a bracketed name ends the name", 're.sub(r"\\s", "\\x00", sql[i + 1:j].replace(close * 2, close))',
      "sql[i + 1:j].replace(close * 2, close)", "a-bracketed-name-with-a-space-is-another-procedure"),
@@ -4007,8 +4310,8 @@ PLANTS = [
     ("the length limit is not checked", "too_long = len(sql) > max_chars", "too_long = False", "a-text-one-over-the-length-limit"),
     ("the length is counted in bytes", "too_long = len(sql) > max_chars", 'too_long = len(sql.encode("utf-8")) > max_chars',
      "the-limit-counts-characters-not-bytes"),
-    ("the length limit is ignored for the real file", 'limits["max_variant_chars"], seen)',
-     "10 ** 9, seen)", "a-text-over-the-limit-with-the-real-limits-file"),
+    ("the length limit is ignored for the real file", 'limits["max_variant_chars"], seen, step_input.get("parameters"))',
+     '10 ** 9, seen, step_input.get("parameters"))', "a-text-over-the-limit-with-the-real-limits-file"),
     # Names
     ("duplicate names are not refused", '    if name_key(variant["variant_name"]) in earlier_names:', "    if False:",
      "two-variants-with-the-same-name"),
@@ -5071,7 +5374,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
         self.assertEqual(len(DOC_CASES), 1)
 
     def test_every_status_word_of_the_check_has_a_case(self):
-        words = {e["status"] if kind == "eval" else e[1]["status"] for kind, _, e in CASES.values()}
+        words = {e["status"] if kind == "eval" else e[1]["status"] for kind, _, e in CASES.values() if kind != "original"}
         self.assertEqual(words, {"ok", "error", "precondition", "unavailable"})
 
     def test_a_crash_writes_no_query_text(self):
