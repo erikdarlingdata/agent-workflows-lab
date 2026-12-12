@@ -63,8 +63,8 @@ MAX_TURNS = 2
 MAX_VARIANT_CHARS = 50000
 # The most characters that the original may hold. Every rule reads the original before the length of a variant is looked at, and a
 # long text that is dense in + signs and quoted text took the read past the time that a step may run, so one such original
-# lost the requests of the whole night. The largest original that any test builds is well under 2000 characters and a real query is
-# a few thousand, so 100000 is a wide margin, and twice the highest limit that a variant may be given. An original over it is
+# lost the requests of the whole night. The originals of the cases and tests are short texts of a few lines and a real query is
+# a few thousand characters, so 100000 is a wide margin, and twice the highest limit that a variant may be given. An original over it is
 # refused before it is read, in check_input and in original_problems.
 MAX_ORIGINAL_CHARS = 100000
 # The fix test refuses a variant_name that is not 1 to 100 characters, because its #variants column is nvarchar(100)

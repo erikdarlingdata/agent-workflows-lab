@@ -2712,8 +2712,7 @@ def cases():
         dict(INPUT, original_sql="EXEC sys.sp_executesql N'SELECT 1 AS a';"),
         one("DECLARE @s nvarchar(max) = N'SELECT 1 AS a';\nEXEC sys.sp_executesql;1 @s;"), out("ok", reasons=[f"variant 'a': {R_VAR}"])))
 
-    # An original over the limit is refused before any rule reads it, and one at the limit is read (the largest original that the
-    # tests above build is under 1000 characters).
+    # An original over the limit is refused before any rule reads it, and one at the limit is read.
     at_limit = ORIGINAL + " " * (100000 - len(ORIGINAL))
     ev("an-original-of-the-most-characters-is-read", (dict(INPUT, original_sql=at_limit), one(G1), out("ok", [v("a", G1)])))
     over_limit_original = at_limit + " "
