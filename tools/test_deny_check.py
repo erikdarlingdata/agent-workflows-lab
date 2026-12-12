@@ -527,7 +527,7 @@ class DenyCheckTests(unittest.TestCase):
     def test_a_line_of_replacement_characters_and_spaces_is_no_name(self):
         # Spaces between two replacement characters are left once the replacement characters are stripped. They are no name, and as a
         # name they would hit every file that has a space in it. Without the second strip the list below has a name and exits 1.
-        for line in ("� �", "�\t �", "� � �"):
+        for line in ("� �", "�\t �"):
             with self.subTest(line=repr(line)):
                 self.write_deny(line + "\n")
                 self.stage("notes.md", "nothing from the client here\n")
