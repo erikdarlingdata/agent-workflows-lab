@@ -153,7 +153,7 @@ class Builder:
     def add(self, name, type_, version, parameters, **extra):
         if name in self.names:
             # a file id that is also the name of a node of the generator (`Schedule`, `Stopped`): two nodes of one name would ship
-            raise ValueError(f"the node name {name!r} is used twice: an id of the file is also the name of a node the generator makes")
+            raise Refused([f"the node name {check_workflow.shown(name)} is used twice: an id of the file is also the name of a node the generator makes"])
         self.names.add(name)
         index = len(self.nodes)
         node = {"id": str(uuid.uuid5(NAMESPACE, self.name + "/" + name)), "name": name, "type": type_, "typeVersion": version,
@@ -197,7 +197,7 @@ class Builder:
                       "authentication": "genericCredentialType", "genericAuthType": "httpHeaderAuth"}
         extra = {"credentials": RUNNER_CREDENTIAL}
         if tries is not None and tries > N8N_MAX_TRIES:
-            raise ValueError(f"{name}: tries {tries} is more than n8n can make, which is {N8N_MAX_TRIES} at most when a node retries on fail")
+            raise Refused([f"{check_workflow.shown(name)}: tries {check_workflow.shown(tries)} is more than n8n can make, which is {N8N_MAX_TRIES} at most when a node retries on fail"])
         if tries is not None and tries > 1:
             # n8n makes 2 to 5 tries whatever maxTries says, so one try (GW9) is no retry setting at all
             extra.update({"retryOnFail": True, "maxTries": tries, "waitBetweenTries": 2000})
@@ -443,7 +443,7 @@ class Builder:
         for entry in entries:
             if "effect" in entry:
                 if scope.loop is not None:
-                    raise ValueError(f"{entry['id']}: an effect inside a loop is not generated (a retried item would claim its key again)")
+                    raise Refused([f"{check_workflow.shown(entry['id'])}: an effect inside a loop is not generated (a retried item would claim its key again)"])
                 frontier = self.effect_finish(entry, frontier, scope, states[entry["id"]], real)
                 context = real
                 continue
@@ -594,7 +594,7 @@ class Builder:
     def entry(self, entry, frontier, scope, context):
         extra = set(entry) - set(ENTRY_KEYS)
         if extra:
-            raise ValueError(f"{entry['id']}: {sorted(extra)} is not generated yet")
+            raise Refused([f"{check_workflow.shown(entry['id'])}: {check_workflow.shown(sorted(extra))} is not generated yet"])
         if "for_each" in entry:
             return self.loop(entry, frontier, scope, context)
         name = entry["id"] + self.suffix  # a node of the copy of report ends in the copy's suffix (GW37), else the suffix is empty
@@ -892,22 +892,39 @@ def load_config(workflow):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+class Refused(ValueError):
+    """The file is refused: `reasons` are the checker's reasons, the same text that check_workflow.py prints for the file (#376 L2), or the one
+    reason of a file the checker takes and the generator does not make (a name that starts with '=', a name that is no plain webhook path, a
+    node name used twice, tries above 5, an effect inside a loop, a key that is not generated yet). A value of the file is in a reason only
+    through check_workflow.shown, at most 60 characters (#376)."""
+
+    def __init__(self, reasons):
+        super().__init__("the workflow file is refused: " + "; ".join(reasons))
+        self.reasons = reasons
+
+
+def one_line(text):
+    """The text with each character that does not print (a newline, a tab, an escape, a lone surrogate) written as its escape, so a key of the
+    file with a line end in it stays inside its own line."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
 def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES, config=None):
-    """The n8n export of a workflow file. Raises ValueError, with the reasons of the checker, for a file it refuses. `config` is the
+    """The n8n export of a workflow file. Raises Refused (a ValueError), with the reasons of the checker or the one reason of the generator, for a file it refuses. `config` is the
     config.json of the workflow (read from engines/<workflow>/ when it is None): see Builder.triggers."""
     steps, tools = check_workflow.load_names()
     reasons = check_workflow.evaluate(doc, steps, tools)
     if reasons:
-        raise ValueError("the workflow file is refused: " + "; ".join(reasons))
+        raise Refused(reasons)
     if doc["workflow"].startswith("="):
         # the name is the webhook path, and n8n reads a parameter that starts with "=" as an expression
-        raise ValueError(f"the workflow name {doc['workflow']!r} starts with '=', which n8n reads as an expression in the webhook path")
+        raise Refused([f"the workflow name {check_workflow.shown(doc['workflow'])} starts with '=', which n8n reads as an expression in the webhook path"])
     if not WEBHOOK_PATH.fullmatch(doc["workflow"]):
         # the checker takes any name with text in it, as the other engines do. Here the name is the head of the webhook path, and the
         # pattern of webhook_path_problems in the tests (#123 C37.2) keeps a space, an empty part or a slash at either end out of the export.
         # It is run on the bare name, so a trailing slash is refused here although the path rule accepts it behind the suffix (PR 329 L2)
-        raise ValueError(f"the workflow name {doc['workflow']!r} is not a plain webhook path: n8n needs words of letters, digits, '_' and '-' "
-                         "joined by single slashes, the first starting with a letter or digit")
+        raise Refused([f"the workflow name {check_workflow.shown(doc['workflow'])} is not a plain webhook path: n8n needs words of letters, digits, '_' and '-' "
+                       "joined by single slashes, the first starting with a letter or digit"])
     return Builder(doc, limits or load_limits(), max_body_bytes, load_config(doc["workflow"]) if config is None else config).build()
 
 
@@ -941,7 +958,16 @@ def main(argv=None):
         # a list, a text, a number or null at the top: a ValueError later would carry the text of the file into a traceback
         print(f"{args.file}: not read: the top level of a workflow file is a JSON object, and this one is not", file=sys.stderr)
         return 1
-    Path(args.out).write_bytes(render(generate(doc)))
+    try:
+        export = generate(doc)
+    except Refused as e:
+        # The reasons, one line each: those of the checker, or the one reason of the generator (a name, node name, tries or entry key it does
+        # not make). They name the keys, ids and paths of the file and show a value at most 60 characters long (check_workflow.shown), the
+        # same text as `python check_workflow.py <file>` for the checker's. No traceback, no export.
+        for each in e.reasons:
+            print(f"{args.file}: refused: {one_line(each)}", file=sys.stderr)
+        return 1
+    Path(args.out).write_bytes(render(export))
     return 0
 
 
