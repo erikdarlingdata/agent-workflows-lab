@@ -1219,7 +1219,7 @@ def word_problems(sql, original_sql):
     if VARIABLE_SQL.search(expanded(sql, True)):
         problems.append("the text runs SQL that is built in a variable (EXEC (@name or sp_executesql @name), and the "
                         "check cannot read the text that runs, so it refuses it also when the original holds the same call")
-    elif VARIABLE_SQL_NUMBERED.search(expanded(sql, True)):
+    elif VARIABLE_SQL_NUMBERED.search(text):
         problems.append("the text runs SQL that is built in a variable (EXEC (@name or sp_executesql @name), and the "
                         "check cannot read the text that runs, so it refuses it also when the original holds the same call")
     if VARIABLE_PROC.search(expanded(sql, True)):
@@ -1530,7 +1530,7 @@ def _result(status, passed=(), reasons=(), messages=()):
             "reasons": list(reasons), "messages": list(messages)}
 
 
-def original_problems(sql, parameters=None):
+def original_problems(sql):
     """The reasons that the original query text meets a rule that a variant is refused for whatever the original holds. The
     original runs first, as variant 1, in the same session as the variants, and its text comes from the copied database, so it
     is read by the same rules as a variant is, from the same function, and the two lists cannot drift apart. The text stands in
@@ -1541,7 +1541,7 @@ def original_problems(sql, parameters=None):
         # Before any read: the rules below take time in step with the text, and a text this long is refused whole.
         return [f"the original text has {len(sql)} characters, the limit is {MAX_ORIGINAL_CHARS}"]
     variant = {"variant_name": "name", "variant_sql": sql}
-    return [p for p in variant_problems(variant, sql, max(len(sql), 1), set(), parameters)
+    return [p for p in variant_problems(variant, sql, max(len(sql), 1), set())
             if not p.startswith("the text is the original after")]
 
 
