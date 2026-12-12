@@ -1,0 +1,43 @@
+# The check on a pull request that the repeat of the timed cases can start (#381). repeat-timed.yml never runs for a pull request, so a
+# pull request that adds a timed test file the repeat job cannot import (it imports a package that the job does not install) went
+# green and failed all three passes of that file the next morning (test_lite_deadline.py, #380). This workflow builds the environment
+# of the repeat job the same way, Python 3.13 and `python tools/timed_files.py install` (REPEAT_REQUIREMENTS there), and then imports
+# each file that the repeat runs once (`python tools/timed_files.py imports`). It runs no case, so it takes about a minute, and it
+# does not need the repeat. It runs for a pull request that changes a Python file, the requirements file the repeat installs, or
+# one of the two workflows, and for no other event: the daily repeat is the check of main.
+# Same hardening as ci.yml: no stored token, actions pinned to the SHAs ci.yml uses, a read-only token, one run for each pull request.
+name: timed-imports
+
+on:
+  pull_request:
+    paths:
+      - "**/*.py"
+      - "engines/langgraph/requirements.txt"
+      - ".github/workflows/repeat-timed.yml"
+      - ".github/workflows/timed-imports.yml"
+
+# One run for each pull request: a push cancels the run before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  imports:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python tools/timed_files.py install
+      # Fails when the Python it runs is not 3.13, when the tree has no timed case, and when a file that the repeat runs cannot be imported.
+      - env:
+          EXPECTED_PYTHON: "3.13"
+        run: python tools/timed_files.py imports

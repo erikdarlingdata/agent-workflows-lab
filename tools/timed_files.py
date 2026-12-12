@@ -3,6 +3,8 @@
     python tools/timed_files.py run        # three passes of each timed case, as .github/workflows/repeat-timed.yml does
     python tools/timed_files.py list       # one `path::Class.method` for each timed case
     python tools/timed_files.py gate <result>   # exit 0 only when <result> is success: the repeat-ok job of repeat-timed.yml
+    python tools/timed_files.py install    # pip install -r REPEAT_REQUIREMENTS: the packages the repeat job has, and the check below
+    python tools/timed_files.py imports    # import each timed file once and fail on one that cannot be imported (timed-imports.yml)
 
 A case bounded by time.monotonic, time.perf_counter or time.process_time, or the _ns form of the first two (a wait that must end by a deadline, a call that must
 return in under a second) can pass on a quiet machine and fail on a loaded one, so the repeat job runs each of them three times in a
@@ -38,6 +40,25 @@ PASS_TIMEOUT_SECONDS = 600
 SPEED_LOOPS = 4_000_000
 SPEED_REFERENCE_SECONDS = 0.22
 SPEED_CHECKS_AFTER_FAILURES = 3
+
+# The environment of the repeat job (#381): its Python, and the one requirements file it installs before the passes. Three files import
+# morning_check, which imports langgraph, so a timed file of the LangGraph tests (test_lite_deadline.py, #380) died at import in all three
+# passes of the first daily repeat after it was added, and no pull request showed it. repeat-timed.yml and timed-imports.yml (the check
+# of a pull request) both install through `install`, so this is the one place that names what the repeat has. The file is the one
+# that tools/ci_select.py requirements_for gives the Python (the pin of 3.10 is for 3.10 alone), and a test case holds the two together.
+REPEAT_PYTHON = "3.13"
+REPEAT_REQUIREMENTS = "engines/langgraph/requirements.txt"
+# One import of a test file by `imports`, in the way `python <file>` sets the path up and under another module name, so the
+# `if __name__ == "__main__"` of the file does not run its cases. The path of the file is the first argument.
+IMPORT_ONE = """import importlib.util, os, sys
+path = os.path.abspath(sys.argv[1])
+sys.path[0] = os.path.dirname(path)
+spec = importlib.util.spec_from_file_location("timed_import_check", path)
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+"""
+IMPORT_TIMEOUT_SECONDS = 120
 
 # The clocks a bound is read from. time.time is not here: a wall clock can step, which is why the bounds use these. The _ns forms
 # are the same clocks in whole nanoseconds.
@@ -587,6 +608,61 @@ def run_command(root=ROOT, runner=None, environ=None, out=say, speed=speed_secon
     return 1 if failures else 0
 
 
+def install_command(root=ROOT, run=subprocess.run, out=say):
+    """pip install -r REPEAT_REQUIREMENTS for the Python that runs this: the packages of the repeat job. A file that is missing fails
+    here, with its name, and not as an import error in a pass."""
+    path = pathlib.Path(root) / REPEAT_REQUIREMENTS
+    if not path.is_file():
+        out(f"install error: {REPEAT_REQUIREMENTS} is not in the tree, so the repeat job has nothing to install")
+        return 1
+    out(f"installing {REPEAT_REQUIREMENTS}")
+    return run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-r", str(path)], cwd=root).returncode
+
+
+def import_one(rel, root=ROOT):
+    """(exit code or 'TIMEOUT', the output lines) of importing the test file `rel` once in a Python of its own, with its folder first on
+    the path as `python <file>` has it. The file is imported under another name, so its cases do not run."""
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    try:
+        run = subprocess.run([sys.executable, "-c", IMPORT_ONE, str(pathlib.Path(root) / rel)], cwd=root, env=env, capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=IMPORT_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return "TIMEOUT", []
+    return run.returncode, [ln for ln in (run.stdout + "\n" + run.stderr).splitlines() if ln.strip()]
+
+
+def imports_command(root=ROOT, importer=None, environ=None, out=say):
+    """Import every test file that the repeat runs (the keys of find_timed_cases) once, in this Python with what `install` put in it,
+    and fail on each one that cannot be imported (#381). The repeat can then not start a pass that dies at import, and a pull request
+    that adds a timed file the repeat job cannot import fails here the day it is opened. It never runs a case: a pass of the repeat
+    takes minutes, an import takes seconds."""
+    environ = os.environ if environ is None else environ
+    problem = python_problem(environ.get("EXPECTED_PYTHON", ""))
+    if problem:
+        out(f"imports error: {problem}")
+        return 1
+    files = sorted(find_timed_cases(root))
+    if not files:
+        out("imports error: the tree has no timed case, so no file was checked")
+        return 1
+    importer = importer or (lambda rel: import_one(rel, root))
+    failed = []
+    for rel in files:
+        rc, lines = importer(rel)
+        if rc == 0:
+            out(f"OK   {rel} imports")
+        else:
+            failed.append(rel)
+            out(f"FAIL {rel} cannot be imported in the environment of the repeat job (exit {rc})")
+            out("\n".join(lines[-6:]))
+    out(f"TOTAL files={len(files)} cannot_be_imported={len(failed)}")
+    if failed:
+        out(f"imports error: the repeat would die at import in {', '.join(failed)}. Add what they import to {REPEAT_REQUIREMENTS}, "
+            "which the repeat job installs, or take the file out of the repeat.")
+    return 1 if failed else 0
+
+
 def gate_command(result, out=print):
     """0 when the result of the repeat job is `success`, and 1 for any other word (failure, cancelled, skipped, or none)."""
     if result == "success":
@@ -603,9 +679,13 @@ def main(argv=None, root=ROOT):
     if argv == ["list"]:
         print("\n".join(f"{rel}::{case}" for rel, ids in sorted(find_timed_cases(root).items()) for case in ids))
         return 0
+    if argv == ["install"]:
+        return install_command(root)
+    if argv == ["imports"]:
+        return imports_command(root)
     if len(argv) == 2 and argv[0] == "gate":
         return gate_command(argv[1])
-    print("usage: timed_files.py run|list|gate <result>", file=sys.stderr)
+    print("usage: timed_files.py run|list|install|imports|gate <result>", file=sys.stderr)
     return 2
 
 
