@@ -922,15 +922,13 @@ class Generated(unittest.TestCase):
                 if out.exists():
                     out.unlink()
 
-    def test_the_command_line_names_a_file_that_reads_but_is_no_workflow_in_one_line_and_exits_1(self):
-        # A file that reads but does not decode or parse, and one whose top level is no object: the same one line as a failed read, no
-        # traceback, no export, and none of the file's text in the message (a marker in the file must not come back).
+    MARKER = "MARKERTEXT"
+
+    def refused_files(self, files):
+        # The same one line as a failed read, no traceback, no export, and none of the file's text in the message (a marker in the
+        # file must not come back).
         here = Path(__file__).resolve().parent
         source, out = here / "not-a-workflow-source.tmp", here / "not-a-workflow-generated.tmp"
-        marker = "MARKERTEXT"
-        files = (("empty", b""), ("nul", b"\x00\x00"), ("invalid utf-8", b"\xfd\xfc" + marker.encode()), ("latin-1", b'{"a": "\xe9"}'),
-                 ("utf-16 without a bom", f'{{"a": "{marker}"}}'.encode("utf-16-le")), ("invalid json", f'{{"a": {marker}}}'.encode()),
-                 ("array", f'["{marker}"]'.encode()), ("text", f'"{marker}"'.encode()), ("number", b"5"), ("null", b"null"))
         for name, data in files:
             err = io.StringIO()
             try:
@@ -941,12 +939,21 @@ class Generated(unittest.TestCase):
                 self.assertEqual(code, 1, name)
                 self.assertEqual(len(lines), 1, f"{name}: {lines}")
                 self.assertTrue(lines[0].startswith(f"{source}: not read: ") and len(lines[0]) > len(f"{source}: not read: "), lines)
-                self.assertNotIn(marker, err.getvalue(), name)
+                self.assertNotIn(self.MARKER, err.getvalue(), name)
                 self.assertFalse(out.exists(), name)
             finally:
                 for each in (source, out):
                     if each.exists():
                         each.unlink()
+
+    def test_the_command_line_names_a_file_that_does_not_decode_or_parse_in_one_line_and_exits_1(self):
+        marker = self.MARKER
+        self.refused_files((("empty", b""), ("nul", b"\x00\x00"), ("invalid utf-8", b"\xfd\xfc" + marker.encode()), ("latin-1", b'{"a": "\xe9"}'),
+                            ("utf-16 without a bom", f'{{"a": "{marker}"}}'.encode("utf-16-le")), ("invalid json", f'{{"a": {marker}}}'.encode())))
+
+    def test_the_command_line_names_a_file_with_no_object_at_the_top_in_one_line_and_exits_1(self):
+        marker = self.MARKER
+        self.refused_files((("array", f'["{marker}"]'.encode()), ("text", f'"{marker}"'.encode()), ("number", b"5"), ("null", b"null")))
 
     def test_generate_is_stable(self):
         self.assertEqual(generate.render(generate.generate(copy.deepcopy(DOC))), generate.render(EXPORT))
