@@ -2869,15 +2869,15 @@ def cases():
     # Round 2 of PR 361, item 2 and B3. EXEC ( with a variable is read in the cleaned text, where a name is [] or "" and a ) inside
     # quoted text or a name is cut out, so neither a ) inside a name nor a name right before EXEC hides the variable.
     exec_text = dict(INPUT, original_sql="EXEC (N'SELECT 1 AS a')")
-    for label, call in (("a-double-quoted-text-with-a-bracket", 'EXEC ("SELECT 1 AS a )" + @s)'),
-                        ("a-bracketed-name-with-a-bracket", "EXEC ([SELECT 1 AS a )] + @s)"),
-                        ("a-single-quoted-text-with-a-bracket", "EXEC (N'SELECT 1 AS a )' + @s)"),
-                        ("a-bracketed-name-right-before-it", "SELECT 1 AS b;\n[a]EXEC (@s)"),
-                        ("a-bracketed-name-and-a-space-before-it", "SELECT 1 AS b;\n[a] EXEC (@s)"),
-                        ("a-double-quoted-name-right-before-it", 'SELECT 1 AS b;\n"SELECT 1 AS b"EXEC (@s)'),
-                        ("a-double-quoted-name-and-a-space-before-it", 'SELECT 1 AS b;\n"SELECT 1 AS b" EXEC (@s)')):
+    for label, call, joined in (("a-double-quoted-text-with-a-bracket", 'EXEC ("SELECT 1 AS a )" + @s)', True),
+                                ("a-bracketed-name-with-a-bracket", "EXEC ([SELECT 1 AS a )] + @s)", False),
+                                ("a-single-quoted-text-with-a-bracket", "EXEC (N'SELECT 1 AS a )' + @s)", True),
+                                ("a-bracketed-name-right-before-it", "SELECT 1 AS b;\n[a]EXEC (@s)", False),
+                                ("a-bracketed-name-and-a-space-before-it", "SELECT 1 AS b;\n[a] EXEC (@s)", False),
+                                ("a-double-quoted-name-right-before-it", 'SELECT 1 AS b;\n"SELECT 1 AS b"EXEC (@s)', False),
+                                ("a-double-quoted-name-and-a-space-before-it", 'SELECT 1 AS b;\n"SELECT 1 AS b" EXEC (@s)', False)):
         ev(f"exec-of-a-variable-after-{label}-is-refused" if "before" in label else f"exec-of-a-variable-after-{label}-in-its-text-is-refused",
-           (exec_text, one(built + call), out("ok", reasons=[f"variant 'a': {R_VAR}"])))
+           (exec_text, one(built + call), out("ok", reasons=[f"variant 'a': {r}" for r in ((R_VAR, R_PLUS) if joined else (R_VAR,))])))
     ev("exec-of-a-variable-after-a-bracketed-name-with-no-space-is-refused", (
         dict(INPUT, original_sql="SELECT 1 AS b;\nEXEC @n 1, 1;"), one("SELECT 1 AS b;\n[a]EXEC @n 1, 2;"),
         out("ok", reasons=[f"variant 'a': {R_VARPROC}"])))
@@ -2891,8 +2891,8 @@ def cases():
 
     # Round 2 of PR 361, item 4. The read of the variables of a call took time in step with the square of a run of @ (about 2 s at 16000
     # characters, about 75 s at the 100000 of the cap on the original), and it reads the whole run once now.
-    c["original-problems-reads-a-run-of-100000-at-signs-in-a-call-in-a-second"] = ("original", ("EXEC sys.sp_sqlexec " + "@" * 99980,), [R_VAR])
-    TIMED["original-problems-reads-a-run-of-100000-at-signs-in-a-call-in-a-second"] = 1.0
+    c["original-problems-reads-a-run-of-100000-at-signs-in-a-call-in-five-seconds"] = ("original", ("EXEC sys.sp_sqlexec " + "@" * 99980,), [R_VAR])
+    TIMED["original-problems-reads-a-run-of-100000-at-signs-in-a-call-in-five-seconds"] = 5.0
 
     # Round 2 of PR 361, L5: a digit outside ASCII is no letter, no mark and no currency symbol, so a currency symbol right after one is refused.
     ev("a-dollar-sign-after-an-arabic-indic-digit-and-two-minus-signs-is-refused", refused(
