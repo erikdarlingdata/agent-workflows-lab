@@ -518,8 +518,8 @@ class DenyCheckTests(unittest.TestCase):
         # A deny list of one line that is a replacement character has no name. The check must stop with exit 2, as for an empty
         # list, and not hit each file that holds a replacement character.
         with open(self.deny, "wb") as f:
-            f.write("�\n".encode("utf-8"))
-        self.stage("notes.md", "a bad byte: �\n")
+            f.write("\ufffd\n".encode("utf-8"))
+        self.stage("notes.md", "a bad byte: \ufffd\n")
         result = self.run_check()
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("no names", result.stdout)
@@ -527,7 +527,7 @@ class DenyCheckTests(unittest.TestCase):
     def test_a_line_of_replacement_characters_and_spaces_is_no_name(self):
         # Spaces between two replacement characters are left once the replacement characters are stripped. They are no name, and as a
         # name they would hit every file that has a space in it. Without the second strip the list below has a name and exits 1.
-        for line in ("� �", "�\t �"):
+        for line in ("\ufffd \ufffd", "\ufffd\t \ufffd"):
             with self.subTest(line=repr(line)):
                 self.write_deny(line + "\n")
                 self.stage("notes.md", "nothing from the client here\n")

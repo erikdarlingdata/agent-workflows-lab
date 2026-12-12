@@ -122,7 +122,7 @@ def names_of(text):
     for line in text.splitlines():
         name = line.strip()
         # A name that is only U+FFFD (a byte that did not decode) is in every file that has a bad byte, so it is no name.
-        if name.strip("�").strip() and not name.startswith("#"):
+        if name.strip("\ufffd").strip() and not name.startswith("#"):
             names.append(name.casefold())
     return list(enumerate(names, start=1))
 
