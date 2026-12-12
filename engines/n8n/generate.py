@@ -682,7 +682,9 @@ class Builder:
             # name and the ids of `do`: it is read as any path is, from the node that holds it, as the interpreter reads it (#257)
             key = self.walk("r." + key_head + f"?.{ITEM_FIELD}", key_fields) if key_head == as_name else self.path(entry["key"], scope)
             # a key that is no text is its JSON text and a key that reads nothing is "null", as the interpreter makes the key of the
-            # record (JavaScript would write "undefined", "[object Object]" or a list of its elements)
+            # record (JavaScript would write "undefined", "[object Object]" or a list of its elements). A number is the exception: JavaScript
+            # reads 3.0 as 3 and drops the digits past 2**53, so a number key can differ from the interpreter's text (3.0, 1e20, -0.0). A
+            # whole number below 2**53 matches. No workflow here keys a loop on a number.
             key = f"((k) => typeof k === 'string' ? k : JSON.stringify(k ?? null))({key})"
             pairs = f"($json.records ?? []).map((r) => [{key}, r.{entry['collect']}])" if "collect" in entry else f"($json.records ?? []).map((r) => [{key}, ({whole})(r)])"
             value, kind = f"Object.fromEntries({pairs})", "object"
@@ -926,7 +928,19 @@ def main(argv=None):
         # a file that is not there, a folder or a file the account may not read: one line, not a traceback
         print(f"{args.file}: not read: {e.strerror or type(e).__name__}", file=sys.stderr)
         return 1
-    doc = json.loads(check_workflow.decode(data))
+    try:
+        doc = json.loads(check_workflow.decode(data))
+    except ValueError as e:
+        # a file that reads but does not decode (not UTF-8 or UTF-16) or parse: the same one line as a failed read, with the place of the
+        # error at most, never the bytes or the text of the file
+        why = "not UTF-8 or UTF-16 text" if isinstance(e, UnicodeError) else "not JSON"
+        place = f" (line {e.lineno}, column {e.colno})" if isinstance(e, json.JSONDecodeError) else ""
+        print(f"{args.file}: not read: {why}{place}", file=sys.stderr)
+        return 1
+    if not isinstance(doc, dict):
+        # a list, a text, a number or null at the top: a ValueError later would carry the text of the file into a traceback
+        print(f"{args.file}: not read: the top level of a workflow file is a JSON object, and this one is not", file=sys.stderr)
+        return 1
     Path(args.out).write_bytes(render(generate(doc)))
     return 0
 
