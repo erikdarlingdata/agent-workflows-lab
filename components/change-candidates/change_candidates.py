@@ -389,12 +389,34 @@ def instant_of(text):
     return parse_time(text, require_offset=True)
 
 
+def overlap_problem(change_time, changes):
+    """Why a set cannot be judged on its own, or None. The windows of a set run from T minus 24 hours (the baseline) to T plus
+    12 hours (the end of the confirm window), and they know only T. A second change of the same server whose time falls in that
+    span moves the numbers of the first (its after-window holds the second, or the second sits in its baseline), so the step
+    cannot say which change did what. changes is every (source, time) of the run, the set itself among them. A change made
+    at the very same instant, even from another source, is one change event and does not count."""
+    start, end = change_time + WINDOWS["baseline"][0], change_time + WINDOWS["confirm"][1]
+    near = sorted((moment, name) for name, moment in changes if moment != change_time and start <= moment <= end)
+    if not near:
+        return None
+    named = ", ".join(f"{name} at {utc_text(moment)}" for moment, name in near[:3])
+    more = f" and {len(near) - 3} more" if len(near) > 3 else ""
+    return (f"another change of this server falls between the start of the baseline and the end of the confirm window ({named}{more}), "
+            f"so the effect cannot be told apart from that change")
+
+
 def build_sets(server, as_of, answers_rows):
     """(sets, skipped, reasons) for the rows of the three reads."""
     sets, skipped, reasons = [], [], []
+    grouped = {source: group_rows(source, answers_rows[source], skipped) for source in READS}
+    changes = [(source, change_time) for source, groups in grouped.items() for change_time in groups]
     for source in READS:
-        for change_time, rows in group_rows(source, answers_rows[source], skipped).items():
+        for change_time, rows in grouped[source].items():
             state, why = state_of(source, rows, change_time, as_of)
+            if state == "ready":
+                overlap = overlap_problem(change_time, changes)
+                if overlap:
+                    state, why = "cannot_place", overlap
             raws = [row["raw"] for row in rows]
             sets.append({
                 "change_key": change_key(server, source, change_time, raws),

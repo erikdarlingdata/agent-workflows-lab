@@ -6,11 +6,7 @@
  "parts": [
   {"id": "window", "step": "morning-check-run-window"},
   {"id": "claim", "step": "number-check"},
-  {"id": "claim_effect", "effect": {"key": "$now", "around": ["claim"], "step_name": "x-step", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}},
-  {"id": "each", "for_each": "window.output.sets", "as": "s", "do": [
-   {"id": "first", "step": "number-check", "in": "s"},
-   {"id": "note_effect", "effect": {"key": "$now", "around": ["first"], "step_name": "y-step", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}}
-  ]}
+  {"id": "claim_effect", "effect": {"key": "$now", "around": ["claim"], "step_name": "x-step", "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}}
  ],
  "report": []
 }

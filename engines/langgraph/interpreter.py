@@ -72,6 +72,10 @@ CHECKER = mc.ROOT / "components" / "workflow-spec" / "check_workflow.py"
 _spec = importlib.util.spec_from_file_location("project_records", CHECKER.parent / "project_records.py")
 project_records = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(project_records)
+# The checker's reader of a workflow file, so that a file it accepts (a BOM, or UTF-16 from a PowerShell 5 redirect) is read here too.
+_spec = importlib.util.spec_from_file_location("check_workflow", CHECKER)
+check_workflow = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(check_workflow)
 ENGINE = "langgraph"
 EXECUTION_ID = re.compile(r"[A-Za-z0-9]{1,40}")  # run_window.py's rule for execution_id
 MAX_BODY_BYTES = 6_000_000  # the runner's default max_body_bytes (step_runner.DEFAULT_MAX_BODY_BYTES)
@@ -103,7 +107,7 @@ def checked(path):
     if p.returncode != 0 or said.get("continue") is not True:
         reasons = said.get("reasons") if isinstance(said.get("reasons"), list) else []
         return None, None, "Not run: the workflow file was refused by check_workflow.py: " + "; ".join(map(str, reasons))[:500]
-    doc = json.loads(data.decode("utf-8"))
+    doc = json.loads(check_workflow.decode(data))
     taken = [e["id"] for e in walk_entries(doc) if e.get("id") in ENGINE_NODES]
     if taken:
         return None, None, f"Not run: the workflow file uses an id that is an engine node: {taken[0]}"
@@ -401,14 +405,28 @@ def build_from(doc, sha, max_body_bytes):
             failed = stop is not None and stop.get("status") not in CLEAN
             return {"_finish": f, "_finished_failed": failed}
 
+        def clean_stop_before_start(s):
+            """GW37: the clean stop of a run that never started and went on to report, or None. A failure in report replaced it in
+            `stop` (the first failure wins), so a pick-up reads it again from the answer of the entry that made it: the first
+            step of parts that stopped with the default on_false and a clean status."""
+            if not report_first or s.get("_started"):
+                return None
+            for entry in parts:
+                answer = s.get(entry["id"])
+                if ("step" in entry and entry.get("on_false", "stop") == "stop" and isinstance(answer, dict)
+                        and not mc.goes_on(answer) and answer.get("status") in CLEAN):
+                    return stop_of(entry["id"], answer)
+            return None
+
         def stopped(s):
             """The end of a run that stopped with a failure: exit 1 here, and on a pick-up (`run` with the same thread) the
-            stopped step again, after start_run when the ledger run was finished as failed."""
+            stopped step again, after start_run when the ledger run was finished as failed. A run that stopped cleanly before
+            it started and then failed in report gets that clean stop back, so the pick-up ends with its STOPPED line."""
             stop = s.get("stop") or {}
             if not s.get("_pickup"):
                 raise mc.StepStopped(f"Stopped at {stop.get('step')}: {json.dumps(stop)}: "
                                      f"{mc.step_stop_line(s.get(stop.get('step')))}")
-            new = {"stop": None, "_stopped_at": None, "_pickup": False}
+            new = {"stop": clean_stop_before_start(s), "_stopped_at": None, "_pickup": False}
             if s.get("_finished_failed"):
                 a = ledger_start(s)
                 if not mc.goes_on(a):
@@ -573,7 +591,8 @@ def main(argv=None):
         print(json.dumps({"stopped": refused}))
         return 1
     sha = hashlib.sha256(data).hexdigest()
-    return mc.main_or_stopped(rest, build=build_from(doc, sha, a.max_body_bytes), pick_up=pick_up_of(doc), ended=ended)
+    after = (doc.get("approval") or {}).get("after", "approvals")
+    return mc.main_or_stopped(rest, build=build_from(doc, sha, a.max_body_bytes), pick_up=pick_up_of(doc), ended=ended, after=after)
 
 
 if __name__ == "__main__":

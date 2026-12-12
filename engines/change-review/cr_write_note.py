@@ -44,6 +44,7 @@ Output: status, lite_status, continue, outcome, server, change_key, written, pat
 """
 import json
 import os
+import re
 import secrets
 import sys
 
@@ -51,6 +52,16 @@ import cr_common as cr
 import cr_ledger
 import ledger_step
 import mc_common as mc
+
+
+LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def escape_lone_surrogates(text):
+    """The text with each lone surrogate (U+D800 to U+DFFF, which a JSON string can hold and UTF-8 cannot write) written as its \\uXXXX escape,
+    the way the .json file writes it. The write of the .md raised ValueError otherwise, which no handler of the step caught, so the step
+    ended with no outcome and the claim stayed started."""
+    return LONE_SURROGATE.sub(lambda match: f"\\u{ord(match.group()):04x}", text)
 
 
 def tmp_name(final):
@@ -181,7 +192,7 @@ def write_note(doc, note_dir=None):
         return cr.bad_input("note must be the note of this server and change_key")
     if not isinstance(markdown, str) or not markdown.strip():
         return cr.bad_input("markdown must be the text of the note")
-    texts = {"md": markdown if markdown.endswith("\n") else markdown + "\n",
+    texts = {"md": escape_lone_surrogates(markdown if markdown.endswith("\n") else markdown + "\n"),
              "json": json.dumps(float_figures(note), indent=2, ensure_ascii=True) + "\n"}
     shown = {"md": str(paths["md"].name), "json": str(paths["json"].name)}
     removed = None
@@ -204,7 +215,7 @@ def write_note(doc, note_dir=None):
         return cr.result("error", False, "write_left_file", server=server, change_key=key, written=[e.name], paths=shown,
                          reasons=[f"a final file of this call is still there: {e}. The claim is not finished, so it stays started "
                                   f"until the stale limit, and then the next run finds {e.name} alone and writes the pair again"])
-    except OSError as e:
+    except (OSError, ValueError) as e:  # a ValueError is a text that could not be encoded: the step still ends with an outcome
         return cr.result("error", False, "write_failed", server=server, change_key=key, written=[], paths=shown,
                          reasons=[f"a file of the note could not be written: {e.__class__.__name__}: {mc.shown(e, 200)}",
                                   # L1 of the review of PR 308: the lone file was removed before the write, and a failed write puts

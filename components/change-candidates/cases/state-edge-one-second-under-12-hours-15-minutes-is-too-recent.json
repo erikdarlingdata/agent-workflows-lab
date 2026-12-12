@@ -1,0 +1,69 @@
+{
+  "description": "One change 12 hours 14 minutes 59 seconds before as_of: it is too_recent and waits.",
+  "input": {
+    "server": "lab-f",
+    "as_of": "2026-03-10T12:00:00Z",
+    "window_hours": 48,
+    "gate": {
+      "status": "ok",
+      "continue": true
+    },
+    "answers": {
+      "server_config": {
+        "server": "lab-f",
+        "hours_back": 48,
+        "effective_start": "2026-03-08T12:00:00.0000000Z",
+        "window_truncated": false,
+        "truncation_note": null,
+        "change_count": 1,
+        "changes": [
+          {
+            "change_time": "2026-03-09T23:45:01.0000000",
+            "configuration_name": "max degree of parallelism",
+            "new_value_in_use": 4,
+            "old_value_in_use": 8,
+            "previous_capture_time": "2026-03-09T22:45:01.0000000"
+          }
+        ]
+      },
+      "database_config": {
+        "status": "empty",
+        "message": "none",
+        "hints": {
+          "effective_start": "2026-03-08T12:00:00.0000000Z",
+          "window_truncated": false,
+          "truncation_note": null
+        }
+      },
+      "trace_flags": {
+        "status": "empty",
+        "message": "none",
+        "hints": {
+          "effective_start": "2026-03-08T12:00:00.0000000Z",
+          "window_truncated": false,
+          "truncation_note": null
+        }
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "continue": false,
+    "outcome": "too_recent",
+    "sets": [
+      {
+        "source": "server_config",
+        "change_time": "2026-03-09T23:45:01Z",
+        "state": "too_recent",
+        "rows": 1
+      }
+    ],
+    "counts": {
+      "ready": 0,
+      "too_recent": 1,
+      "too_old": 0,
+      "cannot_place": 0
+    },
+    "reason_count": 1
+  }
+}
