@@ -87,12 +87,13 @@ def evidence_line(item):
 COLLECTED_TEXT_KEY = re.compile(
     r"(?:^|_)(?:(?:text|sql|statement|batch|command|query|xml|plan|message|note|error|detail|reason|description"
     r"|application|app|program|host|hostname|login|user|username|name|database|transaction_name|input_buffer"
-    r"|server|path|mount_point)s?|hint)(?:_name)?\Z"
+    r"|path|mount_point)s?|hint)(?:_name)?\Z"
 )
-# `server`, `path` and `mount_point` are names Lite writes under keys that end in no `name` (round 2 of PR 363): `server` holds the
-# display name of a server (McpHealthTools.cs and about 70 other tools), `file_path` and `longest_pending_requests_file_path`
-# a path (McpHealthParserTools.cs) and `volume_mount_point` a mount point (McpServerInfoTools.cs). `host` and `app` were already
+# `path` and `mount_point` are names Lite writes under keys that end in no `name` (round 2 of PR 363): `longest_pending_requests_file_path`
+# is a path (McpHealthParserTools.cs) and `volume_mount_point` a mount point (McpServerInfoTools.cs). `host` and `app` were already
 # collected text, and `blocked_client_app`, `blocking_client_app` (McpBlockingTools.cs) and `host` (McpServerRegistryTools.cs) are names too.
+# `server` is a name as well (McpHealthTools.cs and about 70 other tools write the display name of a server under it) and is NOT
+# listed: it is the key of the server of every finding, which each expectation of this folder and of the parity files reads as data.
 
 # The resource of a lock that `sp_getapplock` takes, as `wait_resource` shows it: `APPLICATION: 5:0:[name]:(8e14701f)`.
 # The name is what the caller of `sp_getapplock` chose, and any user of a database can call it, so the name is left out
@@ -138,7 +139,7 @@ def _without_key_lock_hash(text):
 
 # The key of a name, which is the end of a key that is a collected text (`database_name`, `object_names`, `login_name`,
 # `database`, `databases`).
-NAME_KEY = re.compile(r"(?:names?|databases?|(?:^|_)(?:hosts?|apps?|servers?|paths?|mount_points?))\Z")
+NAME_KEY = re.compile(r"(?:names?|databases?|(?:^|_)(?:hosts?|apps?|paths?|mount_points?))\Z")
 # The longest dropped name that is handed to the number check. A name of SQL Server is at most 128 characters.
 MAX_NAME_LENGTH = 256
 
