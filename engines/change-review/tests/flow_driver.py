@@ -874,7 +874,9 @@ def run_flow(env, ledger, execution_id, plants=(), engine=None):
         """The entries of a part in order until one stops. Returns (the run's stop, the on_false of the entry that stopped or None)."""
         for entry in entries:
             if skipped(entry, {}):
-                state[entry["id"]] = None
+                # A skipped loop answers an empty list ({} for a keyed one), as the interpreter's loop node and the Windmill flow do:
+                # the plan step reads `servers` as a list when the server list did not go on. Any other entry answers null.
+                state[entry["id"]] = ({} if "key" in entry else []) if "for_each" in entry else None
                 continue
             if "for_each" in entry:
                 state[entry["id"]] = loop(entry)
