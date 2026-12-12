@@ -242,22 +242,33 @@ def cut_brief(brief, limit):
 
 
 # The labels of the context of an alert, as Lite writes them (`fields` of each item of the context: a label and a string).
-# The lab's own recording of a claim (engines/lite-replay/nights/lab-incident-1/claim_investigation_request.json) holds
-# `Blocked sessions`, `Head blocker session` and `Database`, and Lite's own sample of an alert holds `Longest wait` ("42 s"). The
-# blocking wait item of Lite adds `Total Blocked Wait` ("74s") and `Threshold` ("30s"). Every value is a string, so a rule that
-# reads the type of a value reads none of them.
+# Where each label is written (file names of the PerformanceMonitor source, `Alerting/AlertContextBuilders.cs` unless a file is named):
+#   figure `Total Blocked Wait` (`74s`) line 1696 and `Threshold` (`30s`) line 1697: the blocking wait item.
+#   figure `Wait Range` line 87 (and `Notifications/AlertIncidentRenderer.cs` line 89): `1.5s`, `1.5s-3.0s` (`Notifications/IncidentGrouping.cs`
+#     FormatWaitRange, line 387) or the digits of the longest wait in ms (line 87, when the incident has no range).
+#   figure `Blocked sessions` and `Head blocker session`: no builder of Lite writes them. Only the lab's own recording of a claim
+#     (engines/lite-replay/nights/lab-incident-1/claim_investigation_request.json) and the samples of Lite.Tests (TeamsTestCardSampleTests.cs
+#     line 28) hold them, so they stay as the labels the lab was given. `Longest wait` and `Login` are in no Lite builder and are dropped.
+#   name `Database` lines 82, 174, 666 and `Notifications/IncidentGrouping.cs` line 398, `Contentious Object` (IncidentGrouping.cs line 399),
+#     `File` line 476, `Program` lines 945 and 1020, `Client Host` line 890, `Databases` line 1894, `Logins` line 1896, `Programs` line 1898.
+# Every value is a string, so a rule that reads the type of a value reads none of them.
 # FIGURE labels hold a count, a session id or a time that Lite measured. The value of such a label stays as data when it
-# reads as a number with an optional unit (`3`, `74 s`, `42 s`), so a write-up that quotes the figure of the alert from
-# its context is not stopped. A label of a figure whose value is anything else is not a figure.
+# reads as a number with an optional unit in the formats Lite writes: `3`, `74s`, `1.5s-3.0s`, `1m 14s`, `1h 2m` (FormatDuration, line 1902), a
+# thousands separator (`1,074 s`, as `N0` writes it) and a unit with a space (`74 s`). So a write-up that quotes the figure of the alert from
+# its context is not stopped. A time Lite does not write (`74 seconds`, `00:01:14`) is not a figure. A label of a figure whose value is anything
+# else is not a figure.
 # NAME labels hold what a person on the monitored server chose: a database, a login, a program, a host or a file. The value
 # of such a label is moved under `context_names`, a key that morning-check-check-input reads as a name: it takes the string
 # out of the data and adds it to the strings that the number check blanks out of the write-up. So a write-up that
 # names the database of the alert is not stopped on the digits of its name, and a name is never support for a number.
 # A label on neither list (`Blocked Query`, `Wait Range`, a label that a later Lite adds) holds no data: every string under it
 # is null, and a query text is one of them.
-FIGURE_LABELS = frozenset(("blocked sessions", "head blocker session", "longest wait", "total blocked wait", "threshold"))
-NAME_LABELS = frozenset(("database", "login", "program", "client host", "file"))
-FIGURE_VALUE = re.compile(r"[0-9]{1,15}(?:\.[0-9]{1,6})?(?: ?[A-Za-z%]{1,3})?\Z", re.ASCII)
+FIGURE_LABELS = frozenset(("blocked sessions", "head blocker session", "total blocked wait", "threshold", "wait range"))
+NAME_LABELS = frozenset(("database", "databases", "contentious object", "program", "programs", "logins", "client host", "file"))
+_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,15})(?:\.[0-9]{1,6})?"
+_UNIT = r" ?[A-Za-z%]{1,3}"
+# One figure, a range of two (`5s-12s`) or a run of figures with a unit each (`1m 14s`).
+FIGURE_VALUE = re.compile(rf"{_NUMBER}(?:{_UNIT})?(?:-{_NUMBER}(?:{_UNIT})?|(?: {_NUMBER}{_UNIT})+)?\Z", re.ASCII)
 NAMES_KEY = "context_names"
 
 

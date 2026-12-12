@@ -324,6 +324,9 @@ def _parse_time(value):
     if not isinstance(value, str):
         return None
     text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    # Lite writes seven fractional digits, and Python 3.10 reads only three or six: the fraction is cut or padded to six, as
+    # components/investigation-request/request.py does (round 2 of PR 363). Every other Python reads the same text.
+    text = re.sub(r"\.([0-9]+)", lambda found: "." + found.group(1)[:6].ljust(6, "0"), text, count=1)
     try:
         parsed = datetime.fromisoformat(text)
     except ValueError:

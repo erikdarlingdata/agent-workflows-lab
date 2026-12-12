@@ -30,9 +30,9 @@ REQUEST = os.path.join(HERE, "request.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass, so the count
 # is checked too.
-MIN_CASES = 66
+MIN_CASES = 67
 
-PLANTED_DEFECTS = 51
+PLANTED_DEFECTS = 52
 
 LIMIT = 8192  # the default of the contract, written here so that a change of the default fails a check
 
@@ -489,6 +489,14 @@ def without_strings_keeping_a_bare_string(value, labelled=False):
     return value if isinstance(value, str) else ORIGINAL_WITHOUT_STRINGS(value, labelled)
 
 
+def label_kind_without_strip(key):
+    """label_kind as it was before the spaces around a label were cut (round 2 of PR 363)."""
+    if not isinstance(key, str):
+        return None
+    label = key.lower()
+    return "figure" if label in request.FIGURE_LABELS else "name" if label in request.NAME_LABELS else None
+
+
 def checked_page_without_the_guard(page):
     return {**page, "alerts": [{**alert, "context": request.without_strings(alert["context"], True)} if isinstance(alert, dict) and "context" in alert
                                else alert for alert in page.get("alerts")]}
@@ -545,6 +553,7 @@ DEFECTS = [
     ("no figure of the context of an alert is data", "FIGURE_LABELS", frozenset()),
     ("a figure label keeps any string", "FIGURE_VALUE", re.compile(r"(?s).*")),
     ("the name labels of the context of an alert are null and not listed as names", "NAME_LABELS", frozenset()),
+    ("a label is read with the spaces around it", "label_kind", label_kind_without_strip),
     ("a context that is a string is kept", "without_strings", without_strings_keeping_a_bare_string),
     ("a page whose alerts are not a list is walked", "checked_page", checked_page_without_the_guard),
 ]

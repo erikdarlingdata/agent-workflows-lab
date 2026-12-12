@@ -451,6 +451,25 @@ class CheckInput(unittest.TestCase):
     def test_offsets_other_than_utc_pass(self):
         self.assertEqual(check_tools.check_input(self.finding(window_start="2026-01-15T01:00:00+01:00")), [])
 
+    def test_a_time_with_seven_fraction_digits_passes_on_a_python_that_reads_three_or_six(self):
+        # Round 2 of PR 363: Lite writes seven fractional digits and Python 3.10 refuses them. A stand-in for its fromisoformat
+        # refuses every fraction that is not three or six digits, so this holds on every Python of the matrix.
+        class ThreeOrSix(check_tools.datetime):
+            @classmethod
+            def fromisoformat(cls, text):
+                found = re.search(r"\.([0-9]+)", text)
+                if found and len(found.group(1)) not in (3, 6):
+                    raise ValueError(f"Invalid isoformat string: {text!r}")
+                return super().fromisoformat(text)
+        with unittest.mock.patch.object(check_tools, "datetime", ThreeOrSix):
+            for end in ("2026-01-15T06:00:00.1234567Z", "2026-01-15T06:00:00.12Z", "2026-01-15T06:00:00.123Z",
+                        "2026-01-15T07:00:00.1234567+01:00"):
+                with self.subTest(end=end):
+                    self.assertEqual(check_tools.check_input(self.finding(window_end=end)), [])
+            for bad in ("2026-01-15T06:00:00.1234567", "2026-01-15T06:00:00.x", "last night"):
+                with self.subTest(bad=bad):
+                    self.assertEqual(len(check_tools.check_input(self.finding(window_end=bad))), 1)
+
 
 class CheckEcho(unittest.TestCase):
     def test_same_scope_passes(self):

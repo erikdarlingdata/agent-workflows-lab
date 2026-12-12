@@ -1,5 +1,5 @@
 {
-  "description": "The context of an alert as Lite writes it: a list of items, each with a heading and `fields`, label to string. Every value is a string. A figure label (Blocked sessions, Longest wait, Total Blocked Wait) keeps a value that reads as a number with an optional unit (3, 74 s, 74s), so a write-up that quotes the figure of the alert from the context is data. A figure label whose value is anything else (57 orders, 4242 4242) is null. The values of the name labels (Database, Client Host, Program, File) leave the data and are listed under context_names of the object that held them, where check-input reads them as names. Any other label (Blocked Query, Wait Range, and a label that a later Lite adds) is null, query text included. The page and the detail text keep the context as Lite wrote it.",
+  "description": "The context of an alert as Lite writes it: a list of items, each with a heading and `fields`, label to string. Every value is a string. A figure label (Blocked sessions, Total Blocked Wait, Wait Range) keeps a value that reads as a number with an optional unit (3, 74 s, 74s), so a write-up that quotes the figure of the alert from the context is data. A figure label whose value is anything else (57 orders, 4242 4242) is null. The values of the name labels (Database, Client Host, Program, File) leave the data and are listed under context_names of the object that held them, where check-input reads them as names. Any other label (Blocked Query, Longest wait, and a label that a later Lite adds) is null, query text included. The page and the detail text keep the context as Lite wrote it.",
   "step": "to-finding",
   "input": {
     "claim": {
@@ -63,11 +63,11 @@
         "fields": {
           "Blocked sessions": "3",
           "Head blocker session": null,
-          "Longest wait": "74 s",
+          "Longest wait": null,
           "Total Blocked Wait": "74s",
           "Threshold": null,
           "Blocked Query": null,
-          "Wait Range": null,
+          "Wait Range": "5s-12s",
           "context_names": [
             "orders 4242",
             "WS-4545",

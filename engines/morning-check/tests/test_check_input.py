@@ -25,7 +25,7 @@ CHECK = cb.MC.parents[1] / "components" / "number-check" / "check.py"
 # Every name that check_input.COLLECTED_TEXT_KEY lists (round 1 of PR 501: 15 of them were the end of no key of any case).
 TEXT_KEY_NAMES = ["text", "sql", "statement", "batch", "command", "query", "xml", "plan", "message", "note", "notes", "error",
                   "hint", "detail", "reason", "description", "application", "app", "program", "host", "hostname", "login",
-                  "user", "username", "name", "database", "transaction_name", "input_buffer"]
+                  "user", "username", "name", "database", "transaction_name", "input_buffer", "server", "path", "mount_point"]
 
 
 class Cases(unittest.TestCase):
@@ -944,6 +944,20 @@ class SupportOfMeasuredData(unittest.TestCase):
                         finding_data=data)
         self.assertEqual(self.stopped_on(both), [])
         self.assertEqual(check_input.run(both, CONFIG)["number_check_input"]["ignore"], ["Sales 2024 archive", "Orders 2025"])
+
+    def test_a_name_that_lite_writes_under_a_key_with_no_name_in_it_is_handed_over_and_is_no_support(self):
+        # Round 2 of PR 363: Lite writes names under `server` (the display name of a server), `host`, `blocked_client_app`,
+        # `blocking_client_app`, `longest_pending_requests_file_path` and `volume_mount_point`. Each is a name that a person chose.
+        for key, name in (("server", "Prod 4711 east"), ("host", "Web 4711 a"), ("blocked_client_app", "Loader 4711"),
+                          ("blocking_client_app", "Loader 4711"), ("longest_pending_requests_file_path", "D:/Data 4711/log.ldf"),
+                          ("volume_mount_point", "E:/Vol 4711/")):
+            with self.subTest(key=key):
+                result = {"reports_returned": 2, "reports": [{key: name}]}
+                quoted = self.doc(result, summary=f"There were 2 blocked process reports on {name}.")
+                self.assertEqual(self.stopped_on(quoted), [])
+                self.assertEqual(check_input.run(quoted, CONFIG)["number_check_input"]["ignore"], [name])
+                claimed = self.doc(result, summary=f"There were 2 blocked process reports on {name} and 4711 sessions waited.")
+                self.assertEqual(self.stopped_on(claimed), ["4711"])
 
     # Round 2 of PR 23: the blanking of a name stays inside the name.
     def test_a_name_with_no_digit_hides_no_magnitude_of_a_claim(self):
