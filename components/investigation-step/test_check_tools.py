@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -479,6 +480,19 @@ class CheckInput(unittest.TestCase):
                     "2026-01-15T06:00:00.5Z.5", "2026-01-15T06.5:00:00.5Z"):
             with self.subTest(bad=bad):
                 self.assertEqual(len(check_tools.check_input(self.finding(window_end=bad))), 1)
+
+    def test_a_dot_after_a_date_is_left_to_fromisoformat_as_it_is(self):
+        # Round 1 of PR 375, Low: the lookbehind of the rewrite. The separator of a date and a time is any one character to
+        # Python 3.11 and later, so `2026-01-15.123Z` is read, and its dot has no `HH:MM:SS` before it: it is no fraction of
+        # the seconds field, and the rewrite must not pad or cut its digits. Whatever fromisoformat of this Python reads (or
+        # refuses) from the text is the answer, with `Z` as `+00:00`.
+        for text in ("2026-01-15.123Z", "2026-01-15.123456789+01:00", "2026-01-15.1234567890-05:30"):
+            with self.subTest(text=text):
+                try:
+                    expected = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+                except ValueError:
+                    expected = None
+                self.assertEqual(check_tools._parse_time(text), expected)
 
     def test_a_fraction_of_the_seconds_field_is_still_read_with_each_offset_lite_writes(self):
         for end in ("2026-01-15T06:00:00.1234567Z", "2026-01-15T06:00:00.5Z", "2026-01-15T07:00:00.1234567+01:00",
@@ -1213,6 +1227,9 @@ CHECK_INPUT_PLANTS = [
      '    if False:\n', "test_a_display_name_that_is_not_text_or_null_fails"),
     ("check_input refuses a display_name that is null", DISPLAY_NAME_TYPE_CHECK,
      '    if not isinstance(finding.get("display_name"), str):\n', "test_a_display_name_as_text_or_null_passes"),
+    # Round 1 of PR 375, Low: the rewrite of a fraction without the lookbehind that ties it to the seconds field.
+    ("_parse_time rewrites a dot and digits that no HH:MM:SS comes before", "(?<=[0-9]{2}:[0-9]{2}:[0-9]{2})", "",
+     "test_a_dot_after_a_date_is_left_to_fromisoformat_as_it_is"),
 ]
 
 
