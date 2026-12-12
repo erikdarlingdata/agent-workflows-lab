@@ -451,6 +451,92 @@ class DenyCheckTests(unittest.TestCase):
                     self.assertIn("deny list entry", result.stdout)
                     self.assertNotIn(name, result.stdout)
 
+    def test_utf8_and_cp1252_deny_lists_with_one_nul_byte_still_find_the_name(self):
+        # One NUL is enough to put every NUL in one byte position, and the list was then read as UTF-16, so no name loaded and
+        # a file that held a name read as clean. Main reads such a list as UTF-8 or cp1252 with the NUL dropped.
+        cafe = "Caf" + chr(0xe9) + "Corp"
+        lists = {
+            "utf-8, NUL at the end": b"Contoso\nFabrikamSQL01\n\0",
+            "utf-8, NUL after the first byte": b"C\0ontoso\nFabrikamSQL01\n",
+            "utf-8, NUL at an even position in the middle": b"Contoso\nFabri\0kamSQL01\n",
+            "utf-8, NUL at an odd position in the middle": b"Contoso\nFabrik\0amSQL01\n",
+            "utf-8 BOM, NUL at the end": b"\xef\xbb\xbfContoso\nFabrikamSQL01\n\0",
+            "utf-8, CRLF, NUL between two lines": b"Contoso\r\n\0FabrikamSQL01\r\n",
+            "cp1252, NUL at the end": cafe.encode("cp1252") + b"\nFabrikamSQL01\n\0",
+            "cp1252, NUL in the first name": cafe.encode("cp1252")[:3] + b"\0" + cafe.encode("cp1252")[3:] + b"\nFabrikamSQL01\n",
+        }
+        for label, raw in lists.items():
+            with self.subTest(label):
+                with open(self.deny, "wb") as f:
+                    f.write(raw)
+                self.stage("step.sql", "SELECT 1 FROM FABRIKAMSQL01.master.sys.databases;\n")
+                result = self.run_check()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("deny list entry", result.stdout)
+                subprocess.run(["git", "-C", self.repo, "reset", "-q"], check=True)
+                self.stage("notes.md", "nothing from the client here\n")
+                clean = self.run_check()
+                self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+                subprocess.run(["git", "-C", self.repo, "reset", "-q"], check=True)
+
+    def test_utf8_list_with_one_nul_finds_a_name_that_only_the_cp1252_reading_has(self):
+        # The first name has a byte that is not UTF-8, so decode_text reads the list as cp1252, and the NUL must not change that.
+        name = "Caf" + chr(0xe9) + "Corp"
+        with open(self.deny, "wb") as f:
+            f.write(name.encode("cp1252") + b"\n\0")
+        self.stage("notes.md", "client: " + name + "\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("deny list entry", result.stdout)
+
+    def test_utf16_deny_list_with_an_odd_byte_count_finds_its_names_and_no_name_hits_every_file(self):
+        # The odd last byte was read as U+FFFD, on a line of its own, and a name of U+FFFD is in every file that has one in any of
+        # its decodings. A file of plain ASCII with an odd length has one in its UTF-16 reading.
+        cyrillic = chr(0x41f) + chr(0x440) + chr(0x438) + chr(0x43c) + chr(0x435) + chr(0x440)
+        lists = {
+            "little-endian, Cyrillic, stray byte at the end": ("Contoso\n" + cyrillic + "\n").encode("utf-16-le") + b"\x20",
+            "big-endian, Cyrillic, stray byte at the end": ("Contoso\n" + cyrillic + "\n").encode("utf-16-be") + b"\x20",
+            "little-endian, Cyrillic, no line break at the end": ("Contoso\n" + cyrillic).encode("utf-16-le") + b"\x20",
+            "little-endian, Latin-1, stray byte at the end": "Contoso\nFabrikamSQL01\n".encode("utf-16-le") + b"\x20",
+            "little-endian, Latin-1, stray byte at the start": b"\x20" + "Contoso\nFabrikamSQL01\n".encode("utf-16-le"),
+        }
+        for label, raw in lists.items():
+            with self.subTest(label):
+                with open(self.deny, "wb") as f:
+                    f.write(raw)
+                self.stage("clean.txt", "nothing from the client here\n")
+                clean = self.run_check()
+                self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+                subprocess.run(["git", "-C", self.repo, "reset", "-q"], check=True)
+                self.stage("notes.md", "runs on " + (cyrillic if "Cyrillic" in label else "FabrikamSQL01") + "\n")
+                hit = self.run_check()
+                self.assertEqual(hit.returncode, 1, hit.stdout + hit.stderr)
+                self.assertIn("deny list entry", hit.stdout)
+                subprocess.run(["git", "-C", self.repo, "reset", "-q"], check=True)
+
+    def test_a_name_that_is_only_a_replacement_character_is_no_name(self):
+        # A deny list of one line that is a replacement character has no name. The check must stop with exit 2, as for an empty
+        # list, and not hit each file that holds a replacement character.
+        with open(self.deny, "wb") as f:
+            f.write("�\n".encode("utf-8"))
+        self.stage("notes.md", "a bad byte: �\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("no names", result.stdout)
+
+    def test_utf16_deny_list_with_a_bom_finds_its_first_name(self):
+        # U+FEFF left on the first name means that name never matches. Little-endian and big-endian, Latin-1 names, first name in the file.
+        for label, raw in (("little-endian", b"\xff\xfe" + "ContosoProd\nFabrikamSQL01\n".encode("utf-16-le")),
+                           ("big-endian", b"\xfe\xff" + "ContosoProd\nFabrikamSQL01\n".encode("utf-16-be"))):
+            with self.subTest(label):
+                with open(self.deny, "wb") as f:
+                    f.write(raw)
+                self.stage("step.sql", "SELECT 1 FROM contosoprod.master.sys.databases;\n")
+                result = self.run_check()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("deny list entry 1", result.stdout)
+                subprocess.run(["git", "-C", self.repo, "reset", "-q"], check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

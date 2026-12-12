@@ -550,6 +550,10 @@ def case_a_slow_merge_ends_with_a_row_and_a_line_and_the_merges_of_a_run_have_a_
       - A clock that moves 130 seconds for each merge, with the 180 seconds of MERGE_TOTAL_SECONDS: the first merge has the 60 seconds
         of its own limit, the second has the 50 that are left, the third pull request is not merged at all, and the pair of the first
         two is not merged either: the cut is 0 of 1.
+      - A clock that moves 70 seconds for each merge: the pair merge of 1 and 2 gets the 40 seconds that are left, so the limits are
+        60, 60 and 40.
+      - render() with pull requests not merged: each has its row, "No pull request is open." is not said when they are the only
+        ones, and "No pair of pull requests conflicts." is not said beside them.
       - The second pair merge is too slow: the first pair is reported, and the cut is 1 of 10.
       - main() puts the row "not merged" and the line that names the pull request into the summary, and exits 0."""
     problems = []
@@ -592,6 +596,24 @@ def case_a_slow_merge_ends_with_a_row_and_a_line_and_the_merges_of_a_run_have_a_
         problems += is_exactly("check with a total time that the merges use up", got, ({1: [], 2: []}, {}, [], (0, 1)))
         problems += is_exactly("the pull requests not merged when the total is used", unmerged, [3])
         problems += is_exactly("the limits of the merges under a total", [timeout for _, _, timeout in seen], [60, 50])
+
+        # A clock that moves 70 seconds for each merge, pull requests 1 and 2 and their pair: the pair merge gets what is left of the
+        # total (180 - 140), not the whole 60 seconds, so a run cannot go past the total by up to MERGE_SECONDS.
+        seen, unmerged = [], []
+        m.merge_tree = slow(lambda ours, theirs: False, seen)
+        try:
+            m.check(repo, "main", {1: heads[1], 2: heads[2]}, clock=lambda: 70 * len(seen), unmerged=unmerged)
+        finally:
+            m.merge_tree = original
+        problems += is_exactly("the limits of two merges and their pair merge under a total", [timeout for _, _, timeout in seen], [60, 60, 40])
+
+        # The report of pull requests that were not merged is checked on its own, with no pull request in the answer of check().
+        only = m.render("main", {}, {}, [], None, (), [1, 2]).splitlines()
+        for want in ("| #1 | not merged |  |", "| #2 | not merged |  |"):
+            problems += [] if want in only else [f"a report of only pull requests not merged has no row {want!r}"]
+        problems += [] if "No pull request is open." not in only else ["a report of only pull requests not merged says that no pull request is open"]
+        some = m.render("main", {1: [], 3: []}, {}, [], None, (), [2]).splitlines()
+        problems += [] if "No pair of pull requests conflicts." not in some else ["a report with a pull request not merged and the rest clean says that no pair conflicts"]
 
         seen, unmerged = [], []
         m.merge_tree = slow(lambda ours, theirs: ours != "main" and len([1 for s in seen if s[0] != "main"]) == 2, seen)
@@ -805,7 +827,12 @@ PLANTS = [
     ("the merges with main have no total time", "        if left <= 0:\n            print(f\"#{number}: not merged", "        if False:\n            print(f\"#{number}: not merged", MERGE_TIME),
     ("the pair merges have no total time", "        if done == max_pairs or left <= 0:\n", "        if done == max_pairs:\n", MERGE_TIME),
     ("a slow pair merge stops the run", "        except GitTimeout as error:\n            print(f\"pair #", "        except KeyError as error:\n            print(f\"pair #", MERGE_TIME),
-    ("a pair merge has no time limit", "merge_tree(repo, merged[a], merged[b], timeout=min(MERGE_SECONDS, left))", "merge_tree(repo, merged[a], merged[b])", MERGE_TIME),
+    ("a pair merge has the whole limit whatever is left of the total", "merge_tree(repo, merged[a], merged[b], timeout=min(MERGE_SECONDS, left))",
+     "merge_tree(repo, merged[a], merged[b], timeout=MERGE_SECONDS)", MERGE_TIME),
+    ("the table is not made when only pull requests are not merged", "    if against_main or not_fetched or unmerged:\n", "    if against_main or not_fetched:\n", MERGE_TIME),
+    ("a report of a pull request not merged and the rest clean says that no pair conflicts", "    elif not_fetched or unmerged or cut or left_out or no_base:\n",
+     "    elif not_fetched or cut or left_out or no_base:\n", MERGE_TIME),
+    ("a pair merge has no time limit","merge_tree(repo, merged[a], merged[b], timeout=min(MERGE_SECONDS, left))", "merge_tree(repo, merged[a], merged[b])", MERGE_TIME),
     ("the table has no row for a pull request not merged", "            if number in unmerged:\n", "            if False:\n", MERGE_TIME),
     ("the report does not name the pull requests not merged", "    if unmerged:\n        lines +=", "    if False:\n        lines +=", MERGE_TIME),
     ("main leaves the pull requests not merged out of the report", "cut, not_fetched, unmerged)\n", "cut, not_fetched)\n", MERGE_TIME),

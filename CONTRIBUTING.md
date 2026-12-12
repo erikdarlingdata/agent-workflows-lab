@@ -58,7 +58,7 @@ The check reads the staged changes and each file that you name after the deny li
 
 The check needs Git 2.28 or later. An older Git makes it stop with exit code 2 on every run, which is loud, so it never reads as clean. Run `git --version` to see which one you have.
 
-Do not use `grep` for this check. If PowerShell or Notepad saves the deny list as UTF-16, `grep` prints nothing, and a leak reads as clean.
+Do not use `grep` for this check. If PowerShell or Notepad saves the deny list as UTF-16, `grep` prints nothing, and a leak reads as clean. The check reads a UTF-16 deny list right in every case only when it has a BOM, which Notepad and PowerShell write. Without one, a list of names with no Latin-1 character and no line break can read as garbage, and then a name is not found.
 
 Never run lab code on the server of a client. Test on your own test instance. If you have no test instance, write that in the pull request, and the reviewer runs the test.
 
@@ -127,8 +127,10 @@ If you know a way that the design of the lab breaks in practice, open an issue w
   The owner, erik-session, or a field contributor whom the owner has asked to merge it may merge it. Merge with the reviewed head pinned. Pass the commit that the counting reviews name in their `Head reviewed:` line:
 
   ```
-  gh pr merge <number> -R erikdarlingdata/agent-workflows-lab --match-head-commit <reviewed commit>
+  gh pr merge <number> -R erikdarlingdata/agent-workflows-lab --squash --match-head-commit <reviewed commit>
   ```
+
+  `--squash` is the merge method, because this repository merges by squash and `gh` stops with an error in a shell with no terminal when no method is given.
 
   The check of the head above is a read made before the merge, and an author who pushes between that read and the merge would otherwise get the new commit merged on a review of the old one. With the head pinned, `gh` refuses the merge when the head is no longer that commit, and the pull request needs a new review.
 - Never print, log or commit the GitHub token.
