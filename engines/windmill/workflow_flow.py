@@ -1,4 +1,4 @@
-"Builds a Windmill flow from a workflow file (schema 1, components/workflow-spec/README.md) (part 6a of #148). build(doc) returns the flow
+"""Builds a Windmill flow from a workflow file (schema 1, components/workflow-spec/README.md) (part 6a of #148). build(doc) returns the flow
 in the shape of a flow.json of the wmill CLI (summary, description, value.modules, schema), with the text of no script in it: each module names a script of engines/windmill/scripts as "!inline <file>", and
 push.py puts the text in. The file must pass components/workflow-spec/check_workflow.py first. This module decides nothing
 about the morning check and holds no logic of it: a step is a call of runner_step.py, a Lite read a call of lite_call.py.
@@ -36,7 +36,7 @@ THE PATH RULE, written once (field-2's rule, GW13). A value that a module takes 
 and nothing else. plain_problems(expr) says what is wrong with an expression. The only other expressions are the fixed templates:
 a branch test (a plain path === true, or === null for the run's stop, branch_problems), a loop iterator (a plain path), the clock of $now (NOW), and the end of
 the wait (STOP_AFTER_IF) and its retry (RETRY_IF).
-"
+"""
 import importlib.util
 import json
 import re
@@ -100,7 +100,7 @@ RESERVED = {"engine_run", "start_run", "finish_run", "run_stop", "run_failed", "
 
 
 def checker():
-    "The module of components/workflow-spec/check_workflow.py, loaded from its path so that no import path is changed."""
+    """The module of components/workflow-spec/check_workflow.py, loaded from its path so that no import path is changed."""
     path = Path(__file__).resolve().parents[2] / "components" / "workflow-spec" / "check_workflow.py"
     spec = importlib.util.spec_from_file_location("check_workflow_of_the_builder", path)
     module = importlib.util.module_from_spec(spec)
@@ -109,8 +109,8 @@ def checker():
 
 
 def plain_problems(expr):
-    "What is wrong with the expression of an input transform, as a list of texts: empty when it is a plain path or one
-    object literal of plain paths and constants (or the clock of $now), alone or inside data()'s JSON.stringify( )."
+    """What is wrong with the expression of an input transform, as a list of texts: empty when it is a plain path or one
+    object literal of plain paths and constants (or the clock of $now), alone or inside data()'s JSON.stringify( )."""
     if not isinstance(expr, str):
         return [f"{expr!r} is not text"]
     expr = unwrapped(expr)
@@ -132,29 +132,29 @@ def js(expr):
 
 
 def data(expr):
-    "The input of a script module that is computed from earlier answers: the value of the expression as one JSON text, which the
+    """The input of a script module that is computed from earlier answers: the value of the expression as one JSON text, which the
     script parses (json.loads). The worker replaces a string of the form of a variable or resource reference ($var:..., $res:...)
     in the arguments of a job, at the top level and inside an object or a list. A collected string that had that form would
     become the value of a variable, such as the runner key or the Lite token. As a JSON text the whole argument starts with a brace,
     a bracket, a quote or a digit and not with `$`, and the strings inside it are not arguments, so nothing in it is replaced,
-    whether or not the worker resolves a computed input. Only the constants of the flow (static) hold references."
+    whether or not the worker resolves a computed input. Only the constants of the flow (static) hold references."""
     return js(f"JSON.stringify({expr})")
 
 
 def unwrapped(expr):
-    "The expression inside data(): what the path rule (plain_problems) reads. Any other text is returned as it is."""
+    """The expression inside data(): what the path rule (plain_problems) reads. Any other text is returned as it is."""
     head, tail = "JSON.stringify(", ")"
     return expr[len(head):-len(tail)] if isinstance(expr, str) and expr.startswith(head) and expr.endswith(tail) else expr
 
 
 class Scope:
-    "One list of modules (the flow, a branch arm or a loop body): the ids it defines, its nest, and the ids that nest exports."""
+    """One list of modules (the flow, a branch arm or a loop body): the ids it defines, its nest, and the ids that nest exports."""
 
     def __init__(self, parent=None, as_name=None, suffix=None):
         self.parent, self.as_name = parent, as_name
         # GW37: the end of each module id made in this list, `_at_<id>` in the copy of `report` for a stop before start_run, else
         # empty. A list inside takes its parent's. The ids in defs are the file's (and the builder's own), with no suffix.
-        self.suffix = suffix if suffix is not None else (parent.suffix if parent is not None else )
+        self.suffix = suffix if suffix is not None else (parent.suffix if parent is not None else "")
         # (nest module id, ids it exports): a list may hold two, the nest of `parts` and the nest of `report`.
         self.defs, self.nests = [], []
         # nest module id -> the key of its answer that holds the exported ids (#255): an effect's unit keeps its around answers
@@ -179,8 +179,8 @@ class Builder:
         # The ids of the steps with on_false go_on: a step that stopped leaves no output, so a path through it can be missing.
         self.go_on = set()
         # GW37: while the copy of `report` for a stop before start_run is built, the end of each module id it makes, and the ids
-        # of `parts` (an id of them that is not readable there did not run: did_not_run). Else  and None.
-        self.suffix, self.not_run = , None
+        # of `parts` (an id of them that is not readable there did not run: did_not_run). Else "" and None.
+        self.suffix, self.not_run = "", None
 
         def collect(entries):
             for e in entries:
@@ -225,8 +225,8 @@ class Builder:
     # ---- paths
     @staticmethod
     def nest_path(scope, nest_id):
-        "The path of the object that holds the ids a nest exports: its answer, or the key of it that holds them (Scope.under)."""
-        return f"results.{nest_id}" + (f"?.{scope.under[nest_id]}" if nest_id in scope.under else )
+        """The path of the object that holds the ids a nest exports: its answer, or the key of it that holds them (Scope.under)."""
+        return f"results.{nest_id}" + (f"?.{scope.under[nest_id]}" if nest_id in scope.under else "")
 
     def locate(self, name, scope):
         for s in scope.chain():
@@ -254,14 +254,14 @@ class Builder:
             # the wait builds the input of `approval.after` again from a list further out).
             return f"{self.locate(now_id, scope)}?.now"
         head, *rest = text.split(".")
-        suffix = .join("?." + field for field in rest)
+        suffix = "".join("?." + field for field in rest)
         if any(s.as_name == head for s in scope.chain()):
             return "flow_input.iter.value" + suffix
         return self.locate(head, scope) + suffix
 
     def trimmed(self, v, scope, now_id):
-        "The trimmed form of a loop (#276): the records the path gives, read as any path is, then cut by TRIM_HEAD (the rules of
-        project_records.py). keep and drop are the file's own constants, drop with each dotted path split into its parts."
+        """The trimmed form of a loop (#276): the records the path gives, read as any path is, then cut by TRIM_HEAD (the rules of
+        project_records.py). keep and drop are the file's own constants, drop with each dotted path split into its parts."""
         keep = "null" if v.get("keep") is None else json.dumps(v["keep"])
         drop = json.dumps([path.split(".") for path in v.get("drop") or []])
         where = v.get("where")
@@ -280,9 +280,9 @@ class Builder:
         return self.path(v, scope, now_id)
 
     def did_not_run(self, text, scope):
-        "GW37: True for a path of the copy of `report` (for a stop before start_run) whose head is an id of `parts` that is not
+        """GW37: True for a path of the copy of `report` (for a stop before start_run) whose head is an id of `parts` that is not
         readable there. Such an entry comes after the stop and did not run. The interpreter reads it as null, and a path into it
-        as nothing (resolve in engines/langgraph/interpreter.py). False everywhere else, where such a path raises in locate."
+        as nothing (resolve in engines/langgraph/interpreter.py). False everywhere else, where such a path raises in locate."""
         if self.not_run is None or not isinstance(text, str) or text.startswith("$"):
             return False
         head = text.split(".")[0]
@@ -305,7 +305,7 @@ class Builder:
                 return "({})"  # a path into an entry that did not run gives nothing, and the interpreter sends {}
             # A whole body read from a step that goes on is {} when that step stopped and left no object (ruling GW20 on #148: the
             # gate gets {} after a to_gate stop, as the interpreter sends), since a body of null is no object for the runner.
-            return self.path(spec, scope, now_id) + (" ?? {}" if spec.split(".")[0] in self.go_on else )
+            return self.path(spec, scope, now_id) + (" ?? {}" if spec.split(".")[0] in self.go_on else "")
         pairs = []
         for key, v in spec.items():
             if not re.fullmatch(NAME, key) or key == "__proto__":
@@ -351,7 +351,7 @@ class Builder:
         return "step" in e and e.get("on_false", "stop") in ("stop", "end")
 
     def entry(self, e, scope):
-        "The modules of one entry, without the nest that its stop makes."""
+        """The modules of one entry, without the nest that its stop makes."""
         if "effect" in e:
             raise ValueError(f"{e['id']}: an effect is not built by this part")
         eid, out = e["id"], []
@@ -427,21 +427,21 @@ class Builder:
         return self.script(self.numbered(f"{step_id}_stopped"), f"{step_id} stopped the list", "stop_record.py", transforms)
 
     def effect_unit(self, effect, around, scope, kind):
-        "The modules of an effect (GW31) and the entries it runs around, as one unit that answers {..., stop, stopped, go_on}
+        """The modules of an effect (GW31) and the entries it runs around, as one unit that answers {..., stop, stopped, go_on}
         (effect_end.py) under the id of the effect entry. begin_step runs before the first around entry, with the key made by
         effect_key.py (a path rule value has no concatenation). A begin_step that does not say go ends the unit with its stop.
         After the last around entry finish_step is sent `finished`. A stop at an around entry sends `failed` when its outcome is in
-        release_on (effect_release.py) and nothing for any other stop. A `when` skips the whole unit: no call and no entry of it."
+        release_on (effect_release.py) and nothing for any other stop. A `when` skips the whole unit: no call and no entry of it."""
         eid, spec, ledger = effect["id"], effect["effect"], self.doc["ledger"]
         raising = kind == "raise"
         run_key = self.path(ledger["run_key"], scope)
         key = f"{eid}_key"
         key_module = self.script(key, f"Key of {eid}", "effect_key.py",
-                                 {"prefix": static(spec.get("prefix", )), "value": data(self.path(spec["key"], scope))})
+                                 {"prefix": static(spec.get("prefix", "")), "value": data(self.path(spec["key"], scope))})
         step_name = spec.get("step_name") or around[-1]["step"]
 
         def ledger_call(mid, call, paths, **constants):
-            "The body of the on-call driver's ledger_call: the call, its own keys, then run_key (LangGraph's ledger_body)."""
+            """The body of the on-call driver's ledger_call: the call, its own keys, then run_key (LangGraph's ledger_body)."""
             pairs = [("call", json.dumps(call))] + [(k, json.dumps(v)) for k, v in constants.items()] + list(paths.items())
             body = "({ " + ", ".join(f"{k}: {v}" for k, v in pairs + [("run_key", run_key)]) + " })"
             return self.runner(mid, ledger["step"], body, 1)
@@ -453,9 +453,9 @@ class Builder:
         around_ids = [a["id"] for a in around]
 
         def read(sc):
-            "The around entries that a path can read from the arm `sc` (the ones that ran, and those the arm holds), as an object
+            """The around entries that a path can read from the arm `sc` (the ones that ran, and those the arm holds), as an object
             literal of paths. An entry that did not run (a stop before it, begin_step's stop, a `when` skip) is not in the answer, and a
-            later path reads it as null, as the interpreter reads an entry that did not run (M1 of PR 252)."
+            later path reads it as null, as the interpreter reads an entry that did not run (M1 of PR 252)."""
             pairs = []
             for aid in around_ids:
                 try:
@@ -515,10 +515,10 @@ class Builder:
         return modules
 
     def build_list(self, entries, scope, kind, leaf=None, nest_arm=False, on_stop=None):
-        "The modules of a list of entries, and the path of its stop (kind export only, else None). kind is `raise` (a stop ends
+        """The modules of a list of entries, and the path of its stop (kind export only, else None). kind is `raise` (a stop ends
         the run: before start_run, and in approval.then), `export` (a stop is carried to the report), `record` (a stop ends
         one item: a record is made at the end of each arm) or `group` (the around entries of an effect: on_stop(id, scope) gives the
-        modules of a stop). leaf(scope) gives the modules at the end of an arm that went on."
+        modules of a stop). leaf(scope) gives the modules at the end of an arm that went on."""
         modules = []
         for n, e in enumerate(entries):
             if kind != "group" and e["id"] in self.starts:
@@ -571,8 +571,8 @@ class Builder:
 
 
 def build(doc):
-    "The flow (summary, description, value, schema) of a workflow file. Raises ValueError, with the reasons of the checker, for a
-    file that components/workflow-spec/check_workflow.py refuses (#222: a build reads a file only after the checker passes it)."
+    """The flow (summary, description, value, schema) of a workflow file. Raises ValueError, with the reasons of the checker, for a
+    file that components/workflow-spec/check_workflow.py refuses (#222: a build reads a file only after the checker passes it)."""
     check = checker()
     steps, tools = check.load_names()
     reasons = check.evaluate(doc, steps, tools)
@@ -687,10 +687,10 @@ def build(doc):
                                            "raise_when_failed": static(True), "decision_outcome": static(True)})])]
 
     def never_started(eid, scope):
-        "GW37: the arm of a stop with the default on_false at or before start_after. The stop record raises for a failure (GW37a),
+        """GW37: the arm of a stop with the default on_false at or before start_after. The stop record raises for a failure (GW37a),
         so a failure runs no report. A clean stop (GW37b) runs a copy of `report` with no start_run and no finish_run, whose
         module ids end in `_at_<eid>`. Then the run ends with the first stop of the two (GW23): it raises for a failure of the
-        report, else its answer is {stop, stopped}, as the stop record of a stop before start_run answers."
+        report, else its answer is {stop, stopped}, as the stop record of a stop before start_run answers."""
         record = b.stop_record(eid, scope, True)
         copy = Scope(scope, suffix=f"_at_{eid}")
         b.suffix, b.not_run = copy.suffix, {e["id"] for e in doc["parts"]}
@@ -706,7 +706,7 @@ def build(doc):
                            {"value": data(f"({{ stop: {where}?.stop, stopped: {where}?.stop?.outcome }})")})
             ended = b.branch("run_failed", "Did a stop fail the run?", f"{where}?.failed === true", [failed], [end])
         finally:
-            b.suffix, b.not_run = , None
+            b.suffix, b.not_run = "", None
         return [record] + report + [stop, ended]
 
     # GW37 holds only for a file with a report to run, as in the interpreter (report_first)
