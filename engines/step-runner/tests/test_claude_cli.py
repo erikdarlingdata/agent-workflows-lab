@@ -56,6 +56,11 @@ def cli_doc(**kw):
             "duration_ms": 9000, "structured_output": GOOD_RESULT, **kw}
 
 
+# The window that a call of a tool that takes one must read for FINDING: as_of is its window_end and hours_back its hours. A fixture
+# call without these is a read of another window, which the step counts as a call that did not work.
+WINDOW_INPUT = {"as_of": FINDING["window_end"], "hours_back": 6}
+
+
 # The text of a result of Lite that holds data, which is what a call that worked answers (answer_read).
 READ_ANSWER = json.dumps({"blocked_sessions": 4})
 
@@ -63,7 +68,7 @@ READ_ANSWER = json.dumps({"blocked_sessions": 4})
 def tool_use_event(*ids):
     """An assistant event of the stream with one tool_use block for each id."""
     return {"type": "assistant", "message": {"content": [
-        {"type": "tool_use", "id": i, "name": "mcp__lite__get_blocking_stats", "input": {}} for i in ids]}}
+        {"type": "tool_use", "id": i, "name": "mcp__lite__get_blocking_stats", "input": dict(WINDOW_INPUT)} for i in ids]}}
 
 
 def result_event(*ids, text=READ_ANSWER, error=False):
@@ -96,7 +101,8 @@ def run_of(*names, final=None):
     events = [{"type": "system", "subtype": "init"}]
     for i, name in enumerate(names):
         events.append({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "id": f"n{i}-{name}", "name": name, "input": {}}]}})
+            {"type": "tool_use", "id": f"n{i}-{name}", "name": name,
+             "input": dict(WINDOW_INPUT) if name.startswith("mcp__lite__") else {}}]}})
         if name != claude_cli.ANSWER_TOOL:
             events.append(result_event(f"n{i}-{name}"))
     events.append(final or cli_doc())
@@ -111,7 +117,8 @@ def run_with_results(*calls, final=None, display_name=None):
     events = [{"type": "system", "subtype": "init"}]
     for i, (tool, server, error, *text) in enumerate(calls):
         events.append({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "id": f"c{i}", "name": "mcp__lite__" + tool, "input": {"server_name": server} if server else {}}]}})
+            {"type": "tool_use", "id": f"c{i}", "name": "mcp__lite__" + tool,
+             "input": {**WINDOW_INPUT, "server_name": server} if server else dict(WINDOW_INPUT)}]}})
         if error is not None:
             block = {"type": "tool_result", "tool_use_id": f"c{i}", "content": [{"type": "text", "text": text[0] if text else READ_ANSWER}]}
             if error:
@@ -892,6 +899,50 @@ class RunWithFakes(unittest.TestCase):
         s2 = run_with_results(("get_blocking_stats", mine, False), ("get_deadlocks", mine, True), final=cli_doc(structured_output=second))
         self.assertEqual((s2.out["status"], s2.out["continue"], s2.out["messages"]),
                          ("unavailable", True, ["the write-up cites get_deadlocks, whose call failed, so that part is not checked"]))
+
+    def test_a_read_of_other_hours_never_clears_a_failed_read_of_the_window_of_the_finding(self):
+        # The call for the window of the finding failed, and a call of the same tool for other hours worked. The second says
+        # nothing of the window, so the tool was not read: the step is not ok, whoever chose the other hours.
+        mine = "test-server-1"
+
+        def run_with_inputs(*calls, final=None):
+            """calls are (tool, input, error): error is true for a result with is_error, false for one that worked."""
+            events = [{"type": "system", "subtype": "init"}]
+            for i, (tool, given, error) in enumerate(calls):
+                events.append({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": f"w{i}", "name": "mcp__lite__" + tool, "input": {"server_name": mine, **given}}]}})
+                block = {"type": "tool_result", "tool_use_id": f"w{i}", "content": [{"type": "text", "text": READ_ANSWER}]}
+                if error:
+                    block["is_error"] = True
+                events.append({"type": "user", "message": {"content": [block]}})
+            events += [named_events(claude_cli.ANSWER_TOOL), final or cli_doc()]
+            return Run("\n".join(json.dumps(e) for e in events))
+
+        wider = {"as_of": FINDING["window_end"], "hours_back": 24}
+        asked = "the write-up cites get_blocking_stats, whose call failed, so that part is not checked"
+        # The call for the window failed and the call for 24 hours worked: the cited tool is not checked.
+        r = run_with_inputs(("get_blocking_stats", WINDOW_INPUT, True), ("get_blocking_stats", wider, False))
+        self.assertEqual((r.out["status"], r.out["continue"], r.out["messages"]), ("unavailable", True, [asked]))
+        # The call for the window worked and the call for other hours failed: the tool was read.
+        r = run_with_inputs(("get_blocking_stats", WINDOW_INPUT, False), ("get_blocking_stats", wider, True))
+        self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+        # The only call that worked is for other hours: no read of the window, in each way a call can differ.
+        for other in (wider, {"as_of": "2026-01-14T06:00:00Z", "hours_back": 6}, {"hours_back": 6}, {"as_of": FINDING["window_end"]}, {}):
+            with self.subTest(other=other):
+                r = run_with_inputs(("get_blocking_stats", other, False))
+                self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", [asked]))
+        # The same time written another way, and the hours as text, are the window (the rule of check_input).
+        again = {"as_of": "2026-01-15T06:00:00.000+00:00", "hours_back": "6"}
+        r = run_with_inputs(("get_blocking_stats", again, False))
+        self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+        # A tool that the write-up does not cite: its call for the window failed and one for other hours worked.
+        r = run_with_inputs(("get_blocking_stats", WINDOW_INPUT, False), ("get_deadlocks", WINDOW_INPUT, True), ("get_deadlocks", wider, False))
+        self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", [UNREAD_DEADLOCKS]))
+        # A tool that takes no window needs none, so a call with no as_of or hours_back is a read of it.
+        cites = dict(GOOD_RESULT, evidence=GOOD_RESULT["evidence"] + [{"tool": "get_collection_health", "field": "collectors", "value": 4}])
+        r = run_with_inputs(("get_blocking_stats", WINDOW_INPUT, False), ("get_collection_health", {}, False),
+                            final=cli_doc(structured_output=cites))
+        self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
 
     def test_a_tool_called_for_this_server_whose_calls_all_failed_turns_ok_into_unavailable_cited_or_not(self):
         # The write-up cites get_blocking_stats, which read, and says ok. Another read of the run for the same server failed

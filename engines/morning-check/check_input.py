@@ -298,7 +298,12 @@ def night_window(finding):
     investigation step reads some shapes that this check does not (`2026-01-15 00:00:00Z`, a lower-case t), so skipping the
     comparison would keep every call as data, and a call is left out instead (PR 59 review)."""
     investigate = finding.get("investigate")
-    inner = investigate.get("finding") if isinstance(investigate, dict) else None
+    return window_of(investigate.get("finding") if isinstance(investigate, dict) else None)
+
+
+def window_of(inner):
+    """night_window for the finding that the investigation was given itself (the `investigate.finding` of night_window, which
+    is also the `finding` input of the investigation step): the same answer, so the step runner and this check read one window."""
     if not isinstance(inner, dict) or not ("window_start" in inner or "window_end" in inner):
         return None
     try:
@@ -356,6 +361,19 @@ def window_mismatch(given, window):
     elif hours_of(given["hours_back"]) != hours:
         reasons.append("its hours_back is not the hours of the window")
     return "; ".join(reasons) or None
+
+
+def call_window_problem(tool, given, window):
+    """Why a call of this tool with this input is no read of the window of the night, or None when it is one (or when the
+    tool takes no window, or there is no window to compare with). `window` is what night_window or window_of answered. This is
+    the one rule of the number data of this check and of the step runner, which counts a call that fails it as a call that did
+    not work, so a read of other hours never stands in for a read of the window of the finding."""
+    if window is None or tool in TOOLS_WITHOUT_WINDOW:
+        return None
+    # A window of the finding that does not read leaves every call of a tool that takes one out.
+    if window == UNREADABLE_WINDOW:
+        return "the window of the finding does not read as two times with a zone"
+    return window_mismatch(given, window)
 
 
 def step_output(value):
@@ -445,15 +463,12 @@ def run(doc, config):
             # be checked, so the write-up has no claim to support from it.
             messages.append(f"the call to {tool} was left out of the data: its answer is not a JSON object")
             continue
-        if mine and window is not None and tool not in TOOLS_WITHOUT_WINDOW:
-            # A call for another window (or with no window given) says nothing of this night: a peak of days earlier could
-            # back a number about last night. The investigation step's prompt tells the agent to pass the window of the input.
-            # A window of the finding that does not read leaves every call of a tool that takes one out.
-            wrong = ("the window of the finding does not read as two times with a zone" if window == UNREADABLE_WINDOW
-                     else window_mismatch(given, window))
-            if wrong:
-                messages.append(f"the call to {tool} was left out of the data: {wrong}")
-                continue
+        # A call for another window (or with no window given) says nothing of this night: a peak of days earlier could
+        # back a number about last night. The investigation step's prompt tells the agent to pass the window of the input.
+        wrong = call_window_problem(tool, given, window) if mine else None
+        if wrong:
+            messages.append(f"the call to {tool} was left out of the data: {wrong}")
+            continue
         if mine:
             results.append(without_collected_text(without_echoed_inputs(t.get("result"), given), names))
             continue

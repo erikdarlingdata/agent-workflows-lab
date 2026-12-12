@@ -935,9 +935,33 @@ def cited_without_a_call(result, tool_names, prefix):
     return list(dict.fromkeys(t for t in cited if isinstance(t, str) and t not in called))
 
 
-def read_calls(text, prefix):
+@functools.lru_cache(maxsize=None)
+def _window_rules():
+    """engines/morning-check/check_input.py, loaded by its path (the folder name has a hyphen), for the rule that tells a read of
+    the window of a finding from a read of other hours. It is loaded when a finding with a window is first looked at, and
+    not before, so a step with no window never loads it. The rule is that module's own, so the number check and this step
+    cannot differ on which call read the window."""
+    path = HERE.parent.parent / "morning-check" / "check_input.py"
+    spec = importlib.util.spec_from_file_location("morning_check_input_for_window", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def finding_window(finding):
+    """The window that a call of a tool that takes one must read for this finding (the input of the step), as check_input's
+    window_of gives it, or None when the finding has no window_start or window_end. Nothing is loaded for a finding without one."""
+    if not isinstance(finding, dict) or not ("window_start" in finding or "window_end" in finding):
+        return None
+    return _window_rules().window_of(finding)
+
+
+def read_calls(text, prefix, window=None):
     """The calls of the tools of one MCP server in a stream, once for each id, in the order they came: a list of
-    (bare name, the server_name the call gave or None, failed). A call worked only when its result block comes before the
+    (bare name, the server_name the call gave or None, failed). A call of a tool that takes a window (every tool but the ones
+    of TOOLS_WITHOUT_WINDOW in check_input.py) also failed when `window` (finding_window) is given and the call's as_of and
+    hours_back are not that window (check_input.call_window_problem): a read of other hours is no read of the window of the
+    finding, so it never clears a failed call of the same tool for the window. A call worked only when its result block comes before the
     last call of the answer tool in the stream, has no is_error (which is how the CLI marks a call that it denied or that
     did not answer), and holds an answer that read (answer_read). A result block that comes later, in the same
     message as the answer or after it, is one that the answer could not have read, and a call with no result block did
@@ -979,14 +1003,16 @@ def read_calls(text, prefix):
                 server = tool_input.get("server_name") if isinstance(tool_input, dict) else None
                 if block.get("id") is None or block["id"] not in seen:
                     seen.add(block.get("id"))
-                    calls.append((name[len(prefix):], server, block.get("id")))
+                    other_window = (window is not None
+                                    and _window_rules().call_window_problem(name[len(prefix):], tool_input, window) is not None)
+                    calls.append((name[len(prefix):], server, block.get("id"), other_window))
 
-    def failed(call_id):
-        if call_id is None or call_id not in results:
+    def failed(call_id, other_window):
+        if other_window or call_id is None or call_id not in results:
             return True
         position, bad = results[call_id]
         return bad or (answer_at is not None and position > answer_at)
-    return [(name, server, failed(call_id)) for name, server, call_id in calls]
+    return [(name, server, failed(call_id, other_window)) for name, server, call_id, other_window in calls]
 
 
 # The keys that are not data, compared in lower case with the spaces at the ends cut off (Lite writes lower case, and a
@@ -1393,7 +1419,7 @@ def run(raw_input, component_dir, config, get_token=None, list_tools=None, run_c
         finding_server = finding.get("server") if isinstance(finding, dict) else None
         # The display name is the second name that Lite takes for the same server (#85). One that is not text is no name.
         finding_display = finding.get("display_name") if isinstance(finding, dict) else None
-        calls = read_calls(r.stdout or "", prefix)
+        calls = read_calls(r.stdout or "", prefix, finding_window(finding))
         elsewhere = cited_for_other_servers_only(out["result"], calls, finding_server, finding_display) if out["continue"] else []
         failed = cited_with_only_failed_calls(out["result"], calls, finding_server, finding_display) if out["continue"] else []
         # Only an ok status claims that every part was read, so only then are the tools the write-up does not cite looked at.

@@ -29,9 +29,9 @@ REQUEST = os.path.join(HERE, "request.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass, so the count
 # is checked too.
-MIN_CASES = 62
+MIN_CASES = 63
 
-PLANTED_DEFECTS = 45
+PLANTED_DEFECTS = 46
 
 LIMIT = 8192  # the default of the contract, written here so that a change of the default fails a check
 
@@ -113,7 +113,11 @@ def case_problems(case, output):
         problems.append(f"finding.source is {inner.get('source')!r}, expected 'alert'")
     # GW32: the record that morning-check-check-input takes as `finding`: the server, the page as data, and the input of the
     # investigation as `investigate`. check-input reads `investigate`, so a record without it is a different input.
-    want_record = {"server": inner.get("server"), "data": page, "investigate": finding}
+    # The data is the page, except that no string under the context of an alert is data (a case may say what that context is).
+    want_data = page
+    if "check_context" in expect:
+        want_data = {**page, "alerts": [{**page["alerts"][0], "context": expect["check_context"]}] + page["alerts"][1:]}
+    want_record = {"server": inner.get("server"), "data": want_data, "investigate": finding}
     if output.get("check_finding") != want_record:
         problems.append(f"check_finding is {output.get('check_finding')!r}, expected {want_record!r}")
     for key, value in expect.get("finding", {}).items():
@@ -511,6 +515,7 @@ DEFECTS = [
     ("a refused claim is a precondition", "to_finding", to_finding_with_refusal_as_precondition),
     ("the window end is cut to the second", "to_finding", to_finding_with(set_window_end_to_the_second)),
     ("a kept section that is not a list is accepted", "to_finding", to_finding_with_lists_forced),
+    ("the strings under the context of an alert are data for the number check", "checked_page", lambda page: page),
 ]
 
 

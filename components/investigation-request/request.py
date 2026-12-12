@@ -241,6 +241,43 @@ def cut_brief(brief, limit):
     return kept, omitted
 
 
+def without_strings(value):
+    """A copy of the value with every string in it, at any depth, replaced by null. A number or a flag stays, and a list keeps
+    its length. The walk uses a stack and not recursion, so that a value nested as deep as json.loads reads it is no
+    RecursionError here."""
+    if not isinstance(value, (dict, list)):
+        return None if isinstance(value, str) else value
+    root = {} if isinstance(value, dict) else []
+    stack = [(value, root)]
+    while stack:
+        source, target = stack.pop()
+        for key, item in source.items() if isinstance(source, dict) else enumerate(source):
+            if isinstance(item, (dict, list)):
+                child = {} if isinstance(item, dict) else []
+                stack.append((item, child))
+            else:
+                child = None if isinstance(item, str) else item
+            if isinstance(source, dict):
+                target[key] = child
+            else:
+                target.append(child)
+    return root
+
+
+def checked_page(page):
+    """The page as the number check reads it as data: the same page, with every string under the `context` of each alert
+    taken out. The context holds what the alert measured, keyed by display labels (`Database`, `Wait type`), and the values
+    of some of them are names and texts that a person on the monitored server chose, such as a database name that holds a
+    number on its own. The collected text rule of morning-check-check-input matches key names in snake_case, so it does not
+    read those labels, and the number in such a value could back the same number in the write-up. So no string of the context
+    is data. The agent still reads the whole page (`detail`), and a number or a flag in the context stays."""
+    alerts = page.get("alerts")
+    if not isinstance(alerts, list):
+        return page
+    return {**page, "alerts": [{**alert, "context": without_strings(alert["context"])} if isinstance(alert, dict) and "context" in alert
+                               else alert for alert in alerts]}
+
+
 def window_start_text(start):
     """The start of the window in UTC, with the fraction of a second when there is one."""
     start = start.astimezone(timezone.utc)
@@ -310,10 +347,10 @@ def to_finding(doc):
     if omitted:
         reasons.append("the brief was cut to " + str(limit) + " bytes: " + ", ".join(f"{count} {name}" for name, count in omitted.items()) + " dropped")
     # `check_finding` is the record that morning-check-check-input takes as its `finding` (server, data, investigate), so a workflow
-    # file passes one path to it, as the morning check passes a finding of the build step (GW32 on #148). It holds the same
-    # objects as `finding` and `page`.
+    # file passes one path to it, as the morning check passes a finding of the build step (GW32 on #148). Its `investigate` is
+    # `finding`, and its `data` is `page` with no string under the context of an alert (checked_page).
     return result("ok", reasons, True, None, "claimed", finding={"finding": finding}, page=kept,
-                  check_finding={"server": finding["server"], "data": kept, "investigate": {"finding": finding}},
+                  check_finding={"server": finding["server"], "data": checked_page(kept), "investigate": {"finding": finding}},
                   window_start=window_start, window_end=window_end_text, cut=bool(omitted), omitted=omitted)
 
 

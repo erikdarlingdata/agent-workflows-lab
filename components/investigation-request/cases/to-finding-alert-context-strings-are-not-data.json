@@ -1,0 +1,27 @@
+{
+  "description": "An alert carries a context keyed by display labels. A database name there holds a number on its own (4242), and the label has no snake_case key that the collected text rule of morning-check-check-input could match, so the number would back the same number in a write-up. The record for check-input holds no string of the context (a null stays for each one and the list keeps its length), and keeps the numbers and flags. The page and the detail text are the cut brief, with the context as Lite wrote it, so the agent reads all of it.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c5000000-0000-0000-0000-000000000001",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {"id": "c5000000-0000-0000-0000-000000000001", "server": "test-server-1", "family": "blocking", "first_metric": "Blocking Detected", "alert_count": 1},
+        "alerts": [
+          {"alert_time": "2026-01-15T10:19:00Z", "metric": "Blocking Detected", "current_value": 1, "threshold_value": 1, "muted": false, "detail_text": "1 session blocked for 74 seconds",
+           "context": [{"Database": "orders 4242", "Blocked sessions": 3, "Wait type": "LCK_M_X", "Is system": false, "Details": {"Login": "app 5151", "Spids": [51, "52"]}}, "free text 6161"]}
+        ],
+        "findings": [],
+        "hints": []
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "cut": false,
+    "page_keys": ["alerts", "findings", "hints", "request"],
+    "check_context": [{"Database": null, "Blocked sessions": 3, "Wait type": null, "Is system": false, "Details": {"Login": null, "Spids": [51, null]}}, null]
+  }
+}
