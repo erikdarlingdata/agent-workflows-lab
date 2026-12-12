@@ -53,25 +53,22 @@ LEDGER_FITS = {
     "scheduled_for": "Read a field of a step's output that ran up to start_after (name.output.field), $run.<key> or $run_at instead",
     "started_by": "Read a field of a step's output that ran up to start_after (name.output.field) or $run.<key> instead",
     "effect": "Read a field of a step's output (name.output.field), $run.<key>, $engine, $execution_id, $run_key or $run_at instead",
-    # The item of a loop is named only where the effect is inside a loop (#341): at the top level its name is not readable.
-    "effect-in-loop": "Read a field of a step's output (name.output.field), a text field of the item inside the loop (for example s.id), "
-                      "$run.<key>, $engine, $execution_id, $run_key or $run_at instead",
 }
 NOW_AS_EFFECT_KEY = ("$now is a reading of the clock, and an engine can read it again on a pick-up or at finish_step, "
                      "so the effect gets another key and can run twice: give a $ value such as $run_at, a field of a step's output "
                      "or $run.<key>")
 
 
-def ledger_loop(path, field, in_loop=False):
+def ledger_loop(path, field):
     """The refusal of a loop id, bare or with a field, in a ledger start path or an effect key (#334): one value is needed there,
     and the advice names what fits in that role (field is run_key, scheduled_for, started_by or effect)."""
     what = "reads each, which is a loop" if path == "each" else "reads a field of each, which is a loop"
-    advice = LEDGER_FITS["effect-in-loop" if field == "effect" and in_loop else field]
+    advice = LEDGER_FITS[field]
     return (f"{path} {what}: its value is a list of the per-item results, and here one value is needed, "
             f"which ledger_step refuses as a list. {advice}")
 
 
-def ledger_dollar(value, field, in_loop=False):
+def ledger_dollar(value, field):
     """The refusal of a $ value that ledger_step cannot take in a role (#341)."""
     head = {
         "run_key": "is not text the ledger step takes as a run key, which is 1 to 200 letters, digits and : . _ + - "
@@ -83,7 +80,7 @@ def ledger_dollar(value, field, in_loop=False):
         "effect": "is not text the ledger step takes as an effect key, which is 1 to 200 letters, digits and : . _ + - "
                   "(VALUE_RULE in engines/morning-check/ledger_step.py), so every begin_step of the file would fail.",
     }[field]
-    return f"{value} {head} {LEDGER_FITS['effect-in-loop' if field == 'effect' and in_loop else field]}"
+    return f"{value} {head} {LEDGER_FITS[field]}"
 
 
 FIXTURES = {
@@ -267,8 +264,7 @@ FIXTURES = {
         "path-run-key: ledger.scheduled_for: " + ledger_loop("each", "scheduled_for"),
         "path-run-key: ledger.started_by: " + ledger_loop("each", "started_by")]),
     "path-effect--loop-bare": ("path-effect", [
-        "path-effect: parts[3] (claim_effect) effect.key: " + ledger_loop("each", "effect"),
-        "path-effect: parts[4] (more).do[1] (second_effect) effect.key: " + ledger_loop("each", "effect", True)]),
+        "path-effect: parts[3] (claim_effect) effect.key: " + ledger_loop("each", "effect")]),
     "path-in--empty-key": ("path-in", ["path-in: parts[1] (a): in has an empty key"]),
     "path-in--newline": ("path-in", ["path-in: parts[1] (a) in: 'window.output\\n' is not a path"]),
     "path-when--not-id": ("path-when", ["path-when: parts[1] (a): when must be an id, got 5", "path-when: parts[2] (b): when must be an id, got 'window\\n'"]),
@@ -304,13 +300,15 @@ FIXTURES = {
     "path-effect--around-go-on": ("path-effect", [
         "parts[2] (gate_effect): effect.around entry gate has on_false go_on", "parts[5] (pair_effect): effect.around entry second has on_false go_on"]),
     # GW37b: with ledger.report_before_start true, an effect in report is refused (a run that never started has no run to record in)
-    # An effect in the do list of a loop of report is in report too: the loop's list is labelled by the loop, not by the section.
     "path-effect--report-before-start": ("path-effect", [
-        "path-effect: report[1] (write_effect): an effect in report is refused when ledger.report_before_start is true",
-        "path-effect: report[2] (each).do[1] (note_effect): an effect in report is refused when ledger.report_before_start is true"]),
-    # An effect in a loop of parts runs when the loop does, so a loop at or before start_after has begin_step before start_run.
-    "path-effect--loop-before-start": ("path-effect", [
-        "path-effect: parts[1] (each).do[1] (note_effect): effect.around is in a loop that runs at or before ledger.start_after (begin)"]),
+        "path-effect: report[1] (write_effect): an effect in report is refused when ledger.report_before_start is true"]),
+    # An effect in the do list of a loop is refused by every engine, in parts and in report: a retried item would claim its key again.
+    "path-effect--loop": ("path-effect", [
+        "path-effect: parts[1] (each).do[1] (note_effect): an effect inside a loop is refused by every engine",
+        "path-effect: report[0] (more).do[1] (second_effect): an effect inside a loop is refused by every engine"]),
+    # finish_run has ended the run before approval.then runs, so the begin_step of an effect there fails every time.
+    "path-effect--approval-then": ("path-effect", [
+        "path-effect: approval.then[1] (apply_effect): an effect in approval.then is refused: finish_run has already ended the run"]),
     "file-shape--report-morning-check": ("file-shape", ["file-shape: ledger.report: is required for workflow morning-check"]),
     "file-shape--report-oncall": ("file-shape", ["file-shape: ledger.report: is required for workflow oncall"]),
     "path-run-key--now": ("path-run-key", [
@@ -324,17 +322,18 @@ FIXTURES = {
     "path-run-key--dollar-started-by": ("path-run-key", ["path-run-key: ledger.started_by: " + ledger_dollar("$run_at", "started_by")]),
     "path-effect--dollar": ("path-effect", [
         "path-effect: parts[2] (claim_effect) effect.key: " + ledger_dollar("$resume_url", "effect")]),
-    # The item advice only where the effect is in a loop; $now as an effect key is refused with its own reason, in a loop too
-    "path-effect--dollar-in-loop": ("path-effect", [
-        "path-effect: parts[3] (each).do[1] (note_effect) effect.key: " + ledger_dollar("$resume_url", "effect", True)]),
+    # $now as an effect key is refused with its own reason
     "path-effect--now": ("path-effect", [
-        "path-effect: parts[2] (claim_effect) effect.key: " + NOW_AS_EFFECT_KEY,
-        "path-effect: parts[3] (each).do[1] (note_effect) effect.key: " + NOW_AS_EFFECT_KEY]),
+        "path-effect: parts[2] (claim_effect) effect.key: " + NOW_AS_EFFECT_KEY]),
     "dollar-values--ledger-now-fields": ("dollar-values", [
         "dollar-values: ledger.run_key: $now has no fields", "dollar-values: ledger.scheduled_for: $nowx is not a value of the file"]),
     "dollar-values--empty-field": ("dollar-values", ["dollar-values: parts[0] (window) in: $now has no fields"]),
     "ledger-start-after--loop": ("ledger-start-after", ["ledger-start-after: ledger.start_after: inner is not an entry of parts: in report, in approval.then or inside a loop"]),
     "ledger-start-after--unknown": ("ledger-start-after", ["ledger-start-after: ledger.start_after: nothing is not an entry of parts: not an id of this file"]),
+    # LangGraph refuses a start_after step that is skipped by a when or that goes on or ends after a stop: start_run runs only after it continues
+    "ledger-start-after--go-on": ("ledger-start-after", ["ledger-start-after: ledger.start_after: claim has on_false go_on or end or a when"]),
+    "ledger-start-after--end": ("ledger-start-after", ["ledger-start-after: ledger.start_after: claim has on_false go_on or end or a when"]),
+    "ledger-start-after--when": ("ledger-start-after", ["ledger-start-after: ledger.start_after: claim has on_false go_on or end or a when"]),
 }
 
 
@@ -471,18 +470,6 @@ def dropping(target, text):
 
     def planted(*args, **kwargs):
         return [r for r in real(*args, **kwargs) if text not in r]
-
-    return planted
-
-
-def dropping_in_loops(target, text):
-    """The rule of the first round of GW31 and GW37b: it looked at the section's own list only, so an effect in a loop's do list
-    (where holds `.do[`) did not get the reason."""
-    real = getattr(cw, target)
-
-    def planted(*args, **kwargs):
-        where = args[4] if len(args) > 4 else kwargs["where"]
-        return [r for r in real(*args, **kwargs) if text not in r or ".do[" not in where]
 
     return planted
 
@@ -683,6 +670,12 @@ PLANTS = [
     ("section-order", "a section reads the sections after it", "sections_before", lambda section: cw.SECTIONS, "refused/section-order"),
     ("ledger-start-after", "start_after may be an id of report", "check_start_after", NO_PROBLEMS, "refused/ledger-start-after"),
     ("ledger-start-after", "start_after may be a tool", "check_start_after", dropping("check_start_after", "waits for the continue"), "refused/ledger-start-after--tool"),
+    ("ledger-start-after", "start_after may go on after a stop", "check_start_after", dropping("check_start_after", "has on_false go_on or end or a when"),
+     "refused/ledger-start-after--go-on"),
+    ("ledger-start-after", "start_after may end the run", "check_start_after", dropping("check_start_after", "has on_false go_on or end or a when"),
+     "refused/ledger-start-after--end"),
+    ("ledger-start-after", "start_after may have a when", "check_start_after", dropping("check_start_after", "has on_false go_on or end or a when"),
+     "refused/ledger-start-after--when"),
     ("approval-after", "approval.after may be a tool", "check_approval_after", NO_PROBLEMS, "refused/approval-after"),
     # The lines of #164 that no case caught.
     ("file-shape", "a schema of 1.0 is accepted", "is_int", lambda v: isinstance(v, (int, float)) and not isinstance(v, bool), "refused/file-shape--schema-float"),
@@ -733,7 +726,7 @@ PLANTS = [
      cw.ENGINE_ID_PATTERNS + ((re.compile(r"(?i)stop.*"), "langgraph", "a plant"),), "valid/engine-id"),
     ("engine-id", "decide is refused as an engine id", "ENGINE_IDS", {**cw.ENGINE_IDS, "decide": ("langgraph",)}, "valid/engine-id"),
     # #277: an id that is another id plus a suffix of the Windmill builder
-    ("engine-id", "an id plus a suffix of the Windmill builder is accepted", "windmill_suffix_reasons", lambda entries: [], "refused/engine-id"),
+    ("engine-id", "an id plus a suffix of the Windmill builder is accepted", "windmill_suffix_reasons", lambda entries, copy_stops: [], "refused/engine-id"),
     ("engine-id", "the suffix _continues is dropped from the table", "WINDMILL_ID_SUFFIXES",
      tuple(row for row in cw.WINDMILL_ID_SUFFIXES if row[1] != "_continues"), "refused/engine-id"),
     ("engine-id", "every suffix is refused for every entry (a plain prefix rule)", "windmill_entry_kinds",
@@ -779,10 +772,9 @@ PLANTS = [
     ("path-effect", "an around entry with a when is accepted", "check_effect", dropping("check_effect", "has a when"), "refused/path-effect--around-when"),
     ("path-effect", "an effect in report is accepted with report_before_start true", "check_effect",
      dropping("check_effect", "an effect in report is refused"), "refused/path-effect--report-before-start"),
-    ("path-effect", "an effect in a loop of report is accepted with report_before_start true", "check_effect",
-     dropping_in_loops("check_effect", "an effect in report is refused"), "refused/path-effect--report-before-start"),
-    ("path-effect", "an effect in a loop of parts at or before start_after is accepted", "check_effect",
-     dropping_in_loops("check_effect", "at or before ledger.start_after"), "refused/path-effect--loop-before-start"),
+    ("path-effect", "an effect in a loop is accepted", "check_effect", dropping("check_effect", "an effect inside a loop is refused"), "refused/path-effect--loop"),
+    ("path-effect", "an effect in approval.then is accepted", "check_effect", dropping("check_effect", "an effect in approval.then is refused"),
+     "refused/path-effect--approval-then"),
     ("path-effect", "an around entry with on_false go_on is accepted", "check_effect", dropping("check_effect", "has on_false go_on"), "refused/path-effect--around-go-on"),
     ("dollar-values", "a built-in value with a dot and no field is accepted", "dollar_value_problem", old_dollar_value_problem, "refused/dollar-values--empty-field"),
     ("ledger-start-after", "an entry inside a loop is not told apart from an unknown id", "is_id_of_file", lambda doc, name: False, "refused/ledger-start-after--loop"),
@@ -847,6 +839,18 @@ class ReportWorkflowsTests(unittest.TestCase):
         self.assertEqual(cw.REPORT_WORKFLOWS, ledger_step.REPORT_WORKFLOWS)
 
 
+# The TypeError of a stand-in that cannot be called the way the checker calls it (too few arguments, a keyword it lacks). A plant that
+# raises this was never run, so it caught nothing. Any other TypeError is the checker's own crash on the planted input, and counts.
+CALL_SHAPE_ERROR = re.compile(r"^raised TypeError: .*(positional argument|keyword argument)")
+
+
+def caught_by(case, target, replacement):
+    """What the case finds with the planted replacement in place, without the failure of a stand-in that was not called right."""
+    with mock.patch.object(cw, target, replacement):
+        found = case_problems(case)
+    return [problem for problem in found if not CALL_SHAPE_ERROR.match(problem)]
+
+
 class PlantedDefectTests(unittest.TestCase):
     def test_the_cases_find_nothing_without_a_defect(self):
         # The control for the next test: cases that always find a problem would catch every plant.
@@ -857,9 +861,15 @@ class PlantedDefectTests(unittest.TestCase):
             with self.subTest(rule=rule, defect=description):
                 self.assertTrue(hasattr(cw, target), target)
                 self.assertEqual(case_problems(case), [], f"{case} fails before the plant")
-                with mock.patch.object(cw, target, replacement):
-                    found = case_problems(case)
-                self.assertTrue(found, f"the planted defect '{description}' passed {case}")
+                self.assertTrue(caught_by(case, target, replacement), f"the planted defect '{description}' passed {case}")
+
+    def test_a_stand_in_that_takes_too_few_arguments_catches_nothing(self):
+        # The plant of the Windmill suffix reasons took one argument and check_engine_ids calls it with two: the TypeError failed
+        # the case, and the runner counted that as the plant being caught.
+        found = caught_by("refused/engine-id", "windmill_suffix_reasons", lambda entries: [])
+        self.assertEqual(found, [])
+        found = caught_by("refused/engine-id", "windmill_suffix_reasons", lambda entries, copy_stops: [])
+        self.assertTrue(found)
 
     def test_each_rule_has_a_plant(self):
         self.assertEqual({rule for rule, *_ in PLANTS}, set(RULES))

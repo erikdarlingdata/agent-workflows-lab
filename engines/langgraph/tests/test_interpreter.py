@@ -18,9 +18,13 @@ step saw. It prints one FLAG line for each point and exits 1 if one fails:
   loop too; `Stop`, `stop_x`, `x_`, `decide` with no approval and workflows/morning-check.json run;
 - interp-when-null-skips: a `when` on a step that was skipped (null), outside a loop, inside one, and on approval.after,
   skips its entry and the run finishes;
-- interp-start-after-continues: a ledger.start_after step with on_false go_on or a `when` is refused; the default and
-  on_false stop run;
-- interp-effect-in-loop-refused: a file with an `effect` inside a loop is refused; one in `report` runs;
+- interp-start-after-continues: a ledger.start_after step with on_false go_on or a `when` is refused, first by
+  check_workflow.py and, behind a checker that accepts the file, by the interpreter's own guard; the default and on_false stop run;
+- interp-effect-in-loop-refused: a file with an `effect` inside a loop is refused, first by check_workflow.py and, behind a checker
+  that accepts the file, by the interpreter's own guard; one in `report` runs;
+- interp-reads-bom-and-utf16: a workflow file with a BOM or in UTF-16, which the checker accepts, runs;
+- interp-pickup-keeps-clean-stop: a run that stopped cleanly before it started (report_before_start) and then failed in report is
+  picked up with its clean stop back, runs the failed report step again and ends with `STOPPED <outcome>`, exit 0 (GW37);
 - interp-effect-runs: the effect of GW31 (begin_step before the around entry, finish_step after it: finished, failed for a
   stop in release_on, none for another stop; already_done, in_progress and stale stop with the words of `stops` and the around
   entry does not run; a refused begin_step or finish_step ends ledger_failed), with the ledger bodies equal to the on-call
@@ -234,6 +238,20 @@ def verdicts(module, refuse, accept, word):
     return not bad, f"wrong: {bad[:3]}"
 
 
+def with_stand_in_checker(module, work):
+    """work() while the interpreter's checker is a stand-in that says ok for any file. The interpreter keeps its own refusals as a
+    second guard behind check_workflow.py, and a file that the real checker refuses never reaches them."""
+    with tempfile.TemporaryDirectory() as d:
+        stand_in = Path(d) / "accepts_any_file.py"
+        stand_in.write_text('print(\'{"status": "ok", "continue": true, "reasons": []}\')\n', encoding="utf-8")
+        real = module.CHECKER
+        module.CHECKER = stand_in
+        try:
+            return work()
+        finally:
+            module.CHECKER = real
+
+
 def with_ledger(doc, **keys):
     """`doc` with its ledger's keys set (a value of None takes the key out)."""
     ledger = {**doc["ledger"], **keys}
@@ -271,16 +289,8 @@ def state_key_ids_refused(module):
     accept = [(i, {"doc": file_of([W, {"id": i, "step": "number-check"}], [WRITE])}) for i in ["Stop", "stop_x", "x_", "decide"]]
     accept.append(("morning-check.json", {"path": ROOT / "workflows" / "morning-check.json"}))
     # GW38: check_workflow.py refuses these ids first, so the interpreter's own refusal (the second guard) is reached only with a
-    # checker that accepts the file. The stand-in checker says ok for any file; the real one is tested in test_engine_ids.py.
-    with tempfile.TemporaryDirectory() as d:
-        stand_in = Path(d) / "accepts_any_file.py"
-        stand_in.write_text('print(\'{"status": "ok", "continue": true, "reasons": []}\')\n', encoding="utf-8")
-        real = module.CHECKER
-        module.CHECKER = stand_in
-        try:
-            return verdicts(module, refuse, accept, lambda n: f"a state key of the interpreter: {n}")
-        finally:
-            module.CHECKER = real
+    # checker that accepts the file. The real one is tested in test_engine_ids.py.
+    return with_stand_in_checker(module, lambda: verdicts(module, refuse, accept, lambda n: f"a state key of the interpreter: {n}"))
 
 
 def when_null_skips(module):
@@ -313,7 +323,24 @@ def start_after_continues(module):
     refuse = [("go_on", {"doc": file_of([{**W, "on_false": "go_on"}], [WRITE])}),
               ("when", {"doc": file_of([{"id": "p", "step": "morning-check-list-servers"}, {**W, "when": "p"}], [WRITE])})]
     accept = [("default", {"doc": file_of([W], [WRITE])}), ("stop", {"doc": file_of([{**W, "on_false": "stop"}], [WRITE])})]
-    return verdicts(module, refuse, accept, lambda n: "ledger.start_after w")
+    # check_workflow.py refuses these files first (ledger-start-after), so the interpreter's own refusal is the second guard: it is
+    # reached only with a checker that accepts the file. The real checker's refusal is tested in test_check_workflow.py.
+    behind = with_stand_in_checker(module, lambda: verdicts(module, refuse, [], lambda n: "ledger.start_after w"))
+    first = verdicts(module, refuse, accept, lambda n: "refused by check_workflow.py: ledger-start-after: ledger.start_after")
+    return behind[0] and first[0], f"second guard {behind[1]}, checker {first[1]}"
+
+
+def reads_bom_and_utf16(module):
+    """A file the checker accepts with a BOM or in UTF-16 (a PowerShell 5 redirect) is run, not ended in a traceback."""
+    text = json.dumps(file_of([W], [WRITE]))
+    forms = [("bom", b"\xef\xbb\xbf" + text.encode("utf-8")), ("utf-16", b"\xff\xfe" + text.encode("utf-16-le"))]
+    got = {}
+    for name, data in forms:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "workflow.json"
+            path.write_bytes(data)
+            got[name] = verdict(module, path=path)[0]
+    return got == {"bom": "ran", "utf-16": "ran"}, f"verdicts {got}"
 
 
 REAL_EFFECT = {"key": "w.output.key", "around": ["r"], "stale_after_seconds": 300, "stops": {"already_done": "done", "in_progress": "busy"}}
@@ -322,10 +349,13 @@ REAL_EFFECT = {"key": "w.output.key", "around": ["r"], "stale_after_seconds": 30
 def effect_in_loop_refused(module):
     do = [{"id": "i", "step": "number-check"}, {"id": "e", "effect": {**REAL_EFFECT, "around": ["i"], "step_name": "n"}}]
     refuse = [("loop", {"doc": file_of([W, loop_of("each", do)], [WRITE])}),
-              ("valid file's loop", {"path": ROOT / "components" / "workflow-spec" / "tests" / "valid" / "path-effect.json"})]
+              ("refused file's loop", {"path": ROOT / "components" / "workflow-spec" / "tests" / "refused" / "path-effect--loop.json"})]
     accept = [("report", {"doc": file_of([W], [WRITE, {"id": "e", "effect": REAL_EFFECT}])}),
               ("morning-check.json", {"path": ROOT / "workflows" / "morning-check.json"})]
-    return verdicts(module, refuse, accept, lambda n: "is an effect inside a loop")
+    # check_workflow.py refuses an effect in a loop first, so the interpreter's own refusal is the second guard (see start_after_continues).
+    behind = with_stand_in_checker(module, lambda: verdicts(module, refuse, [], lambda n: "is an effect inside a loop"))
+    first = verdicts(module, refuse, accept, lambda n: "refused by check_workflow.py: path-effect")
+    return behind[0] and first[0], f"second guard {behind[1]}, checker {first[1]}"
 
 
 # GW31, the effect: begin_step before the around entries, finish_step after them. A file of the interpreter's own: the run key and
@@ -608,6 +638,38 @@ def pick_up(module, doc, conn):
         return steps, str(e)
 
 
+def pickup_keeps_clean_stop(module):
+    """GW37: a run that stopped cleanly before it started went on to report, and a failure there replaced the clean stop in the state.
+    The pick-up runs the failed report step again with no start_run, and ends as the first run would have: `STOPPED <outcome>`, exit 0,
+    with the clean stop back in the state. A pick-up whose report step fails again stays at the failure."""
+    quiet = answer_of("ok", False, outcome="quiet_hour")
+    quiet_stop = {"step": "pre", "status": "ok", "outcome": "quiet_hour"}
+    doc = doc_of([step_entry("pre"), step_entry("w"), step_entry("x")], [step_entry("r"), step_entry("r2")])
+    doc["ledger"]["report_before_start"] = True
+    bad = []
+    for name, later, want_calls, want_stop, want_line in [
+            ("report step succeeds", {}, ["step-r", "step-r2"], quiet_stop, "STOPPED quiet_hour"),
+            ("report step fails again", {"step-r": ERROR}, ["step-r"], {"step": "r", "status": "error", "outcome": None}, None)]:
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        run(module, doc, Steps({"step-pre": quiet, "step-r": ERROR}), conn=conn)
+        steps = Steps(later)
+        graph = module.build_from(doc, "sha-1", 1000)(steps, lambda tool, args: {}, "t1").compile(checkpointer=SqliteSaver(conn))
+        config = {"configurable": {"thread_id": "t1"}}
+        module.pick_up_of(doc)(graph, config, types.SimpleNamespace(resume_url=mc.RESUME_BASE, thread="t1"))
+        try:
+            graph.invoke(None, config)
+        except mc.StepStopped:
+            pass
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = module.ended(graph, config) if want_line else None
+        last = out.getvalue().strip().splitlines()[-1:] or [None]
+        stop = (graph.get_state(config).values or {}).get("stop")
+        if steps.names() != want_calls or stop != want_stop or (want_line is not None and (code != 0 or last != [want_line])):
+            bad.append((name, steps.names(), stop, code, last))
+    return not bad, f"wrong: {bad[:2]}"
+
+
 def first_failure_kept(module):
     doc = doc_of([step_entry("w"), step_entry("x"), step_entry("y")], [step_entry("h"), step_entry("r")])
     start, finish = f"{LEDGER}:start_run", f"{LEDGER}:finish_run"
@@ -783,7 +845,8 @@ POINTS = [("interp-stop-routes-to-report", stop_routes_to_report), ("interp-trie
           ("interp-effect-picked-up", effect_picked_up), ("interp-end-skips-report", end_skips_report),
           ("interp-start-run-decision", start_run_decision), ("interp-report-before-start", report_before_start),
           ("interp-trimmed-loop-body", trimmed_loop_body), ("interp-trimmed-loop-limit", trimmed_loop_limit),
-          ("interp-where-limit", where_limit), ("interp-where-rules", where_rules)]
+          ("interp-where-limit", where_limit), ("interp-where-rules", where_rules), ("interp-reads-bom-and-utf16", reads_bom_and_utf16),
+          ("interp-pickup-keeps-clean-stop", pickup_keeps_clean_stop)]
 
 # One plant for each point: the text of interpreter.py that the plant replaces (once), and what it puts there.
 PLANTS = [
@@ -815,6 +878,11 @@ PLANTS = [
      "            return WAIT if approval and mc.goes_on(after) else END\n"),
     ("interp-plant-start-after-go-on", "interp-start-after-continues",
      '    if start.get("on_false", "stop") != "stop" or "when" in start:\n', "    if False:\n"),
+    ("interp-plant-pickup-drops-clean-stop", "interp-pickup-keeps-clean-stop",
+     '            new = {"stop": clean_stop_before_start(s), "_stopped_at": None, "_pickup": False}\n',
+     '            new = {"stop": None, "_stopped_at": None, "_pickup": False}\n'),
+    ("interp-plant-reads-utf8-only", "interp-reads-bom-and-utf16",
+     "    doc = json.loads(check_workflow.decode(data))\n", '    doc = json.loads(data.decode("utf-8"))\n'),
     ("interp-plant-effect-in-loop-run", "interp-effect-in-loop-refused",
      '    taken = [i["id"] for e in walk_entries(doc) for i in (e.get("do") or []) if "effect" in i]\n', "    taken = []\n"),
     # (a) finish_step finished after a stop whose outcome is not in release_on

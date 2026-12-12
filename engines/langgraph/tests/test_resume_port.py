@@ -9,6 +9,9 @@ answer as root and on every system. The real bind as an account that is not root
 - default-port: `resume --listen` through `main()` with no --resume-url gives the build and the listener the
   default's link (RESUME_BASE, the parser's default), and its port is 1024 or more (the stand-in refuses that bind with
   EADDRINUSE, so the case never holds the fixed port).
+- listen-after: `resume --listen` reads the wait's end from the step the file names in approval.after (`after` of main()),
+  not from the state key `approvals`: with the key `gate` and after `gate` it goes on to the bind, and with the default
+  after it stops with "the wait has no wait_until".
 - no-port: a --resume-url with no port ends with exit 1 and one line that names --resume-url, 127.0.0.1:80, the note
   "(80: the link gives no port)" and root, no traceback and no bind of any other port.
 - port-80: the same with a --resume-url that gives port 80, without the note.
@@ -113,7 +116,7 @@ import morning_check as m  # noqa: E402
 PICK_UP = interpreter.pick_up_of(json.loads((m.ROOT / "workflows" / "morning-check.json").read_text(encoding="utf-8")))
 THREAD = "port-night"
 OLD_BASE = "http://127.0.0.1/langgraph/morning-check/resume"
-CASES = 10
+CASES = 11
 
 
 def end_in(seconds):
@@ -125,12 +128,12 @@ class Graph:
     """A thread that waits for approval: `night` in its interrupt (the link of the process that ran wait_for_approval),
     `asked` in its one request (the link of build_approvals; no request when None), the end in the approval file."""
 
-    def __init__(self, night, end, asked=None):
+    def __init__(self, night, end, asked=None, key="approvals"):
         requests = [{"finding_id": "f1", "request": {"request_id": "r1", "resume_url": asked}}] if asked else []
         self.snap = SimpleNamespace(next=("wait_for_approval",), created_at="2026-01-15T08:00:00Z",
                                     interrupts=[SimpleNamespace(value={"requests": requests, "resume_url": night,
                                                                        "wait_until": end})],
-                                    values={"approvals": {"output": {"wait_until": end}}})
+                                    values={key: {"output": {"wait_until": end}}})
         self.calls = []
 
     def get_state(self, config):
@@ -227,7 +230,7 @@ def run_listen(base, cls, night=None, seconds=3, probe=None, asked=None):
     return result, buf.getvalue(), calls
 
 
-def run_main(args, graph, cls=None, command="resume", runner=False, err=None, keys=None):
+def run_main(args, graph, cls=None, command="resume", runner=False, err=None, keys=None, after="approvals"):
     """main([command, ...]) on the stand-in graph, with no checkpoint file or saver, and no runner unless `runner` (the
     engine's Runner, which reads the key file and builds nothing else): the exit code (or the error), the printed JSON
     lines, and the bases main gave the build. stderr goes to `err` when it is given, and the key of each runner main
@@ -246,7 +249,7 @@ def run_main(args, graph, cls=None, command="resume", runner=False, err=None, ke
             # stand-in.
             night = str(Path(tempfile.gettempdir()) / "night.sqlite")
             code = m.main([command, "--checkpoints", night, "--thread", THREAD, "--lite-url",
-                           "http://127.0.0.1:9/", *args], build=built, pick_up=PICK_UP, ended=interpreter.ended)
+                           "http://127.0.0.1:9/", *args], build=built, pick_up=PICK_UP, ended=interpreter.ended, after=after)
     except BaseException as e:
         code = f"{type(e).__name__}: {e}"
     finally:
@@ -443,6 +446,17 @@ def main():
             oks.append(code == 0 and graph.calls == [None] and keys == [key] and err.getvalue() == "")
             details.append(f"{shape}: code={code} calls={graph.calls} key={'as written' if keys == [key] else 'other'}")
     flag(results, "key-file", all(oks), " | ".join(details)[:2600])
+
+    # listen-after: the wait's end is read from the step the file names in approval.after, not from the state key `approvals`
+    gate = Graph(default, end_in(3), key="gate")
+    code, lines, bases = run_main(["--listen"], gate, Held, after="gate")
+    stop = lines[0].get("stopped") if len(lines) == 1 and isinstance(lines[0], dict) else ""
+    tried = list(Held.tried)
+    ok = (code == 1 and tried == [urllib.parse.urlsplit(default).port] and "no wait_until" not in stop and "cannot listen on" in stop)
+    kept = run_main(["--listen"], Graph(default, end_in(3), key="gate"), Held)
+    stop_kept = kept[1][0].get("stopped") if len(kept[1]) == 1 and isinstance(kept[1][0], dict) else ""
+    ok = ok and kept[0] == 1 and "no wait_until" in stop_kept
+    flag(results, "listen-after", ok, f"named: code={code} tried={tried} line={stop!r} | default key: {stop_kept!r}"[:400])
 
     # free-port (control)
     lport = free_port()
