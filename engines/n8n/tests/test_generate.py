@@ -988,6 +988,77 @@ class Generated(unittest.TestCase):
         self.assertIn("must be 1, got " + generate.check_workflow.shown("X" * 200), "\n".join(lines))
         self.assertNotIn("Traceback", "\n".join(lines))
 
+    def test_the_command_line_ends_a_file_the_generator_refuses_in_one_line_and_exits_1(self):
+        # #376: the refusals of generate() itself (not the checker's) ended in a traceback too, one family at a time. Each is one line,
+        # `<file>: refused: <reason>`, with a value of the file shown 60 characters at most (check_workflow.shown), a character that does
+        # not print written as its escape, no traceback and no export. The marker sits past the 60th character, so a line that carried the whole value shows it.
+        shown, marker, tries_limit = generate.check_workflow.shown, self.MARKER, generate.N8N_MAX_TRIES
+        hostile = "\x1b\n" + "X" * 100 + marker
+
+        def doc_of(change):
+            doc = copy.deepcopy(DOC)
+            change(doc)
+            return doc
+
+        def tries(doc):
+            next(e for e in doc["report"] if e["id"] == "write")["tries"] = 10 ** 70
+
+        def in_loop(doc):
+            doc["parts"].append({"id": "each", "for_each": "w.output.items", "as": "i", "do": [
+                {"id": "item_sub", "step": "oncall-submit"},
+                {"id": "item_effect", "effect": {"key": "i.id", "around": ["item_sub"], "stale_after_seconds": 60,
+                                                 "stops": {"already_done": "a", "in_progress": "b"}}}]})
+
+        def new_key(doc):
+            doc["parts"][1]["not_a_key_yet"] = hostile
+
+        def named(**changes):
+            def change(doc):
+                doc.update(changes)
+            return change
+
+        def twice(doc):
+            doc["parts"].insert(2, {"id": "Schedule", "tool": "list_servers"})
+
+        def checker_lets_it_through(module):
+            module.check_workflow.check_engine_ids = lambda doc: []
+
+        def checker_lets_every_file_through(module):
+            module.check_workflow.evaluate = lambda doc, steps, tools: []
+
+        path_text = ("is not a plain webhook path: n8n needs words of letters, digits, '_' and '-' joined by single slashes, "
+                     "the first starting with a letter or digit")
+        # (family, the file, what it does to the checker, the reason)
+        cases = (
+            ("name starts with =", doc_of(named(workflow="=" + hostile)), None,
+             f"the workflow name {shown('=' + hostile)} starts with '=', which n8n reads as an expression in the webhook path"),
+            ("name is no plain webhook path", doc_of(named(workflow="morning check" + hostile)), None,
+             f"the workflow name {shown('morning check' + hostile)} {path_text}"),
+            ("tries above the limit", doc_of(tries), None,
+             f"{shown('write')}: tries {shown(10 ** 70)} is more than n8n can make, which is {tries_limit} at most when a node retries on fail"),
+            ("effect inside a loop", effect_doc(in_loop), None,
+             f"{shown('item_effect')}: an effect inside a loop is not generated (a retried item would claim its key again)"),
+            ("node name used twice", doc_of(twice), checker_lets_it_through,
+             f"the node name {shown('Schedule')} is used twice: an id of the file is also the name of a node the generator makes"),
+            ("entry key not generated yet", doc_of(new_key), checker_lets_every_file_through,
+             f"{shown(DOC['parts'][1]['id'])}: {shown(['not_a_key_yet'])} is not generated yet"))
+        for family, doc, patch, reason in cases:
+            real = (generate.check_workflow.check_engine_ids, generate.check_workflow.evaluate)
+            try:
+                if patch:
+                    patch(generate)
+                code, lines, written, source = self.run_main_on(json.dumps(doc).encode("utf-8"))
+            finally:
+                generate.check_workflow.check_engine_ids, generate.check_workflow.evaluate = real
+            with self.subTest(family=family):
+                self.assertEqual(code, 1)
+                self.assertEqual(lines, [f"{source}: refused: {reason}"])
+                self.assertFalse(written)
+                text = "\n".join(lines)
+                self.assertNotIn("Traceback", text)
+                self.assertNotIn(marker, text)
+                self.assertNotIn("X" * 100, text)
+
     def test_generate_is_stable(self):
         self.assertEqual(generate.render(generate.generate(copy.deepcopy(DOC))), generate.render(EXPORT))
 
@@ -1281,7 +1352,7 @@ class Rules(unittest.TestCase):
     def test_a_tries_above_5_is_refused_with_the_step_and_the_limit(self):
         doc = copy.deepcopy(DOC)
         next(e for e in doc["report"] if e["id"] == "write")["tries"] = 6
-        with self.assertRaisesRegex(ValueError, r"write: tries 6 .*5 at most"):
+        with self.assertRaisesRegex(ValueError, r"'write': tries 6 .*5 at most"):
             generate.generate(doc)
 
     def test_a_skipped_step_leaves_its_node_unrun_and_a_path_to_it_reads_null(self):
