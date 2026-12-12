@@ -171,6 +171,14 @@ class TheClaim(ReplayCase):
         out = oncall_claim.run({"request_id": REQUEST_ID}, CONFIG, call=lambda n, a: answer, list_tools=lambda: [oc.CLAIM_TOOL])
         self.assertEqual((out["status"], out["continue"], out["outcome"]), ("error", False, "claim_failed"))
 
+    def test_a_claimed_answer_whose_claim_id_is_not_a_whole_guid_is_an_error(self):
+        # A claim_id with a line feed at its end passes a pattern that ends in "$". It names a file and a field of the report.
+        for bad in (CLAIM_ID + "\n", "c", "../x", CLAIM_ID + "0"):
+            with self.subTest(claim_id=bad):
+                answer = {"status": "claimed", "request_id": REQUEST_ID, "claim_id": bad}
+                out = oncall_claim.run({"request_id": REQUEST_ID}, CONFIG, call=lambda n, a: answer, list_tools=lambda: [oc.CLAIM_TOOL])
+                self.assertEqual((out["status"], out["continue"], out["outcome"], out["claim"]), ("error", False, "claim_failed", None))
+
     def test_the_client_of_the_runner_reaches_the_replay_and_claims(self):
         out = oncall_claim.run({"request_id": REQUEST_ID}, CONFIG, get_token=lambda c: TOKEN, lite_config=self.lite.lite_config())
         self.assertEqual((out["status"], out["lite_status"]), ("ok", "claimed"))
@@ -314,6 +322,23 @@ class TheSubmit(ReplayCase):
         self.assertEqual({kind: path.read_text(encoding="utf-8") for kind, path in a_temporary.items()}, a_text)
         self.assertEqual(len([r for r in out["reasons"] if "may be another claim's" in r]), 2, out["reasons"])
 
+    def test_a_reported_answer_leaves_the_temporary_pair_of_another_claim_and_makes_the_final_pair_from_this_claim(self):
+        # Two claims have a temporary pair on disk. Lite answers `reported` to this claim, so its pair becomes the final pair and the
+        # other claim's pair is left as it is: a pair is never mixed from two claims.
+        other = "22222222-2222-2222-2222-222222222222"
+        self.claimed()
+        final, a_temporary = self.write_local(claim_id=other, summary="run A says this")
+        _, b_temporary = self.write_local(summary="run B says another thing", verdict="needs_person")
+        a_text = {kind: path.read_text(encoding="utf-8") for kind, path in a_temporary.items()}
+        out = self.submit(summary="run B says another thing", verdict="needs_person")
+        self.assertEqual((out["outcome"], out["local_copy"], out["promoted"]), ("submitted", "moved", [final["md"].name, final["json"].name]))
+        self.assertFalse(any(p.exists() for p in b_temporary.values()))
+        self.assertEqual({kind: path.read_text(encoding="utf-8") for kind, path in a_temporary.items()}, a_text)
+        saved = json.loads(final["json"].read_text(encoding="utf-8"))["report"]
+        self.assertEqual((saved["claim_id"], saved["summary"]), (CLAIM_ID, "run B says another thing"))
+        self.assertIn("run B says another thing", final["md"].read_text(encoding="utf-8"))
+        self.assertNotIn("run A says this", final["md"].read_text(encoding="utf-8"))
+
     def test_an_already_reported_answer_removes_a_temporary_file_only_when_its_final_file_is_there(self):
         self.claimed()
         self.submit()
@@ -352,7 +377,7 @@ class TheSubmit(ReplayCase):
         self.assertEqual([r for r in out["reasons"] if temporary["json"].name in r],
                          [f"the local file {temporary['json'].name} could not be removed: PermissionError"])
 
-    def test_a_reported_answer_with_a_temporary_file_that_cannot_be_moved_gives_one_reason_and_goes_on(self):
+    def test_a_reported_answer_with_a_temporary_file_that_cannot_be_moved_says_the_final_pair_is_split_and_goes_on(self):
         # #123, C29.1: the md temporary replaces its final file, the json temporary cannot be moved, so it stays and the old json final
         # stays. promoted lists only the file that moved.
         self.claimed()
@@ -369,6 +394,9 @@ class TheSubmit(ReplayCase):
         with mock.patch.object(oncall_submit.os, "replace", replace):
             out = self.submit()
         self.assertEqual((out["status"], out["continue"], out["outcome"], out["promoted"]), ("ok", True, "submitted", [final["md"].name]))
+        # The final pair now holds two reports: the output says so, in its own field and in one reason line, beside the line of the move.
+        self.assertEqual(out["local_copy"], "split")
+        self.assertEqual(len([r for r in out["reasons"] if "the local copy is split" in r and final["md"].name in r]), 1, out["reasons"])
         self.assertIn(REQUEST_ID, final["md"].read_text(encoding="utf-8"))
         self.assertEqual(final["json"].read_text(encoding="utf-8"), "an earlier run")
         self.assertFalse(temporary["md"].exists())
@@ -480,9 +508,18 @@ class TheReport(unittest.TestCase):
         flip = chr(0x202e)  # a right-to-left override, written as chr() so the source holds no hidden character
         self.write(submit_args(root_cause=f"line one\n# A heading\n{flip}flipped", summary="s"))
         text = self.md.read_text(encoding="utf-8")
-        self.assertNotIn("\n# A heading", text)
-        self.assertIn("> # A heading", text)
+        self.assertIn("```\nline one\n# A heading\n\\u202eflipped\n```", text)
         self.assertNotIn(flip, text)
+
+    def test_the_summary_is_fenced_with_a_fence_longer_than_its_backticks_and_names_are_code_spans(self):
+        summary = "![x](http://example.invalid/a.png) and ``` inside"
+        evidence = json.dumps([{"tool": "get_x", "arguments": {}, "key_numbers": 'name="a`b", n=3', "basis": "verified"}])
+        self.write(submit_args(summary=summary, evidence=evidence), request={"server": "lab`f", "family": "blocking"})
+        text = self.md.read_text(encoding="utf-8")
+        self.assertIn("## Summary\n\n````\n" + summary + "\n````\n", text)
+        self.assertIn("- Server: ``lab`f``", text)
+        self.assertIn("- Verdict: `real`", text)
+        self.assertIn("- `get_x`: ``name=\"a`b\", n=3`` (`verified`)", text)
 
     def test_a_folder_that_cannot_be_made_is_an_error_that_stops(self):
         blocker = Path(self._tmp.name) / "file"
@@ -744,7 +781,7 @@ class Plants(unittest.TestCase):
         def ask(name, arguments, call, list_tools, token):
             kind, payload = real(name, arguments, call, list_tools, token)
             if kind == "answer" and payload.get("status") == "already_claimed":
-                payload = {**payload, "status": "claimed", "request_id": arguments["request_id"], "claim_id": "x"}
+                payload = {**payload, "status": "claimed", "request_id": arguments["request_id"], "claim_id": CLAIM_ID}
             return kind, payload
         return mock.patch.object(oc, "ask", ask)
 

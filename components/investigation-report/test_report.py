@@ -36,7 +36,7 @@ REPORT = os.path.join(HERE, "report.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 123
+MIN_CASES = 131
 
 # Lite's submit_investigation_report: the arguments this step sends, the verdicts and the limits
 # (PerformanceMonitor.Common/Investigations/InvestigationToolCore.cs).
@@ -492,6 +492,18 @@ class DollarName:
         return self.match(text)
 
 
+def raw_pair_text(field, value):
+    """pair_text as the first version wrote it: a text value as it is, with no quotes."""
+    return f"{field}={json.dumps(value) if not isinstance(value, str) else value}"
+
+
+def list_servers_needs_a_server_name(call, run):
+    """call_is_for_run as the first version read it: a list_servers call counts only with a server_name."""
+    if call["tool"] == "list_servers" and not call.get("input"):
+        return False
+    return REAL["call_is_for_run"](call, run)
+
+
 def called_evidence_with_arguments(tool_data):
     """called_evidence with the input of the first call of each tool."""
     entries = REAL["called_evidence"](tool_data)
@@ -732,6 +744,12 @@ DEFECTS = [
     ("a proposed_fix is added to the summary", "read_result", read_result_with_the_fix),
     ("a step that cannot read its input lets the report through", "failure_document", fail_open),
     ("a nest deeper than the limit is read", "nested_deeper_than", lambda value, limit: False),
+    ("an input that the answer repeats is data for a cited value", "answer_of", lambda call: call.get("result")),
+    ("a GUID may end in a newline", "GUID", DollarName(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")),
+    ("a cited text is written with no quotes", "pair_text", raw_pair_text),
+    ("a cited text may hold a control character", "has_control_character", lambda value: False),
+    ("a list_servers call with no arguments is not data", "call_is_for_run", list_servers_needs_a_server_name),
+    ("a summary may hold any control character", "summary_has_stray_control", lambda agent: False),
 ]
 
 
@@ -812,8 +830,8 @@ class CaseTests(unittest.TestCase):
 
 
 class PlantedDefectTests(unittest.TestCase):
-    def test_there_are_ninety_eight_planted_defects(self):
-        self.assertEqual(len(DEFECTS), 98)
+    def test_there_are_one_hundred_and_four_planted_defects(self):
+        self.assertEqual(len(DEFECTS), 104)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.

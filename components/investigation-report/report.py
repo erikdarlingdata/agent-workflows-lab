@@ -17,6 +17,13 @@ import json
 import math
 import re
 import sys
+import unicodedata
+from pathlib import Path
+
+# The echo rule is the one of the number check: it is imported, so the two cannot drift apart. The step reads only this one
+# function of engines/morning-check/check_input.py.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engines" / "morning-check"))
+from check_input import without_echoed_inputs  # noqa: E402
 
 STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
 INVESTIGATION_STATUS_WORDS = ("ok", "unavailable", "not_collected", "precondition", "error")
@@ -78,7 +85,7 @@ AS_OF_SHAPE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-9]
 # components/investigation-request/request.py).
 WINDOW_HOURS = 1
 
-GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 # Text of the agent goes into a fixed text only in these shapes, and only when it is also the name of a tool in tool_data
 # or a key of that tool's answer: a bare tool name, a field name, a number as the number check wrote it. Each is matched
 # whole with fullmatch: "$" would let one trailing newline through.
@@ -162,7 +169,7 @@ def read_claim(doc, problems):
         problems.append(f"claim.status is {shown(claim.get('status'))}, expected 'claimed'")
     for field in ("request_id", "claim_id"):
         value = claim.get(field)
-        if not isinstance(value, str) or not GUID.match(value):
+        if not isinstance(value, str) or not GUID.fullmatch(value):
             problems.append(f"claim.{field} is not a GUID: {shown(value)}")
     return claim
 
@@ -311,9 +318,16 @@ def agent_verdict(agent):
     return agent["verdict"] if agent["verdict"] in VERDICTS else None
 
 
+def summary_has_stray_control(agent):
+    """The summary holds a control character other than a line feed, a carriage return or a tab. The summary goes to Lite as
+    written, so such a character (an escape, a bell, a null, DEL) would reach every reader of the report."""
+    return any(unicodedata.category(c) == "Cc" and c not in "\n\r\t" for c in agent["summary"])
+
+
 def write_up_fits(agent):
-    """The summary has text, and is short enough for Lite, which refuses a long one and never cuts it."""
-    return 0 < utf16_len(agent["summary"].strip()) <= MAX_SUMMARY_CHARS
+    """The summary has text, is short enough for Lite, which refuses a long one and never cuts it, and holds no control
+    character but a line break or a tab."""
+    return 0 < utf16_len(agent["summary"].strip()) <= MAX_SUMMARY_CHARS and not summary_has_stray_control(agent)
 
 
 def scalar_leaves(value):
@@ -357,9 +371,16 @@ def answer_pairs(value):
             stack.extend(value)
 
 
+def answer_of(call):
+    """The answer of a call without the top-level keys that repeat an input of the call. Lite answers a read with the window
+    that it was asked for, so a `hours_back` or `server_name` that the agent chose comes back in the answer: it is the agent's
+    own text, not something Lite measured, so a cited value that only an echo holds is not in the answer."""
+    return without_echoed_inputs(call.get("result"), call.get("input"))
+
+
 def field_in_calls(field, calls):
     """The field is a key, at any depth, of the answer of one of the calls."""
-    return any(key == field for call in calls for key, _ in answer_pairs(call.get("result")))
+    return any(key == field for call in calls for key, _ in answer_pairs(answer_of(call)))
 
 
 def pair_in_calls(field, value, calls):
@@ -376,7 +397,7 @@ def pair_in_calls(field, value, calls):
             return any(leaf_key(item) == wanted for item in child)
         return leaf_key(child) == wanted
 
-    return any(key == field and holds(child) for call in calls for key, child in answer_pairs(call.get("result")))
+    return any(key == field and holds(child) for call in calls for key, child in answer_pairs(answer_of(call)))
 
 
 def argument_value_ok(value):
@@ -406,9 +427,16 @@ def tool_arguments(call):
     return allowed_arguments(call.get("input", {}))
 
 
+def has_control_character(value):
+    """The text holds a control character (category Cc: a line feed, an escape, DEL, a C1 control). Such a character goes to
+    Lite as written, and a person reads the evidence as plain text."""
+    return isinstance(value, str) and any(unicodedata.category(c) == "Cc" for c in value)
+
+
 def pair_text(field, value):
-    text = json.dumps(value) if not isinstance(value, str) else value
-    return f"{field}={text}"
+    """field=value, with a text value written as JSON text, quotes and escapes included, so that a name which holds a comma
+    and an equals sign reads as one value, never as a further field=value pair."""
+    return f"{field}={json.dumps(value, ensure_ascii=False)}"
 
 
 def key_numbers_text(pairs):
@@ -483,6 +511,9 @@ def call_is_for_run(call, run):
         return False
     servers, end, hours = run
     given = call.get("input", {})
+    if call["tool"] == "list_servers" and not given:
+        # The prompt tells the agent to call list_servers with no arguments: it lists every server, so it has no server to name.
+        return True
     name = given.get("server_name")
     if not isinstance(name, str) or name.strip().casefold() not in servers:
         return False
@@ -529,6 +560,9 @@ def cited_evidence(agent, tool_data, claim):
             continue
         held = {}
         for field, value in pairs[tool]:
+            if has_control_character(value):
+                missing.append(f"a value of {field_label(field, calls)} from {tool_label(tool, known)} has a control character, so it is not cited")
+                continue
             index = next((i for i, call in enumerate(calls) if pair_in_calls(field, value, [call])), None)
             if index is None:
                 missing.append(f"a value of {field_label(field, calls)} from {tool_label(tool, known)} is not in its answers: {value_label(value)}")
@@ -779,6 +813,9 @@ def evaluate(doc):
         elif not agent["evidence"]:
             reasons.append("the write-up cites no evidence")
             texts.append("The write-up cites no evidence.")
+        elif summary_has_stray_control(agent):
+            reasons.append("the summary holds a control character")
+            texts.append("The write-up holds a control character.")
         elif not write_up_fits(agent):
             reasons.append(f"the summary is empty or longer than the {MAX_SUMMARY_CHARS} characters that Lite accepts")
             texts.append(f"The write-up is empty or longer than the {MAX_SUMMARY_CHARS} characters that Lite accepts.")
