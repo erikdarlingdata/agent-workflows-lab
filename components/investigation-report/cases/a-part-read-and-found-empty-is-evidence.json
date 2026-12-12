@@ -89,7 +89,7 @@
     "evidence": [
       [
         "get_deadlocks",
-        "status=empty",
+        "status=\"empty\"",
         "verified"
       ]
     ],
