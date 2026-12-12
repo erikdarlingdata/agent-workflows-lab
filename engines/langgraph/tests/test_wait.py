@@ -240,6 +240,20 @@ def start_listener(d, port, thread, base, lport):
     return p
 
 
+LISTENER_TAIL = 200  # characters: how much of a listener's stdout and of its stderr a FLAG line shows
+
+
+def listener_tail(d, thread):
+    """The tail of the stdout and of the stderr of a listener started by start_listener, for a FLAG line. A listener that
+    stops before it binds says why in one `stopped` line on stdout, so a line that shows only the stderr names no cause."""
+    def tail(suffix):
+        try:
+            return (d / f"listen-{thread}.{suffix}").read_text(encoding="utf-8", errors="replace")[-LISTENER_TAIL:]
+        except OSError as e:
+            return f"unread: {type(e).__name__}"
+    return f"listener_out={tail('out')!r} listener_err={tail('err')!r}"
+
+
 def listen_logs_closed(d, port, base, results):
     """listen-logs-closed: start_listener leaves no log open when Popen raises, when the listener exits at once and
     when the open of the second log raises. A stand-in Popen takes the place of the listener, and this file's `open`
@@ -1035,7 +1049,7 @@ def token_night(d, port, thread, used, listeners, posts):
     printed = (d / f"listen-{thread}.out").read_text() + (d / f"listen-{thread}.err").read_text()
     shown = any(v in printed or v.split(".")[2] in printed for v in tokens.values())
     return {"rc": rc, "next": st.get("next"), "seen": seen, "exit": rc_l, "end": fin.get("next"), "shown": shown,
-            "err": err[-120:]}
+            "err": err[-120:], "listener": listener_tail(d, thread)}
 
 
 def token_flag(results, name, night, want):
@@ -1046,7 +1060,7 @@ def token_flag(results, name, night, want):
           and night["end"] == [] and not night["shown"])
     results[name] = ok
     print(f"FLAG {name} {'PASS' if ok else 'FAIL'}: rc={night['rc']} next={night['next']} exit={night['exit']} "
-          f"end={night['end']} token_printed={night['shown']} err={night['err']!r}")
+          f"end={night['end']} token_printed={night['shown']} err={night['err']!r} {night['listener']}")
     for s in night["seen"]:
         print(f"  {name} post: status={s['status']} steps={s['steps']} resume={s['resume']} reason={s['reason']!r} "
               f"decide_token={s['decide_token']} approved={s['approved']}")
@@ -1108,7 +1122,8 @@ def held_answer(d, proxy, thread, release, *args):
 
 def listener_end(d, thread):
     """next (the listener's last line) and ran_out (the night's checkpoint), for a flag line only."""
-    return f"next={last_json(d / f'listen-{thread}.out').get('next')} ran_out={stored_ran_out(d, thread)}"
+    return (f"next={last_json(d / f'listen-{thread}.out').get('next')} ran_out={stored_ran_out(d, thread)} "
+            f"{listener_tail(d, thread)}")
 
 
 def main():
@@ -1216,20 +1231,27 @@ def main():
 
         answers_a = threading.Thread(target=wait_end_answers, daemon=True)
         answers_a.start()
-        rc_b, st_b, err_b = graph(d, port, "listenend", "run", "--resume-url", base)
+        # Each listener night (listen-end here, listen at step 6) binds a port picked just before its run: nothing holds a
+        # free_port() pick, so an early pick can be taken by an outgoing connection before a listener far down the file binds it.
+        used = {port, lport, small_port}
+        lport_b = t.free_port()
+        while lport_b in used:
+            lport_b = t.free_port()
+        used.add(lport_b)
+        base_b = f"http://127.0.0.1:{lport_b}/langgraph/morning-check/resume"
+        rc_b, st_b, err_b = graph(d, port, "listenend", "run", "--resume-url", base_b)
         end_b = built(d, "listenend").get("wait_until")
 
         # 2. listen-end: the listener, then one refused POST before the end. 403, only check-resume, the listener goes on.
         # It calls the runner through the check proxy, which times its wake (listenend is not in PLAN: no answer changes).
         path_b = f"/langgraph/morning-check/resume/listenend"
-        lis_b = start_listener(d, pport, "listenend", base, lport)
+        lis_b = start_listener(d, pport, "listenend", base_b, lport_b)
         listeners.append(lis_b)
         n = len(t.calls(d))
-        refused_b = signer_post(lport, path_b, token_of(t.approve(d, "listenend", name="listenend-unsigned", signed=False)))
+        refused_b = signer_post(lport_b, path_b, token_of(t.approve(d, "listenend", name="listenend-unsigned", signed=False)))
         new_b = of(t.calls(d)[n:], "listenend")
         refused_ok = refused_b == 403 and t.steps_of(new_b) == [CHECK] and lis_b.poll() is None
         m_b = len(of(t.calls(d), "listenend"))
-        # Two listeners cannot share the port: the listen night waits for this one to end (step 4).
 
         # Five more short nights, each with its own listener on the proxy: a call refused for precondition and then the
         # wake (precall), the same with the wake's check precondition too (prewake), and the wake alone (nocall).
@@ -1241,7 +1263,6 @@ def main():
         # history answers precondition and names the newest run, nocall's when nocall runs before them; `of` reads only
         # the run key fields, so that message is no call of nocall (of-own-key). Each night's POSTs follow its own listener.
         short = {}
-        used = {port, lport, small_port}
         size_proxy.cut_nights = set(CUT_NIGHTS)
         for thread in ("precall", "prewake", "emptycall", "dropcall", "sizecall", "cutcall", "nocall"):
             sport = t.free_port()
@@ -1306,8 +1327,7 @@ def main():
         results["listen-end"] = refused_ok and rc_lb == 0 and good_b and fin_b.get("next") == [] and early_b
         status, clock = judge(log, results, unjudged, "listen-end", wake_gap(proxy, "listenend"))
         print(f"FLAG listen-end {status}: {clock} refused={refused_b} keeps_listening={refused_ok} "
-              f"exit={rc_lb} {listener_end(d, 'listenend')} {why_b} {when_b} "
-              f"err={(d / 'listen-listenend.err').read_text()[-160:]!r}")
+              f"exit={rc_lb} {listener_end(d, 'listenend')} {why_b} {when_b}")
 
         # 5. wait-end: after the end, a refused token goes to decide as no token. The engine read the end EXPIRED_LAG
         # seconds after it (the proxy held the check's answer until the wall clock read then; hold-clock-step: a step
@@ -1448,21 +1468,26 @@ def main():
         authorization_case(results)
 
         # 6. listen: the probes, a refused answer, then the signed one, through the listener of a normal wait.
-        rc_c, st_c, err_c = graph(d, port, "listen", "run", "--resume-url", base)
+        lport_c = t.free_port()
+        while lport_c in used:
+            lport_c = t.free_port()
+        used.add(lport_c)
+        base_c = f"http://127.0.0.1:{lport_c}/langgraph/morning-check/resume"
+        rc_c, st_c, err_c = graph(d, port, "listen", "run", "--resume-url", base_c)
         path_c = "/langgraph/morning-check/resume/listen"
-        lis_c = start_listener(d, port, "listen", base, lport)
+        lis_c = start_listener(d, port, "listen", base_c, lport_c)
         listeners.append(lis_c)
-        loopback = bound_loopback_only(lport)
+        loopback = bound_loopback_only(lport_c)
         n = len(t.calls(d))
         signed = token_of(t.approve(d, "listen"))
         probes = {
-            "get": send(lport, path_c, method="GET"),
-            "other-path": signer_post(lport, path_c + "x", signed),
-            "parent-path": signer_post(lport, "/langgraph/morning-check/resume", signed),
-            "query": signer_post(lport, path_c + "?a=1", signed),
-            "over-cap": send(lport, path_c, body=b"x" * 70000, headers={"Content-Length": "70000"}),
-            "no-length": send(lport, path_c, headers={"Authorization": "Bearer " + signed}),
-            "two-auth": send(lport, path_c, body=b"{}", headers={"Authorization": "Bearer " + signed,
+            "get": send(lport_c, path_c, method="GET"),
+            "other-path": signer_post(lport_c, path_c + "x", signed),
+            "parent-path": signer_post(lport_c, "/langgraph/morning-check/resume", signed),
+            "query": signer_post(lport_c, path_c + "?a=1", signed),
+            "over-cap": send(lport_c, path_c, body=b"x" * 70000, headers={"Content-Length": "70000"}),
+            "no-length": send(lport_c, path_c, headers={"Authorization": "Bearer " + signed}),
+            "two-auth": send(lport_c, path_c, body=b"{}", headers={"Authorization": "Bearer " + signed,
                                                                   "Content-Length": "2"}, twice="Bearer x"),
         }
         probe_steps = t.steps_of(t.calls(d)[n:])
@@ -1471,11 +1496,11 @@ def main():
                 "query": 404}
         probes_ok = probe_steps == [] and lis_c.poll() is None and probes == want
         n = len(t.calls(d))
-        refused_c = signer_post(lport, path_c, token_of(t.approve(d, "listen", name="listen-unsigned", signed=False)))
+        refused_c = signer_post(lport_c, path_c, token_of(t.approve(d, "listen", name="listen-unsigned", signed=False)))
         after_refused = t.steps_of(t.calls(d)[n:])
         alive = lis_c.poll() is None
         n = len(t.calls(d))
-        good_c = signer_post(lport, path_c, signed)
+        good_c = signer_post(lport_c, path_c, signed)
         try:
             rc_lc = lis_c.wait(timeout=60)
         except subprocess.TimeoutExpired:
@@ -1495,10 +1520,10 @@ def main():
         no_token = signed not in printed and signed.split(".")[2] not in printed
         results["listen"] = (rc_c == 0 and probes_ok and refused_c == 403 and after_refused == [CHECK] and alive and ended
                              and no_token and loopback is not False)
-        print(f"FLAG listen {'PASS' if results['listen'] else 'FAIL'}: probes={probes} probe_steps={probe_steps} "
+        print(f"FLAG listen {'PASS' if results['listen'] else 'FAIL'}: run_rc={rc_c} probes={probes} probe_steps={probe_steps} "
               f"refused={refused_c} steps={after_refused} kept_listening={alive} signed={good_c} exit={rc_lc} "
               f"steps={t.steps_of(after_signed)} next={fin_c.get('next')} token_printed={not no_token} "
-              f"loopback_only={loopback} err={(err_c + (d / 'listen-listen.err').read_text())[-160:]!r}")
+              f"loopback_only={loopback} err={err_c[-160:]!r} {listener_tail(d, 'listen')}")
     finally:
         log.stop.set()
         for p in listeners:
