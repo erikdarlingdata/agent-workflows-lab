@@ -29,9 +29,9 @@ report in the folder that is earlier than this run's. A run reads `window_hours`
 `as_of` is before the start of this run's window, the hours between the two were read by no run, and the report names them as
 `unread` {from, to, minutes} (the gap in whole minutes, rounded up; null when there is no gap, or no earlier report: a first run has nothing to compare with). The report
 only names the hours: the window is not widened and nothing reads them later. The hours also start at the change time of a set that an
-earlier run left read_failed (its item in `sets` then carries `change_time`) when no run can read that set any more: the set is older than
-this run's window and was inside the window of the latest earlier run, so a run past the end of the ready band by more than the window
-still ends the set with the gap line, whatever the gap. The first run that cannot find the set names it, and no later run does.
+earlier run left read_failed or too_recent (its item in `sets` then carries `change_time`) when no run can read that set any more: the set
+is older than this run's window and was inside the window of the latest earlier run, so a run past the end of the ready band by more
+than the window still ends the set with the gap line, whatever the gap (a too_recent set is lost by a gap of 36 to 48 hours). The first run that cannot find the set names it, and no later run does.
 
 The report is reports/change-review-runs/<run_key>.md and .json (the run key written as %XX for any other character). Both are written
 under temporary names and moved with os.replace, so a crash leaves no half file under the final name. A run that is written again with
@@ -57,8 +57,9 @@ import mc_common as mc
 
 ITEM_FIELDS = {"servers": ("server", "outcome"), "sets": ("server", "change_key", "state", "outcome"),
                "skipped": ("server", "source", "change_time", "reason")}
-# A set that stopped with read_failed also says its change_time: a later run past the 48 hours of its read cannot find the set, and
-# the report of that run names the hours (unread_hours). The other sets do not carry it.
+# A set that stopped with read_failed, or that waits as too_recent, also says its change_time: a later run past the 48 hours of its
+# read cannot find the set, and the report of that run names the hours (unread_hours). The other sets do not carry it.
+LOST_WORDS = ("read_failed", "too_recent")
 OPTIONAL_FIELDS = {"sets": ("change_time",)}
 OLD_FORM = ("run_key", "as_of", "outcome", "servers", "sets", "skipped")
 PLAN_FORM = ("run_key", "as_of", "plan", "sets")
@@ -159,17 +160,18 @@ def unread_hours(folder, own_file, as_of, window_hours):
 
 
 def lost_changes(earlier, latest, start, window_hours):
-    """The change times of sets that no run can read any more and that no run finished: the set's latest report says read_failed, and
+    """The change times of sets that no run can read any more and that no run finished: the set's latest report says read_failed or
+    too_recent (a set that waits for a later run, 36 to 48 hours of gap is enough to lose it), and
     its change time is before this run's window start but not before the start of the window of the latest earlier run. Such a set was
     read by the latest earlier run (or an older one) and is outside this run's read, so this is the first run that cannot find it:
     every later run has a latest earlier run past the set's window, and names nothing for it again. The gap line (a run that was missed
     for more than the window) starts at the latest report's own end and misses these, because the failing set is older than that."""
-    left = {}  # change_key -> change time text of the latest report that has the set, or None when the set is not read_failed
+    left = {}  # change_key -> change time text of the latest report that has the set, or None when the set is neither read_failed nor too_recent
     for _, report in earlier:
         sets = report.get("sets") if isinstance(report, dict) else None
         for item in sets if isinstance(sets, list) else ():
             if isinstance(item, dict) and isinstance(item.get("change_key"), str):
-                left[item["change_key"]] = item.get("change_time") if item.get("outcome") == "read_failed" else None
+                left[item["change_key"]] = item.get("change_time") if item.get("outcome") in LOST_WORDS else None
     found = []
     for text in left.values():
         try:

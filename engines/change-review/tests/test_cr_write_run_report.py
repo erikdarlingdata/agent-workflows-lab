@@ -96,9 +96,10 @@ class TheRunReport(unittest.TestCase):
                 self.assertIn(f"- No run read {minutes} minute{'' if minutes == 1 else 's'}, from {earlier} to 2026-03-08T12:00:00Z", text)
 
     def left(self, as_of, change_time, outcome="read_failed", key=cc.KEY, name="n8n%3Aold"):
-        """An earlier report that lists one set with this outcome (the change_time is in it only for read_failed, as the plan form writes it)."""
-        item = {"server": "lab-f", "change_key": key, "state": "ready", "outcome": outcome}
-        if outcome == "read_failed":
+        """An earlier report that lists one set with this outcome (the change_time is in it only for read_failed and too_recent, as the plan
+        form writes it)."""
+        item = {"server": "lab-f", "change_key": key, "state": "too_recent" if outcome == "too_recent" else "ready", "outcome": outcome}
+        if outcome in ("read_failed", "too_recent"):
             item["change_time"] = change_time
         return name, {"run_key": name, "as_of": as_of, "outcome": None, "servers": [], "sets": [item], "skipped": []}
 
@@ -138,6 +139,23 @@ class TheRunReport(unittest.TestCase):
         found, _ = self.unread_after(self.left("2026-03-08T10:00:00Z", "2026-03-06T11:00:00Z"),
                                      ("b", {"as_of": "2026-03-08T12:00:30Z", "sets": []}))
         self.assertIsNone(found)
+
+    def test_a_too_recent_set_is_named_once_when_the_next_run_comes_after_it_left_the_read_and_not_when_the_run_can_still_read_it(self):
+        # The last run listed the set 10 hours old (too_recent: under 12 hours 15 minutes). The next run, 40 hours later, reads 48 hours back,
+        # so the set (50 hours old) is outside the read and no other line names it. At 5 hours old the set is inside the read: not named.
+        last = "2026-03-08T20:00:00Z"
+        found, text = self.unread_after(self.left(last, "2026-03-08T10:00:00Z", outcome="too_recent"))
+        self.assertEqual(found, {"from": "2026-03-08T10:00:00Z", "to": "2026-03-08T12:00:00Z", "minutes": 120})
+        self.assertIn("- No run read 120 minutes, from 2026-03-08T10:00:00Z to 2026-03-08T12:00:00Z", text)
+        found, _ = self.unread_after(self.left(last, "2026-03-08T15:00:00Z", outcome="too_recent"))
+        self.assertIsNone(found, "the set is inside the read of this run")
+        # A later report that finished the set, or an earlier run that named it, leaves nothing to name.
+        found, _ = self.unread_after(self.left(last, "2026-03-08T10:00:00Z", outcome="too_recent"),
+                                     self.left("2026-03-08T21:00:00Z", None, outcome="noted", name="b"))
+        self.assertIsNone(found, "a later report says the set was noted")
+        found, _ = self.unread_after(self.left("2026-03-06T20:00:00Z", "2026-03-06T10:00:00Z", outcome="too_recent"),
+                                     ("b", {"as_of": "2026-03-08T12:00:30Z", "sets": []}))
+        self.assertIsNone(found, "an earlier run past the end of the set's read has already named it")
 
     def test_a_run_between_that_reported_no_sets_does_not_hide_the_set_the_run_before_left(self):
         # The reads of Lite failed in the run after, so its report has no sets and ends inside this run's window.
@@ -232,7 +250,8 @@ PLAN_OUT = {"status": "ok", "lite_status": None, "continue": True, "outcome": No
             "sets": [{"server": "lab-f", "set": READY_SET}, {"server": "lab-g", "set": {"change_key": KEY_B, "state": "cannot_place"}}],
             "servers": [{"server": "lab-f", "outcome": "reviewed"}, {"server": "lab-g", "outcome": "reviewed"},
                         {"server": "lab-h", "outcome": "no_change"}],
-            "skipped": DOC["skipped"], "too_recent": [{"server": "lab-f", "change_key": KEY_C, "state": "too_recent", "outcome": "too_recent"}],
+            "skipped": DOC["skipped"], "too_recent": [{"server": "lab-f", "change_key": KEY_C, "state": "too_recent", "outcome": "too_recent",
+                            "change_time": "2026-03-10T02:00:00Z"}],
             "outcomes": ["no_change"], "list_outcome": None, "reasons": []}
 GO = {"status": "ok", "continue": True, "outcome": None, "decision": "go", "attempts": 1}
 NOTED = {"status": "ok", "continue": True, "outcome": "noted"}
