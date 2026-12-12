@@ -421,5 +421,41 @@
                "contains": ["```\nWhy: Waits of <img src=x onerror=y> rose.\n```",
                             "````\nSee [the report](http://example.invalid/a) and ![i](http://example.invalid/i.png) <b>bold</b>\n```\n# a heading\n```\n````",
                             "```\nProposed fix (for a person, not run): Open [this](http://example.invalid/f) first.\n```"]}
+  },
+  "a-nul-and-a-bidi-mark-in-the-server-name-are-blanked-and-a-long-name-is-cut": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"server": "lab-f\u0000\u202eAB012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789", "verdict.page.server": "lab-f\u0000\u202eAB012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"},
+    "expect": {"status": "ok", "kept": true,
+               "line_starts": {"0": "# Change review: `lab-f AB01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901`, server_config at 2026-03-10T03:00:00Z", "2": "Verdict: regression"},
+               "absent": ["\u0000", "\u202e", "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012"]}
+  },
+  "a-server-name-that-starts-and-ends-in-a-backtick-is-padded-in-its-span": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"server": "`lab-f`", "verdict.page.server": "`lab-f`"},
+    "expect": {"status": "ok", "kept": true,
+               "line_starts": {"0": "# Change review: `` `lab-f` ``, server_config at 2026-03-10T03:00:00Z", "2": "Verdict: regression"}}
+  },
+  "text-in-the-change-metric-and-not-judged-blocks-is-shown-as-text": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"set.rows": [{"configuration_name": "a```b ![i](http://example.invalid/i.png)", "old_value_in_use": 50, "new_value_in_use": 5, "requires_restart": "No", "previous_capture_time": "2026-03-10T02:00:00Z"}],
+             "verdict.per_metric.0.name": "m````n [m](http://example.invalid/m)",
+             "verdict.listed.not_judged": ["x`````y <b>n</b>"]},
+    "expect": {"status": "ok", "kept": true,
+               "contains": ["````\nKey: 1111111111111111111111111111111111111111111111111111111111111111\n",
+                            "`````\n- m````n [m](http://example.invalid/m): regression.",
+                            "``````\nNot judged: x`````y <b>n</b>.\n``````\n"]}
+  },
+  "a-ready-set-of-another-source-is-not-judged-and-needs-no-gates": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"investigation": null, "number_check": null, "gates": null, "set.source": "database_config",
+             "set.rows": [{"database_name": "lab_db", "setting_name": "recovery_model", "old_value": "FULL", "new_value": "SIMPLE"}],
+             "verdict": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "not_placed",
+                         "reasons": ["The change was not checked: its source is database_config. Only server_config changes are judged."],
+                         "per_metric": [], "restart": {"flag": false, "flagged_settings": [], "start_in_window": false, "server_start": null},
+                         "listed": {"watch": [], "improvement": [], "not_judged": []},
+                         "page": {"server": "lab-f", "as_of": "2026-03-10T16:00:00Z", "change_key": "1111111111111111111111111111111111111111111111111111111111111111", "gates": null}}},
+    "expect": {"status": "ok", "kept": false, "line_starts": {"2": "Verdict: could not check"},
+               "contains": ["Why: The change was not checked: its source is database_config.", "Gates: not run for this set."],
+               "absent": ["start time was not read", "Gate baseline"]}
   }
 }

@@ -447,6 +447,13 @@ def failure(status, reasons):
             "restart": None, "listed": None, "finding": None, "check_finding": None, "page": None}
 
 
+def reads_needed(change):
+    """True for a ready set of server_config: the gates, the samples, the results and the start time are required for it. A ready set of
+    another source is not judged (rule not_placed), so it needs none of them: the host skips the reads for it (change-review-ready), and
+    one that gives them anyway is still read."""
+    return bool(change) and change["state"] == "ready" and change["source"] == "server_config"
+
+
 def evaluate(document):
     if not isinstance(document, dict):
         return failure("precondition", ["the input is not an object"])
@@ -457,7 +464,7 @@ def evaluate(document):
         problems.append("server is not text")
     as_of = parse_utc(document.get("as_of"), "as_of", problems)
     change = read_set(document.get("set"), problems)
-    ready = bool(change) and change["state"] == "ready"
+    ready = reads_needed(change)
     gates = read_gates(document.get("gates"), problems) if ready or document.get("gates") is not None else None
     if ready and document.get("gates") is None:
         problems.append("gates is required for a ready set")

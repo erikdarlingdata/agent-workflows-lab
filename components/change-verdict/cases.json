@@ -236,6 +236,13 @@
     "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "not_placed", "finding": null,
                "reasons_mention": ["its source is database_config", "Only server_config changes are judged. Database settings and trace flags are not, until PerformanceMonitor adds previous_capture_time to trace flag rows and captures database settings on a schedule."]}
   },
+  "a-database-change-that-is-ready-needs-no-gates-samples-or-start-time": {
+    "base": "regression-in-both-windows",
+    "edit": {"set.source": "database_config", "set.rows": [{"database_name": "lab_db", "setting_name": "is_read_committed_snapshot_on", "previous_capture_time": "2026-03-10T02:00:00Z"}],
+             "gates": {"$delete": true}, "samples": {"$delete": true}, "results": {"$delete": true}, "server_start": {"$delete": true}},
+    "expect": {"status": "ok", "continue": false, "verdict": "could not check", "rule": "not_placed", "finding": null,
+               "reasons_mention": ["its source is database_config"]}
+  },
   "a-trace-flag-change-is-not-judged": {
     "base": "regression-in-both-windows",
     "edit": {"set.source": "trace_flags", "set.rows": [{"trace_flag": 1117}]},

@@ -51,6 +51,7 @@ from urllib.parse import quote
 
 import cr_common as cr
 import mc_common as mc
+from write_report import code
 
 ITEM_FIELDS = {"servers": ("server", "outcome"), "sets": ("server", "change_key", "state", "outcome"),
                "skipped": ("server", "source", "change_time", "reason")}
@@ -141,19 +142,28 @@ def unread_hours(folder, own_file, as_of, window_hours):
     return {"from": mc.iso_z(latest), "to": mc.iso_z(start), "minutes": math.ceil((start - latest).total_seconds() / 60)}
 
 
+def quoted(text):
+    """The text as the morning report's code() shows it: mc.shown writes each control or format character as an escape, and the code span
+    keeps the text on one line, whole escapes at the cut (400 characters)."""
+    return code(mc.shown(text), whole_escapes=True)
+
+
 def markdown(run_key, as_of, outcome, items, unread=None):
-    lines = [f"# Change review run {mc.shown(run_key)}", "", f"- Window ends: {mc.shown(as_of)}",
-             f"- Stopped before any set: {mc.shown(outcome) if outcome else 'no'}"]
+    # Every text from the plan or the sets (a server name, a state, a reason) is in a code span of the morning report's code(): one line,
+    # so a line feed cannot start a heading or a list item, and Markdown, a link or an image in it shows as text. The fenced() block
+    # of that report is for lines of prose, and each value here is one word or one name in a list item.
+    lines = [f"# Change review run {quoted(run_key)}", "", f"- Window ends: {quoted(as_of)}",
+             f"- Stopped before any set: {quoted(outcome) if outcome else 'no'}"]
     if unread:
         lines.append(f"- No run read {unread['minutes']} minutes, from {unread['from']} to {unread['to']}")
     lines += ["", "## Servers", ""]
-    lines += [f"- {mc.shown(s['server'])}: {mc.shown(s['outcome'])}" for s in items["servers"]] or ["- none"]
+    lines += [f"- {quoted(s['server'])}: {quoted(s['outcome'])}" for s in items["servers"]] or ["- none"]
     lines += ["", "## Sets", ""]
-    lines += [f"- {mc.shown(s['server'])} {mc.shown(s['change_key'])} ({mc.shown(s['state'])}): {mc.shown(s['outcome'])}"
-              for s in items["sets"]] or ["- none"]
+    lines += [f"- {quoted(s['server'])} {quoted(s['change_key'])} ({quoted(s['state'])}): "
+              f"{quoted(s['outcome'])}" for s in items["sets"]] or ["- none"]
     lines += ["", "## Skipped (no note)", ""]
-    lines += [f"- {mc.shown(s['server'])} {mc.shown(s['source'])} {mc.shown(s['change_time'])}: {mc.shown(s['reason'])}"
-              for s in items["skipped"]] or ["- none"]
+    lines += [f"- {quoted(s['server'])} {quoted(s['source'])} {quoted(s['change_time'])}: "
+              f"{quoted(s['reason'])}" for s in items["skipped"]] or ["- none"]
     return "\n".join(lines) + "\n"
 
 

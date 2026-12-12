@@ -28,6 +28,15 @@ class TheReadyStep(unittest.TestCase):
             with self.subTest(state=state):
                 self.assertEqual(ready({"set": {"change_key": cc.KEY, "state": state}}), ("ok", False, "not_ready"))
 
+    def test_a_ready_set_of_another_source_is_not_ready(self):
+        """Only server_config changes are judged: a ready database_config or trace_flags set must not run the sample reads and the gates
+        that change-verdict would then answer with 'not checked'."""
+        for source in ("database_config", "trace_flags"):
+            with self.subTest(source=source):
+                self.assertEqual(ready({"set": {"change_key": cc.KEY, "state": "ready", "source": source, "windows": cc.WINDOWS}}),
+                                 ("ok", False, "not_ready"))
+        self.assertEqual(ready({"set": {"change_key": cc.KEY, "state": "ready", "source": "server_config", "windows": cc.WINDOWS}}), ("ok", True, None))
+
     def test_an_input_that_is_not_valid_is_bad_input(self):
         for doc in ({}, {"set": None}, {"set": []}, {"set": {}}, {"set": {"state": 1}}, {"set": {"state": ""}}, {"set": {"state": "ready"}, "x": 1}):
             with self.subTest(doc=str(doc)):
@@ -49,6 +58,9 @@ class Plants(unittest.TestCase):
             ("the state is read without its case", mock.patch.object(cr_ready, "run", lambda doc, config: real(
                 {**doc, "set": {**doc["set"], "state": doc["set"]["state"].strip().lower()}} if isinstance(doc.get("set"), dict)
                 and isinstance(doc["set"].get("state"), str) else doc, config)), "test_any_other_state_is_not_ready"),
+            ("a ready set of any source goes on", mock.patch.object(cr_ready, "run", lambda doc, config: real(
+                {**doc, "set": {**doc["set"], "source": "server_config"}} if isinstance(doc.get("set"), dict) else doc, config)),
+             "test_a_ready_set_of_another_source_is_not_ready"),
         ]
         for description, patch, method in plants:
             with self.subTest(plant=description):

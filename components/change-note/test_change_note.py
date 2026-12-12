@@ -17,9 +17,11 @@ import copy
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 from unittest import mock
 
@@ -33,7 +35,7 @@ SCRIPT = os.path.join(HERE, "change_note.py")
 CASES_PATH = os.path.join(HERE, "cases.json")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 59
+CASE_COUNT = 63
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -154,7 +156,7 @@ def all_problems():
 # Planted defects. Each replaces one rule of change_note.py, and names the case that must catch it.
 
 REAL = {name: getattr(change_note, name) for name in ("explanation", "metric_line", "gate_lines", "restart_lines", "not_judged_lines", "previous_captures",
-                                                      "listed_lines", "number_check_passed", "same_gates", "fmt", "has_summary", "utc_text")}
+                                                      "listed_lines", "number_check_passed", "same_gates", "fmt", "has_summary", "utc_text", "fenced")}
 
 
 def verdict_from_the_agent(verdict, agent):
@@ -204,8 +206,49 @@ def improvement_not_listed(verdict):
     return REAL["listed_lines"](dict(verdict, listed=dict(verdict["listed"], improvement=[])))
 
 
-def only_ready_is_gated_off(state):
+def only_ready_is_gated_off(change):
     return False
+
+
+def gates_for_any_ready_set(change):
+    return change["state"] == "ready"
+
+
+def restart_lines_for_any_ready_set(change, verdict):
+    if change["state"] != "ready":
+        return []
+    restart = verdict["restart"]
+    return [change_note.NO_START] if restart.get("server_start") is None and not restart.get("start_in_window") else []
+
+
+def code_keeps_controls(text):
+    """A code span that does not blank the control and format characters (a NUL, a bidi override)."""
+    return _span(" ".join(str(text).split())[:change_note.MAX_CODE] or "(empty)")
+
+
+def code_not_cut(text):
+    """A code span that blanks the control characters and does not cut the text."""
+    blanked = "".join(" " if unicodedata.category(c) in ("Cc", "Cf") else c for c in str(text))
+    return _span(" ".join(blanked.split()) or "(empty)")
+
+
+def code_without_padding(text):
+    blanked = "".join(" " if unicodedata.category(c) in ("Cc", "Cf") else c for c in str(text))
+    return _span(" ".join(blanked.split())[:change_note.MAX_CODE] or "(empty)", pad=False)
+
+
+def _span(one, pad=True):
+    longest = max((len(run) for run in re.findall(r"`+", one)), default=0)
+    fence = "`" * (longest + 1)
+    space = " " if pad and (one.startswith("`") or one.endswith("`")) else ""
+    return f"{fence}{space}{one}{space}{fence}"
+
+
+def flat_fence_for(is_block):
+    """A fenced() that gives the one block that `is_block` names a fence of 3 backticks, whatever the text holds, and fences the rest as the step does."""
+    def planted(lines):
+        return ["```", *lines, "```"] if lines and is_block(lines) else REAL["fenced"](lines)
+    return planted
 
 
 def previous_captures_as_the_rows_hold_them(change):
@@ -357,6 +400,20 @@ DEFECTS = [
     ("text from the data and the agent is written as it comes", "fenced", lambda lines: list(lines), "text-from-the-data-and-the-agent-is-shown-as-text"),
     ("a fence that is no longer than the backticks inside the text", "fenced", lambda lines: ["```", *lines, "```"], "text-from-the-data-and-the-agent-is-shown-as-text"),
     ("the scope line drifts from the one of change-verdict", "SCOPE", change_note.SCOPE.replace("on a schedule", "daily"), "regression-note-keeps-the-agent-text"),
+    ("a control or bidi character stays in the code span of a name", "code", code_keeps_controls,
+     "a-nul-and-a-bidi-mark-in-the-server-name-are-blanked-and-a-long-name-is-cut"),
+    ("a long name is not cut in its code span", "code", code_not_cut, "a-nul-and-a-bidi-mark-in-the-server-name-are-blanked-and-a-long-name-is-cut"),
+    ("a code span of text that starts or ends in a backtick has no space inside its fence", "code", code_without_padding,
+     "a-server-name-that-starts-and-ends-in-a-backtick-is-padded-in-its-span"),
+    ("the change block has a fence of 3 backticks, whatever the rows hold", "fenced", flat_fence_for(lambda lines: lines[0].startswith("Key: ")),
+     "text-in-the-change-metric-and-not-judged-blocks-is-shown-as-text"),
+    ("the metric block has a fence of 3 backticks, whatever the names hold", "fenced", flat_fence_for(lambda lines: lines[0].startswith("- ")),
+     "text-in-the-change-metric-and-not-judged-blocks-is-shown-as-text"),
+    ("the not-judged block has a fence of 3 backticks, whatever the names hold", "fenced", flat_fence_for(lambda lines: lines[0].startswith("Not judged: ")),
+     "text-in-the-change-metric-and-not-judged-blocks-is-shown-as-text"),
+    ("a ready set of another source needs gates", "gates_required", gates_for_any_ready_set, "a-ready-set-of-another-source-is-not-judged-and-needs-no-gates"),
+    ("the start time line is written for a ready set that is not judged", "restart_lines", restart_lines_for_any_ready_set,
+     "a-ready-set-of-another-source-is-not-judged-and-needs-no-gates"),
 ]
 
 
@@ -370,7 +427,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 59)
+        self.assertEqual(len(DEFECTS), 67)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
