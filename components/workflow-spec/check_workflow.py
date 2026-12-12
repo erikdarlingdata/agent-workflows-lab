@@ -752,7 +752,7 @@ class Context:
         ledger = doc.get("ledger")
         self.start_after = ledger.get("start_after") if isinstance(ledger, dict) else None
         self.report_before_start = isinstance(ledger, dict) and ledger.get("report_before_start") is True  # GW37b
-        # Where start_after sits in parts (the number in `parts[2]`), for an effect inside a loop: that loop is a top-level entry of parts.
+        # Where start_after sits in parts (the number in `parts[2]`), for an effect in parts: it must come after that entry.
         parts = doc.get("parts") if isinstance(doc.get("parts"), list) else []
         part_ids = [e.get("id") if isinstance(e, dict) else None for e in parts]
         self.start_after_index = part_ids.index(self.start_after) if self.start_after in part_ids else None
@@ -761,13 +761,12 @@ class Context:
         self.input_keys = set(k for k in keys if isinstance(k, str)) if isinstance(keys, list) else set()
 
 
-# The two roles whose path becomes one ledger value (#334), and what fits there. An item name (kind as) is readable in an effect
-# key inside the loop, never in a ledger start path (start_after is a top-level entry of parts).
+# The two roles whose path becomes one ledger value (#334), and what fits there. An effect is never inside a loop, so the item name
+# of a loop is readable in neither role.
 LEDGER_VALUE_ROLES = ("path-run-key", "path-effect")
 LEDGER_VALUE_READS = {
     "path-run-key": ["a field of a step's output that ran up to start_after (name.output.field)"],
-    # A text field of the item, for example s.id: the item of a loop can be an object or a list, and then its bare name is no text (#341).
-    "path-effect": ["a field of a step's output (name.output.field)", "a text field of the item inside the loop (for example s.id)"],
+    "path-effect": ["a field of a step's output (name.output.field)"],
 }
 
 
@@ -776,17 +775,13 @@ def ledger_field(role, where):
     return "effect" if role == "path-effect" else where.rsplit(".", 1)[-1]
 
 
-def ledger_fits(role, where, in_loop=False):
-    """What fits in the role of a ledger value (#341): the reads, $run.<key> and the $ values of its row, as a sentence end. The item
-    of a loop is named only where the effect is inside a loop (in_loop): at the top level its name is not readable."""
-    reads = LEDGER_VALUE_READS[role]
-    if role == "path-effect" and not in_loop:
-        reads = reads[:1]
-    items = [*reads, "$run.<key>", *LEDGER_DOLLAR_FITS[ledger_field(role, where)]]
+def ledger_fits(role, where):
+    """What fits in the role of a ledger value (#341): the reads, $run.<key> and the $ values of its row, as a sentence end."""
+    items = [*LEDGER_VALUE_READS[role], "$run.<key>", *LEDGER_DOLLAR_FITS[ledger_field(role, where)]]
     return f"{', '.join(items[:-1])} or {items[-1]}"
 
 
-def ledger_dollar_problem(value, role, where, in_loop=False):
+def ledger_dollar_problem(value, role, where):
     """The refusal of a $ value that ledger_step cannot take in this role (#341), as a list of reasons. $now has its own reason
     where NOW_IN_LEDGER has one for the role (the three ledger paths and an effect key), and a $ value with a field or one that is
     not a value of the file is for resolve_path."""
@@ -795,7 +790,7 @@ def ledger_dollar_problem(value, role, where, in_loop=False):
         return []
     if value == "$now" and field in NOW_IN_LEDGER:
         return [reason(role, where, NOW_IN_LEDGER[field])]
-    return [reason(role, where, LEDGER_DOLLAR_REFUSED[field].format(value=value, fits=ledger_fits(role, where, in_loop)))]
+    return [reason(role, where, LEDGER_DOLLAR_REFUSED[field].format(value=value, fits=ledger_fits(role, where)))]
 
 
 def read_path(path, scope, ctx, where, role):
@@ -816,7 +811,7 @@ def read_path(path, scope, ctx, where, role):
     if role in LEDGER_VALUE_ROLES:
         what = f"reads {root}, which is a loop" if path == root else f"reads a field of {root}, which is a loop"
         return [reason(role, where, f"{path} {what}: its value is a list of the per-item results, and here one value is needed, "
-                                    f"which ledger_step refuses as a list. Read {ledger_fits(role, where, 'as' in scope.values())} instead")]
+                                    f"which ledger_step refuses as a list. Read {ledger_fits(role, where)} instead")]
     if "." not in path:
         return found
     return [reason(role, where, f"{path} reads a field of {root}, which is a loop: its value is a list of the per-item results, "
@@ -1032,6 +1027,15 @@ def check_effect(entry, index, entries, outer, where, ctx, label="parts"):
     role = "path-effect"
     if "effect" not in entry:
         return []
+    if label.endswith(".do"):
+        # label is "<where of the loop>.do" for the do list of a loop, and the section name for a section's own list. The LangGraph
+        # interpreter, the n8n generator and the Windmill builder all refuse an effect there: a retried item would claim its key again.
+        return [reason(role, where, "an effect inside a loop is refused by every engine: a retried item would claim its key again, "
+                                    "so give the effect its own entry in parts or report")]
+    if label == "approval.then":
+        # finish_run has closed the run before approval.then runs, so every begin_step there is refused for a run that is not started.
+        return [reason(role, where, "an effect in approval.then is refused: finish_run has already ended the run, so begin_step "
+                                    "would fail every time. Put the effect in parts or report")]
     effect = entry["effect"]
     if not isinstance(effect, dict):
         return [reason(role, where, f"effect is an object, got {shown(effect)}")]
@@ -1063,15 +1067,8 @@ def check_effect(entry, index, entries, outer, where, ctx, label="parts"):
             problems.append(reason(role, where, f"effect.around entry {name} has a when: the effect's own when skips its around entries"))
         if inner.get("on_false") == "go_on":
             problems.append(reason(role, where, f"effect.around entry {name} has on_false go_on: a stop there must reach finish_step"))
-    # `label` is the section name only for the section's own list: in a loop it is "<where of the loop>.do", so the section and the
-    # top-level entry of parts are read from `where`, which starts with them in both places.
-    top = re.match(r"parts\[(\d+)\]", where)
-    if top and ctx.start_after_index is not None:
-        # In a loop the effect runs when the loop does, so the loop's own place in parts is the one that must come after start_after.
-        at = positions[0] if label == "parts" else int(top.group(1))
-        if ctx.start_after_index >= at:
-            where_text = "effect.around starts" if label == "parts" else "effect.around is in a loop that runs"
-            problems.append(reason(role, where, f"{where_text} at or before ledger.start_after ({ctx.start_after}): begin_step needs a started run"))
+    if label == "parts" and ctx.start_after_index is not None and ctx.start_after_index >= positions[0]:
+        problems.append(reason(role, where, f"effect.around starts at or before ledger.start_after ({ctx.start_after}): begin_step needs a started run"))
     # GW37b: an effect records its own step in a started run, and a run that stops before start_after never starts one.
     if where.startswith("report") and ctx.report_before_start:
         problems.append(reason(role, where, "an effect in report is refused when ledger.report_before_start is true: "
@@ -1080,7 +1077,7 @@ def check_effect(entry, index, entries, outer, where, ctx, label="parts"):
     if "key" not in effect:
         return problems
     # A $ value that ledger_step cannot take as a key stops every begin_step of the file (#341).
-    refused = ledger_dollar_problem(effect["key"], role, f"{where} effect.key", "as" in scope.values()) if isinstance(effect["key"], str) else []
+    refused = ledger_dollar_problem(effect["key"], role, f"{where} effect.key") if isinstance(effect["key"], str) else []
     return problems + (refused or read_path(effect["key"], scope, ctx, f"{where} effect.key", role))
 
 
@@ -1170,9 +1167,14 @@ def check_start_after(doc):
     rule = "ledger-start-after"
     for entry in entries_of(doc.get("parts")):
         if entry.get("id") == name:
-            if "step" in entry:
-                return []
-            return [reason(rule, "ledger.start_after", f"{name} is a {kind_of(entry)}, and start_run waits for the continue of a step")]
+            if "step" not in entry:
+                return [reason(rule, "ledger.start_after", f"{name} is a {kind_of(entry)}, and start_run waits for the continue of a step")]
+            # The LangGraph interpreter refuses the file when the step is skipped by a when or goes on after a stop (on_false go_on or
+            # end): start_run runs only after the step continues, and a step that is skipped or stopped never reaches it. Any other
+            # on_false is a word that on-false-word refuses already.
+            if entry.get("on_false") in ("go_on", "end") or "when" in entry:
+                return [reason(rule, "ledger.start_after", f"{name} has on_false go_on or end or a when, and start_run runs only after it continues")]
+            return []
     where = "in report, in approval.then or inside a loop, where it runs after start_run" if is_id_of_file(doc, name) else "not an id of this file"
     return [reason(rule, "ledger.start_after", f"{name} is not an entry of parts: {where}")]
 

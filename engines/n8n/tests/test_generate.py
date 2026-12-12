@@ -886,6 +886,21 @@ class Generated(unittest.TestCase):
             if out.exists():
                 out.unlink()
 
+    def test_the_command_line_reads_a_file_with_a_bom_or_in_utf16_as_the_checker_does(self):
+        # The checker accepts both (a PowerShell 5 redirect writes UTF-16), so the generator may not end in a traceback on them.
+        here = Path(__file__).resolve().parent
+        text = SOURCE.read_bytes().decode("utf-8")
+        for name, data in (("bom", b"\xef\xbb\xbf" + text.encode("utf-8")), ("utf16", b"\xff\xfe" + text.encode("utf-16-le"))):
+            source, out = here / f"{name}-source.tmp", here / f"{name}-generated.tmp"
+            try:
+                source.write_bytes(data)
+                self.assertEqual(generate.main([str(source), "--out", str(out)]), 0, name)
+                self.assertEqual(out.read_bytes(), COMMITTED.read_bytes(), name)
+            finally:
+                for each in (source, out):
+                    if each.exists():
+                        each.unlink()
+
     def test_generate_is_stable(self):
         self.assertEqual(generate.render(generate.generate(copy.deepcopy(DOC))), generate.render(EXPORT))
 
@@ -941,11 +956,13 @@ class Generated(unittest.TestCase):
     def test_an_end_stop_before_start_run_and_a_file_with_no_report_make_no_copy(self):
         end = copy.deepcopy(FIRST_DOC)
         end["parts"][0]["on_false"] = "end"
+        end["ledger"]["start_after"] = "later"  # the checker refuses a start_after step that ends the run, so the end is before it
         bare = copy.deepcopy(FIRST_DOC)
         bare["report"] = []
         for what, doc in (("on_false end", end), ("no report", bare)):
             with self.subTest(what):
-                self.assertFalse([n for n in generate.generate(doc)["nodes"] if "_at_" in n["name"] or n["name"].startswith("Run at ")])
+                # the end stop of w has no copy of report (the start_after step `later` has its own copy, which the checker needs)
+                self.assertFalse([n for n in generate.generate(doc)["nodes"] if (what == "no report" and ("_at_" in n["name"] or n["name"].startswith("Run at "))) or n["name"].startswith(("rep_at_w", "Run at w"))])
         calls, _ = run_first({"oncall-window": stop_answer("ok")}, end)
         self.assertEqual([name for name, _ in calls], ["oncall-window"])
 
@@ -2000,7 +2017,7 @@ class TrimmedLoops(unittest.TestCase):
 
 
 TOOL_DOC = {"schema": 1, "workflow": "tool-read", "trigger": {"poll_minutes": 5, "manual": True}, "input": ["xs"],
-            "ledger": {"step": "run-ledger", "start_after": "w", "run_key": "$run_key"},
+            "ledger": {"step": "run-ledger", "start_after": "use", "run_key": "$run_key"},
             "parts": [{"id": "w", "step": "oncall-window", "on_false": "go_on"},
                       {"id": "t", "tool": "list_investigation_requests", "when": "w", "in": {"state": {"value": "open"}}},
                       {"id": "use", "step": "oncall-submit", "in": {"whole": "t", "one": "t.requests"}}],
