@@ -1118,7 +1118,7 @@ class RunWithFakes(unittest.TestCase):
     def test_a_call_whose_result_comes_after_the_answer_did_not_work(self):
         # #479: the answer could not have read a result that comes after it, or one made in the same message.
         def use(call_id, name="mcp__lite__get_blocking_stats"):
-            return {"type": "tool_use", "id": call_id, "name": name, "input": {"server_name": "test-server-1"}}
+            return {"type": "tool_use", "id": call_id, "name": name, "input": {**WINDOW_INPUT, "server_name": "test-server-1"}}
 
         def made(*events):
             return Run("\n".join(json.dumps(e) for e in [{"type": "system", "subtype": "init"}, *events, cli_doc()]))
@@ -1465,7 +1465,7 @@ class ToolData(unittest.TestCase):
         self.assertFalse(truncated)
         self.assertEqual([t["tool"] for t in tool_data], ["list_servers", "get_blocked_process_reports", "get_deadlocks"])
         self.assertEqual(tool_data[0]["result"], {"servers": [{"server": "test-server-1", "status": "online"}]})
-        self.assertEqual(tool_data[1]["input"], {"server_name": "test-server-1", "hours_back": 24, "limit": 5})
+        self.assertEqual(tool_data[1]["input"], {"server_name": "test-server-1", "as_of": "2026-01-15T06:00:00Z", "hours_back": 6, "limit": 5})
         self.assertEqual(tool_data[1]["result"]["status"], "empty")
         self.assertTrue(tool_data[2]["is_error"])
         self.assertEqual(tool_data[2]["result"], "Error: Lite did not answer")
@@ -1775,7 +1775,7 @@ class ToolData(unittest.TestCase):
 
     def test_the_token_is_scrubbed_from_tool_data_and_from_everything_else(self):
         stream = FIXTURE.read_text(encoding="utf-8").replace("Error: Lite did not answer", f"Bearer {SECRET} refused")
-        stream = stream.replace('"hours_back":24,"limit":5', f'"hours_back":24,"limit":5,"note":"{SECRET}"')
+        stream = stream.replace('"hours_back":6,"limit":5', f'"hours_back":6,"limit":5,"note":"{SECRET}"')
         r = Run(stream)
         self.assertNotIn(SECRET, json.dumps(r.out))
         self.assertIn("<token>", json.dumps(r.out["tool_data"]))
