@@ -1,0 +1,65 @@
+{
+  "description": "The Single-Snapshot Bar label of the blocking wait item holds the bar in whole seconds and a fixed text of Lite's with two constants, `90s (3x threshold; below it, 3 consecutive collections)` with a times sign (U+00D7). That exact value stays as data, so a write-up that quotes the bar is not stopped, and the label is read with the spaces and the capitals around it. Any other value under the label is null: the same text with more after it, a bare 90s, a different text, a digit that is not ASCII, and a name in place of the seconds. The text is no format of a figure label, so another figure label that holds it is null too.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c5000000-0000-0000-0000-000000000004",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {
+          "id": "c5000000-0000-0000-0000-000000000004",
+          "server": "test-server-1",
+          "family": "blocking",
+          "first_metric": "Blocking Detected",
+          "alert_count": 1
+        },
+        "alerts": [
+          {
+            "alert_time": "2026-01-15T10:19:00Z",
+            "metric": "Blocking Detected",
+            "current_value": 3,
+            "threshold_value": 2,
+            "muted": false,
+            "detail_text": "3 sessions blocked by session 57",
+            "context": [
+              {"heading": "a", "fields": {"Single-Snapshot Bar": "90s (3× threshold; below it, 3 consecutive collections)"}},
+              {"heading": "b", "fields": {"  SINGLE-SNAPSHOT BAR ": "90s (3× threshold; below it, 3 consecutive collections)"}},
+              {"heading": "c", "fields": {"Single-Snapshot Bar": "90s (3× threshold; below it, 3 consecutive collections) 4242"}},
+              {"heading": "d", "fields": {"Single-Snapshot Bar": "90s"}},
+              {"heading": "e", "fields": {"Single-Snapshot Bar": "90s (3× threshold; below it, 3 consecutive collections; orders 4242)"}},
+              {"heading": "f", "fields": {"Single-Snapshot Bar": "orders4242s (3× threshold; below it, 3 consecutive collections)"}},
+              {"heading": "g", "fields": {"Single-Snapshot Bar": "90s (3× threshold; below it, 3 consecutive collections)\n4242"}},
+              {"heading": "h", "fields": {"Single-Snapshot Bar": "90s (3× threshold; below it, ٣ consecutive collections)"}},
+              {"heading": "i", "fields": {"Total Blocked Wait": "90s (3× threshold; below it, 3 consecutive collections)"}}
+            ]
+          }
+        ],
+        "findings": [],
+        "hints": []
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "cut": false,
+    "page_keys": [
+      "alerts",
+      "findings",
+      "hints",
+      "request"
+    ],
+    "check_context": [
+      {"heading": null, "fields": {"Single-Snapshot Bar": "90s (3× threshold; below it, 3 consecutive collections)"}},
+      {"heading": null, "fields": {"  SINGLE-SNAPSHOT BAR ": "90s (3× threshold; below it, 3 consecutive collections)"}},
+      {"heading": null, "fields": {"Single-Snapshot Bar": null}},
+      {"heading": null, "fields": {"Single-Snapshot Bar": null}},
+      {"heading": null, "fields": {"Single-Snapshot Bar": null}},
+      {"heading": null, "fields": {"Single-Snapshot Bar": null}},
+      {"heading": null, "fields": {"Single-Snapshot Bar": null}},
+      {"heading": null, "fields": {"Single-Snapshot Bar": null}},
+      {"heading": null, "fields": {"Total Blocked Wait": null}}
+    ]
+  }
+}

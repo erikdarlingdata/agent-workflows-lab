@@ -246,6 +246,10 @@ def cut_brief(brief, limit):
 #   figure `Total Blocked Wait` (`74s`) line 1696 and `Threshold` (`30s`) line 1697: the blocking wait item.
 #   figure `Wait Range` line 87 (and `Notifications/AlertIncidentRenderer.cs` line 89): `1.5s`, `1.5s-3.0s` (`Notifications/IncidentGrouping.cs`
 #     FormatWaitRange, line 387) or the digits of the longest wait in ms (line 87, when the incident has no range).
+#   figure `Single-Snapshot Bar` line 1698 (the blocking wait item): `90s (3x threshold; below it, 3 consecutive collections)`, where
+#     the times sign is U+00D7. The bar in seconds, and then a text of Lite's own whose two numbers are the constants `BlockingWaitSingleSnapshotMultiplier`
+#     and `BlockingWaitBreachSamples` of `Alerting/AlertEngine.cs` (lines 1276 and 1252). No text of the monitored server is in it. The
+#     value is no format of the figure rule, so the label has a rule of its own, BAR_VALUE.
 #   figure `Blocked sessions` and `Head blocker session`: no builder of Lite writes them. Only the lab's own recording of a claim
 #     (engines/lite-replay/nights/lab-incident-1/claim_investigation_request.json) and the samples of Lite.Tests (TeamsTestCardSampleTests.cs
 #     line 28) hold them, so they stay as the labels the lab was given. `Longest wait` and `Login` are in no Lite builder and are dropped.
@@ -264,20 +268,24 @@ def cut_brief(brief, limit):
 # A label on neither list (`Blocked Query`, `Longest wait`, a label that a later Lite adds) holds no data: every string under it
 # is null, and a query text is one of them.
 FIGURE_LABELS = frozenset(("blocked sessions", "head blocker session", "total blocked wait", "threshold", "wait range"))
+BAR_LABELS = frozenset(("single-snapshot bar",))
 NAME_LABELS = frozenset(("database", "databases", "contentious object", "program", "programs", "logins", "client host", "file"))
 _NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,15})(?:\.[0-9]{1,6})?"
 _UNIT = r" ?[A-Za-z%]{1,3}"
 # One figure, a range of two (`5s-12s`) or a run of figures with a unit each (`1m 14s`).
 FIGURE_VALUE = re.compile(rf"{_NUMBER}(?:{_UNIT})?(?:-{_NUMBER}(?:{_UNIT})?|(?: {_NUMBER}{_UNIT})+)?\Z", re.ASCII)
+# The value of the `Single-Snapshot Bar` label: whole seconds and the fixed text of Lite with its two constants, as one value (the
+# digits of the text are Lite's own, and only this exact text is kept). The times sign is written as an escape, U+00D7.
+BAR_VALUE = re.compile(r"[0-9]{1,15}s \([0-9]{1,3}× threshold; below it, [0-9]{1,3} consecutive collections\)\Z", re.ASCII)
 NAMES_KEY = "context_names"
 
 
 def label_kind(key):
-    """`"figure"`, `"name"` or None for the key of an object in the context of an alert."""
+    """`"figure"`, `"bar"`, `"name"` or None for the key of an object in the context of an alert."""
     if not isinstance(key, str):
         return None
     label = key.strip().lower()
-    return "figure" if label in FIGURE_LABELS else "name" if label in NAME_LABELS else None
+    return "figure" if label in FIGURE_LABELS else "bar" if label in BAR_LABELS else "name" if label in NAME_LABELS else None
 
 
 def strings_of(value):
@@ -316,7 +324,8 @@ def without_strings(value, labelled=False):
                 child = {} if isinstance(item, dict) else []
                 stack.append((item, child))
             elif isinstance(item, str):
-                child = item if kind == "figure" and FIGURE_VALUE.match(item) else None
+                kept = FIGURE_VALUE.match(item) if kind == "figure" else BAR_VALUE.match(item) if kind == "bar" else None
+                child = item if kept else None
             else:
                 child = item
             if isinstance(source, dict):
