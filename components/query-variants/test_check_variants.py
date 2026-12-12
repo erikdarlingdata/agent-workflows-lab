@@ -2899,7 +2899,7 @@ def cases():
         f"SELECT p.Id AS a{chr(0x661)}$--1 FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656", R_SYMBOL))
 
     # The files that the check reads.
-    bad_limits ={k: x for k, x in REAL_LIMITS.items() if k != "max_variant_chars"}
+    bad_limits = {k: x for k, x in REAL_LIMITS.items() if k != "max_variant_chars"}
     ev("a-limits-file-without-the-length-cap", (INPUT, one(G1), out("precondition", messages=[
         "limits.json: max_variant_chars is missing or not a number"])), limits=bad_limits)
     bad_schema = copy.deepcopy(REAL_SCHEMA)
