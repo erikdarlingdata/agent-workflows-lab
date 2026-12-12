@@ -2889,9 +2889,10 @@ def cases():
                         ("sp-execute-external-script", "EXEC sys.sp_execute_external_script @input_data_1 = @s")):
         ev(f"{label}-of-a-variable-is-refused", (dict(INPUT, original_sql=literal(call)), one(built + call), out("ok", reasons=[f"variant 'a': {R_VAR}"])))
 
-    # Round 2 of PR 361, item 4. The read of the variables of a call took time in step with the square of a run of @ (about 2 s at 16000
-    # characters, about 75 s at the 100000 of the cap on the original), and it reads the whole run once now.
-    c["original-problems-reads-a-run-of-100000-at-signs-in-a-call-in-five-seconds"] = ("original", ("EXEC sys.sp_sqlexec " + "@" * 99980,), [R_VAR])
+    # Round 2 of PR 361, item 4. The read of the variables of a call took time in step with the square of a run of @ that an = follows
+    # (about 2 s at 16000 characters, about 75 s at the 100000 of the cap on the original), and it reads the whole run once now. The
+    # bound is 5 s and not 1: the other reads of a text of this length take about 1.6 s together, in step with its length.
+    c["original-problems-reads-a-run-of-100000-at-signs-in-a-call-in-five-seconds"] = ("original", ("EXEC sys.sp_sqlexec " + "@" * 99979 + "=",), [])
     TIMED["original-problems-reads-a-run-of-100000-at-signs-in-a-call-in-five-seconds"] = 5.0
 
     # Round 2 of PR 361, L5: a digit outside ASCII is no letter, no mark and no currency symbol, so a currency symbol right after one is refused.
