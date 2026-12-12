@@ -636,7 +636,9 @@ def imports_command(root=ROOT, importer=None, environ=None, out=say):
     """Import every test file that the repeat runs (the keys of find_timed_cases) once, in this Python with what `install` put in it,
     and fail on each one that cannot be imported (#381). The repeat can then not start a pass that dies at import, and a pull request
     that adds a timed file the repeat job cannot import fails here the day it is opened. It never runs a case: a pass of the repeat
-    takes minutes, an import takes seconds."""
+    takes minutes, an import takes seconds. It checks only what a file imports when it loads (its module-level imports and those of the
+    modules it loads): a package imported inside a test method or a helper body is not checked, so a missing one still fails only in
+    the daily repeat."""
     environ = os.environ if environ is None else environ
     problem = python_problem(environ.get("EXPECTED_PYTHON", ""))
     if problem:
