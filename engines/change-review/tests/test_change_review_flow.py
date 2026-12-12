@@ -313,6 +313,36 @@ def scenario_too_recent_beside_a_ready_set(plants=()):
     return problems
 
 
+SAMPLE_READ_FAILS = case_named("sample-read-fails")
+
+
+def sample_read_fails_then_is_read_again(plants=()):
+    """A run whose sample read fails while the set is ready, then a run an hour later on the same ledger and folder whose reads work."""
+    ledger = d.LedgerStub()
+    with tempfile.TemporaryDirectory() as reports:
+        first = d.play(SAMPLE_READ_FAILS, plants, ledger, reports=reports)
+        ledger.advance(3600)  # past the 1800 s stale limit: the claim that the failed run left begun is taken over
+        second = d.play(NOTED, plants, ledger, reports=reports)
+    return ledger, first, second
+
+
+def scenario_a_failed_read_is_tried_again_while_the_set_is_ready(plants=()):
+    ledger, first, second = sample_read_fails_then_is_read_again(plants)
+    problems = []
+    read = answers_of(first, "change-review-read-samples")[0]
+    expect(problems, (read["status"], read["continue"], read["outcome"]) == ("unavailable", False, "read_failed"), f"reads {read}")
+    expect(problems, not set(names(first)) & ({"change-samples", "change-verdict", "change-note", "change-review-write-note"} | set(AGENT_STEPS)),
+           f"the failed run went on: {names(first)}")
+    expect(problems, not first["notes"], "a note was written for a set whose read failed")
+    expect(problems, ledger_calls(first) == ["start_run", "begin_step", "finish_run"], f"ledger {ledger_calls(first)}")
+    expect(problems, (first["outcome"], first["run_status"]) == ("read_failed", "failed"), f"end {first['outcome']} {first['run_status']}")
+    expect(problems, (second["outcome"], second["run_status"]) == ("noted", "succeeded"), f"second {second['outcome']} {second['run_status']}")
+    expect(problems, len(second["notes"]) == 2, "the next run wrote no note")
+    decisions = [c["answer"]["decision"] for c in ledger.calls if c["call"]["call"] == "begin_step"]
+    expect(problems, decisions == ["go", "go"], f"decisions {decisions}")
+    return problems
+
+
 def scenario_gate_of_step_8_fails(plants=()):
     row = d.play(CURRENT_GATE, plants)
     problems = []
@@ -975,6 +1005,9 @@ class TheEnds(unittest.TestCase):
     def test_a_run_that_finds_one_file_of_the_note_writes_the_pair_again_and_is_noted(self):
         self.check(scenario_a_lone_file_is_written_again)
 
+    def test_a_sample_read_that_fails_while_the_set_is_ready_writes_no_note_and_calls_no_model_and_the_next_run_notes_it(self):
+        self.check(scenario_a_failed_read_is_tried_again_while_the_set_is_ready)
+
     def test_the_gate_of_step_8_that_fails_still_writes_a_could_not_check_note(self):
         self.check(scenario_gate_of_step_8_fails)
 
@@ -1144,7 +1177,7 @@ class TheFixture(unittest.TestCase):
         # A run that sent no start_run (CR2: no change, only too recent sets, no server, and a plan that died) has no run status. A
         # server that is not watched sends one (CR2b), and the run ends failed.
         words = {"noted": "succeeded", "no_change": "succeeded", "already_reviewed": "succeeded", "already_noted": "succeeded", "too_recent": "succeeded",
-                 "changes_not_watched": "failed", "bad_input": "failed", "step_failed": "failed", "held": "failed", None: "failed"}
+                 "changes_not_watched": "failed", "bad_input": "failed", "step_failed": "failed", "held": "failed", "read_failed": "failed", None: "failed"}
         for name, row in self.doc["cases"].items():
             with self.subTest(case=name):
                 sent = [c["call"]["call"] for c in row["ledger"]]
