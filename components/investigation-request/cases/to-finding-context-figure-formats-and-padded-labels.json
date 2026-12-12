@@ -1,0 +1,77 @@
+{
+  "description": "A figure label keeps a value in each format Lite writes: seconds (74s), a number with a space before its unit (74 s) or a thousands separator (1,074 s), minutes and seconds (1m 14s), hours and minutes (1h 2m), a range (1.5s-3.0s) and the digits of a time in ms (74000). A value in a format Lite does not write (74 secs, 74 seconds, 00:01:14, 1,07 s, 12 34) is null. A label is read with the spaces and the capitals around it, so a padded Blocked Sessions is a figure and a padded DATABASE is a name. Contentious Object, Databases, Logins and Programs are name labels and are listed under context_names. Login (one) and Longest wait are in no builder of Lite, so they are no label of a figure or a name and their strings are null.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c5000000-0000-0000-0000-000000000003",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {
+          "id": "c5000000-0000-0000-0000-000000000003",
+          "server": "test-server-1",
+          "family": "blocking",
+          "first_metric": "Blocking Detected",
+          "alert_count": 1
+        },
+        "alerts": [
+          {
+            "alert_time": "2026-01-15T10:19:00Z",
+            "metric": "Blocking Detected",
+            "current_value": 3,
+            "threshold_value": 2,
+            "muted": false,
+            "detail_text": "3 sessions blocked by session 57",
+            "context": [
+              {"heading": "a", "fields": {"Total Blocked Wait": "74s"}},
+              {"heading": "b", "fields": {"Total Blocked Wait": "74 s"}},
+              {"heading": "c", "fields": {"Total Blocked Wait": "1,074 s"}},
+              {"heading": "d", "fields": {"Total Blocked Wait": "1m 14s"}},
+              {"heading": "e", "fields": {"Total Blocked Wait": "1h 2m"}},
+              {"heading": "f", "fields": {"Wait Range": "1.5s-3.0s"}},
+              {"heading": "g", "fields": {"Wait Range": "74000"}},
+              {"heading": "h", "fields": {"Total Blocked Wait": "74 secs"}},
+              {"heading": "i", "fields": {"Total Blocked Wait": "74 seconds"}},
+              {"heading": "j", "fields": {"Total Blocked Wait": "00:01:14"}},
+              {"heading": "k", "fields": {"Total Blocked Wait": "1,07 s"}},
+              {"heading": "l", "fields": {"Total Blocked Wait": "12 34"}},
+              {"heading": "m", "fields": {"  Blocked Sessions  ": "3", "  DATABASE ": "orders 4242"}},
+              {"heading": "n", "fields": {"Contentious Object": "dbo.t 8888", "Databases": "x 4, y 5", "Logins": "a 1, b 2", "Programs": "p 3"}},
+              {"heading": "o", "fields": {"Login": "corp 7", "Longest wait": "74 s"}}
+            ]
+          }
+        ],
+        "findings": [],
+        "hints": []
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "cut": false,
+    "page_keys": [
+      "alerts",
+      "findings",
+      "hints",
+      "request"
+    ],
+    "check_context": [
+      {"heading": null, "fields": {"Total Blocked Wait": "74s"}},
+      {"heading": null, "fields": {"Total Blocked Wait": "74 s"}},
+      {"heading": null, "fields": {"Total Blocked Wait": "1,074 s"}},
+      {"heading": null, "fields": {"Total Blocked Wait": "1m 14s"}},
+      {"heading": null, "fields": {"Total Blocked Wait": "1h 2m"}},
+      {"heading": null, "fields": {"Wait Range": "1.5s-3.0s"}},
+      {"heading": null, "fields": {"Wait Range": "74000"}},
+      {"heading": null, "fields": {"Total Blocked Wait": null}},
+      {"heading": null, "fields": {"Total Blocked Wait": null}},
+      {"heading": null, "fields": {"Total Blocked Wait": null}},
+      {"heading": null, "fields": {"Total Blocked Wait": null}},
+      {"heading": null, "fields": {"Total Blocked Wait": null}},
+      {"heading": null, "fields": {"  Blocked Sessions  ": "3", "context_names": ["orders 4242"]}},
+      {"heading": null, "fields": {"context_names": ["dbo.t 8888", "x 4, y 5", "a 1, b 2", "p 3"]}},
+      {"heading": null, "fields": {"Login": null, "Longest wait": null}}
+    ]
+  }
+}

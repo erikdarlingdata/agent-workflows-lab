@@ -11,6 +11,7 @@ Three kinds of test:
 import copy
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -29,9 +30,9 @@ REQUEST = os.path.join(HERE, "request.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass, so the count
 # is checked too.
-MIN_CASES = 62
+MIN_CASES = 67
 
-PLANTED_DEFECTS = 45
+PLANTED_DEFECTS = 52
 
 LIMIT = 8192  # the default of the contract, written here so that a change of the default fails a check
 
@@ -113,7 +114,11 @@ def case_problems(case, output):
         problems.append(f"finding.source is {inner.get('source')!r}, expected 'alert'")
     # GW32: the record that morning-check-check-input takes as `finding`: the server, the page as data, and the input of the
     # investigation as `investigate`. check-input reads `investigate`, so a record without it is a different input.
-    want_record = {"server": inner.get("server"), "data": page, "investigate": finding}
+    # The data is the page, except that no string under the context of an alert is data (a case may say what that context is).
+    want_data = page
+    if "check_context" in expect:
+        want_data = {**page, "alerts": [{**page["alerts"][0], "context": expect["check_context"]}] + page["alerts"][1:]}
+    want_record = {"server": inner.get("server"), "data": want_data, "investigate": finding}
     if output.get("check_finding") != want_record:
         problems.append(f"check_finding is {output.get('check_finding')!r}, expected {want_record!r}")
     for key, value in expect.get("finding", {}).items():
@@ -301,13 +306,29 @@ def cut_problems():
     return problems
 
 
+def checked_page_problems():
+    """A page whose alerts are not a list reaches checked_page only when the caller gives it one (to_finding refuses a brief with
+    such a list), and it comes back as it was: no alert to read, and no error."""
+    problems = []
+    for page in ({"request": {}}, *({"request": {}, "alerts": alerts} for alerts in (None, "an alert", {"context": ["a 4242"]}, 7))):
+        try:
+            got = request.checked_page(page)
+        except Exception as error:  # a planted defect may raise anything
+            problems.append(f"checked_page of {page!r} raised {error!r}")
+            continue
+        if got != page:
+            problems.append(f"checked_page of {page!r} gave {got!r}")
+    return problems
+
+
 def all_problems():
-    return cases_problems() + cut_problems()
+    return cases_problems() + cut_problems() + checked_page_problems()
 
 
 # --- Planted defects ---------------------------------------------------------------------------------------------------
 
 ORIGINAL_WINDOW_START_TEXT = request.window_start_text
+ORIGINAL_WITHOUT_STRINGS = request.without_strings
 ORIGINAL = {name: getattr(request, name) for name in ("pick", "to_finding", "parse_time", "cut_brief", "read_families")}
 
 
@@ -464,6 +485,23 @@ def cut_flag_is_false(output, brief):
     output["cut"] = False
 
 
+def without_strings_keeping_a_bare_string(value, labelled=False):
+    return value if isinstance(value, str) else ORIGINAL_WITHOUT_STRINGS(value, labelled)
+
+
+def label_kind_without_strip(key):
+    """label_kind as it was before the spaces around a label were cut (round 2 of PR 363)."""
+    if not isinstance(key, str):
+        return None
+    label = key.lower()
+    return "figure" if label in request.FIGURE_LABELS else "name" if label in request.NAME_LABELS else None
+
+
+def checked_page_without_the_guard(page):
+    return {**page, "alerts": [{**alert, "context": request.without_strings(alert["context"], True)} if isinstance(alert, dict) and "context" in alert
+                               else alert for alert in page.get("alerts")]}
+
+
 DEFECTS = [
     ("the newest open request is picked", "oldest_first", sorted_by(lambda item: (item[0], item[1]), reverse=True)),
     ("the first row of the list is picked", "oldest_first", lambda candidates: list(candidates)),
@@ -511,6 +549,13 @@ DEFECTS = [
     ("a refused claim is a precondition", "to_finding", to_finding_with_refusal_as_precondition),
     ("the window end is cut to the second", "to_finding", to_finding_with(set_window_end_to_the_second)),
     ("a kept section that is not a list is accepted", "to_finding", to_finding_with_lists_forced),
+    ("the strings under the context of an alert are data for the number check", "checked_page", lambda page: page),
+    ("no figure of the context of an alert is data", "FIGURE_LABELS", frozenset()),
+    ("a figure label keeps any string", "FIGURE_VALUE", re.compile(r"(?s).*")),
+    ("the name labels of the context of an alert are null and not listed as names", "NAME_LABELS", frozenset()),
+    ("a label is read with the spaces around it", "label_kind", label_kind_without_strip),
+    ("a context that is a string is kept", "without_strings", without_strings_keeping_a_bare_string),
+    ("a page whose alerts are not a list is walked", "checked_page", checked_page_without_the_guard),
 ]
 
 

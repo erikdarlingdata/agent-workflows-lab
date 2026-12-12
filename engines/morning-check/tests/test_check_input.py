@@ -2,6 +2,7 @@
 
     python engines/morning-check/tests/test_check_input.py
 """
+import importlib.util
 import inspect
 import json
 import re
@@ -24,7 +25,7 @@ CHECK = cb.MC.parents[1] / "components" / "number-check" / "check.py"
 # Every name that check_input.COLLECTED_TEXT_KEY lists (round 1 of PR 501: 15 of them were the end of no key of any case).
 TEXT_KEY_NAMES = ["text", "sql", "statement", "batch", "command", "query", "xml", "plan", "message", "note", "notes", "error",
                   "hint", "detail", "reason", "description", "application", "app", "program", "host", "hostname", "login",
-                  "user", "username", "name", "transaction_name", "input_buffer"]
+                  "user", "username", "name", "database", "transaction_name", "input_buffer", "path", "mount_point"]
 
 
 class Cases(unittest.TestCase):
@@ -944,6 +945,20 @@ class SupportOfMeasuredData(unittest.TestCase):
         self.assertEqual(self.stopped_on(both), [])
         self.assertEqual(check_input.run(both, CONFIG)["number_check_input"]["ignore"], ["Sales 2024 archive", "Orders 2025"])
 
+    def test_a_name_that_lite_writes_under_a_key_with_no_name_in_it_is_handed_over_and_is_no_support(self):
+        # Round 2 of PR 363: Lite writes names under `host`, `blocked_client_app`, `blocking_client_app`,
+        # `longest_pending_requests_file_path` and `volume_mount_point`. Each is a name that a person chose.
+        for key, name in (("host", "Web 4711 a"), ("blocked_client_app", "Loader 4711"),
+                          ("blocking_client_app", "Loader 4711"), ("longest_pending_requests_file_path", "D:/Data 4711/log.ldf"),
+                          ("volume_mount_point", "E:/Vol 4711/")):
+            with self.subTest(key=key):
+                result = {"reports_returned": 2, "reports": [{key: name}]}
+                quoted = self.doc(result, summary=f"There were 2 blocked process reports on {name}.")
+                self.assertEqual(self.stopped_on(quoted), [])
+                self.assertEqual(check_input.run(quoted, CONFIG)["number_check_input"]["ignore"], [name])
+                claimed = self.doc(result, summary=f"There were 2 blocked process reports on {name} and 4711 sessions waited.")
+                self.assertEqual(self.stopped_on(claimed), ["4711"])
+
     # Round 2 of PR 23: the blanking of a name stays inside the name.
     def test_a_name_with_no_digit_hides_no_magnitude_of_a_claim(self):
         # The name `M` is in the data and handed over, and the 2M of the write-up is 2,000,000 and not the 2 of the data.
@@ -1001,6 +1016,22 @@ class SupportOfMeasuredData(unittest.TestCase):
         doc = self.doc(result, summary="There were 2 blocked process reports on Q1 2024 and on Q1.")
         self.assertEqual(check_input.run(doc, CONFIG)["number_check_input"]["ignore"], ["Q1", "Q1 2024"])
         self.assertEqual(self.stopped_on(doc), [])
+
+    def test_the_database_of_a_target_of_a_finding_is_a_name_that_leaves_the_data_and_joins_ignore(self):
+        # Lite writes findings[].remediation.targets[].database as the name of a database under `database`, with no `_name` after it
+        # and no other word of the collected text rule. The name has digits that a person chose, so it must not back a number.
+        data = {"reports_returned": 2, "findings": [{"remediation": {"targets": [{"database": "Sales 4242 archive", "table": 3}]}}]}
+        said = "There were 2 blocked process reports in the Sales 4242 archive database."
+        quoted = self.doc({"reports_returned": 2}, summary=said, finding_data=data)
+        out = check_input.run(quoted, CONFIG)["number_check_input"]
+        self.assertEqual(out["data"]["finding_data"]["findings"], [{"remediation": {"targets": [{"table": 3}]}}])
+        self.assertEqual(out["ignore"], ["Sales 4242 archive"])
+        self.assertEqual(self.stopped_on(quoted), [])  # the write-up that names the database is not stopped on its digits
+        claimed = self.doc({"reports_returned": 2}, summary=said + " 4242 sessions waited.", finding_data=data)
+        self.assertEqual(self.stopped_on(claimed), ["4242"])  # and the digits as a claim of their own are no data
+        listed = self.doc({"reports_returned": 2}, summary="There were 2 blocked process reports across 3 databases.",
+                          finding_data={"databases": ["a", "b", "c"]})
+        self.assertEqual(self.stopped_on(listed), [])  # a list of databases keeps its count
 
     def test_only_a_name_is_handed_over_to_be_ignored_and_a_name_with_no_letter_hides_nothing(self):
         text = self.doc({"reports_returned": 2, "reports": [{"query_text": "SELECT 4711 FROM Sales 2024", "database_name": "96"}]},
@@ -1491,8 +1522,60 @@ def text_taken_out_of_the_results_only(doc, config):
     return out
 
 
+REQUEST = cb.MC.parents[1] / "components" / "investigation-request" / "request.py"
+
+
+class AlertContextOfTheClaim(unittest.TestCase):
+    """The context of an alert of a claimed request, as the request step hands it over (checked_page) and check_input reads it. Lite writes
+    every value of the context as a string under a display label (`fields` of an item). A figure of the alert is data, and a name that
+    a person chose is a name: it leaves the data and joins `ignore`, so the write-up that quotes it is not stopped and its digits are no support."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("request_of_the_claim_for_check_input", REQUEST)
+        cls.request = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.request)
+
+    def doc(self, summary, fields):
+        base = cb.load(cb.MC / "cases" / "check_input" / "builds-data-from-the-slice-and-tool-results.json")["input"]
+        doc = json.loads(json.dumps(base))
+        doc["investigation"]["result"]["summary"] = summary
+        doc["investigation"]["result"]["proposed_fix"] = None
+        alert = {"metric": "Blocking Detected", "current_value": 3, "threshold_value": 2,
+                 "context": [{"heading": "Blocking", "fields": fields}]}
+        doc["finding"]["data"] = self.request.checked_page({"alerts": [alert]})
+        doc["investigation"]["tool_data"] = [{"tool": "get_blocked_process_reports", "input": dict(NIGHT, server_name=doc["finding"]["server"]),
+                                              "result": {"reports_returned": 2}, "is_error": False}]
+        return doc
+
+    def stopped_on(self, doc):
+        return [u["number"] for u in number_check(doc)[1]["unsupported"]]
+
+    def test_a_figure_that_only_the_context_of_the_alert_holds_supports_a_number(self):
+        doc = self.doc("There were 2 blocked process reports. The longest wait was 74 seconds and 3 sessions were blocked.",
+                       {"Total Blocked Wait": "74 s", "Blocked sessions": "3"})
+        self.assertEqual(self.stopped_on(doc), [])
+
+    def test_a_write_up_that_names_the_database_of_the_alert_is_not_stopped_on_the_digits_of_its_name(self):
+        quoted = self.doc("There were 2 blocked process reports on the orders 4242 database.", {"Database": "orders 4242", "Blocked sessions": "3"})
+        self.assertEqual(self.stopped_on(quoted), [])
+        self.assertEqual(check_input.run(quoted, CONFIG)["number_check_input"]["ignore"], ["orders 4242"])
+
+    def test_a_number_that_only_a_name_or_a_text_of_the_context_holds_still_stops(self):
+        fields = {"Database": "orders 4242", "Program": "app 5151", "Blocked Query": "SELECT 9191 FROM t", "Head blocker session": "57 orders"}
+        for said, number in (("4242 sessions waited on the orders 4242 database.", "4242"), ("5151 sessions came from app 5151.", "5151"),
+                             ("9191 rows were read.", "9191"), ("Session 57 was the head blocker.", "57")):
+            with self.subTest(said=said):
+                self.assertEqual(self.stopped_on(self.doc("There were 2 blocked process reports. " + said, fields)), [number])
+
+
 REAL_IS_KEY = check_input.is_collected_text_key
 REAL_SAME = check_input.same_input_value
+
+
+def name_key_without_database(key):
+    """_is_name_key as it was before `database` was a name: only a key that ends in `name` or `names`."""
+    return isinstance(key, str) and re.search(r"names?\Z", key.strip().lower()) is not None
 REAL_WITHOUT_TEXT = check_input.without_collected_text
 REAL_KEPT_STRING = check_input._kept_string
 
@@ -1890,6 +1973,7 @@ MEASURED_PLANTS = [
     ("without_collected_text", names_not_handed_over,
      "test_a_write_up_that_quotes_a_name_with_digits_is_not_stopped_on_them_and_the_name_is_still_no_support"),
     ("_is_name_key", REAL_IS_KEY, "test_only_a_name_is_handed_over_to_be_ignored_and_a_name_with_no_letter_hides_nothing"),
+    ("_is_name_key", name_key_without_database, "test_the_database_of_a_target_of_a_finding_is_a_name_that_leaves_the_data_and_joins_ignore"),
     ("without_collected_text", list_strings_leave_no_null, "test_a_list_of_names_keeps_its_count_as_support"),
     # Round 2 of PR 23.
     ("without_collected_text", names_with_no_length_cap, "test_a_name_over_the_length_cap_is_not_handed_over"),

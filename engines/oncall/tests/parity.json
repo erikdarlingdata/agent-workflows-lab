@@ -1321,10 +1321,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -1663,10 +1665,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -3250,10 +3254,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -5045,10 +5051,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -6562,10 +6570,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -7136,10 +7146,12 @@
             {
              "fields": {
               "Blocked sessions": "3",
-              "Database": "StackOverflow2013",
-              "Head blocker session": "57"
+              "Head blocker session": "57",
+              "context_names": [
+               null
+              ]
              },
-             "heading": "Blocking"
+             "heading": null
             }
            ],
            "current_value": 3.0,
@@ -7258,10 +7270,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -7485,10 +7499,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              null
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -10680,10 +10696,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -11246,10 +11264,12 @@
             {
              "fields": {
               "Blocked sessions": "3",
-              "Database": "StackOverflow2013",
-              "Head blocker session": "57"
+              "Head blocker session": "57",
+              "context_names": [
+               null
+              ]
              },
-             "heading": "Blocking"
+             "heading": null
             }
            ],
            "current_value": 3.0,
@@ -11368,10 +11388,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -11595,10 +11617,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              null
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -13506,10 +13530,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -14072,10 +14098,12 @@
             {
              "fields": {
               "Blocked sessions": "3",
-              "Database": "StackOverflow2013",
-              "Head blocker session": "57"
+              "Head blocker session": "57",
+              "context_names": [
+               null
+              ]
              },
-             "heading": "Blocking"
+             "heading": null
             }
            ],
            "current_value": 3.0,
@@ -14194,10 +14222,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,
@@ -14410,10 +14440,12 @@
            {
             "fields": {
              "Blocked sessions": "3",
-             "Database": "StackOverflow2013",
-             "Head blocker session": "57"
+             "Head blocker session": "57",
+             "context_names": [
+              null
+             ]
             },
-            "heading": "Blocking"
+            "heading": null
            }
           ],
           "current_value": 3.0,

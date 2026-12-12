@@ -1,0 +1,45 @@
+{
+  "description": "The context of an alert that is a string and not a list or an object. It has no label, so it is no figure and no name, and the record for check-input holds null in its place. A string there could hold a number of its own (4242), and a number is never read out of text that has no label.",
+  "step": "to-finding",
+  "input": {
+    "claim": {
+      "status": "claimed",
+      "request_id": "c5000000-0000-0000-0000-000000000003",
+      "brief": {
+        "brief_format": 1,
+        "composed_at": "2026-01-15T10:20:30Z",
+        "request": {
+          "id": "c5000000-0000-0000-0000-000000000003",
+          "server": "test-server-1",
+          "family": "blocking",
+          "first_metric": "Blocking Detected",
+          "alert_count": 1
+        },
+        "alerts": [
+          {
+            "alert_time": "2026-01-15T10:19:00Z",
+            "metric": "Blocking Detected",
+            "current_value": 3,
+            "threshold_value": 2,
+            "muted": false,
+            "detail_text": "3 sessions blocked by session 57",
+            "context": "orders 4242"
+          }
+        ],
+        "findings": [],
+        "hints": []
+      }
+    }
+  },
+  "expect": {
+    "status": "ok",
+    "cut": false,
+    "page_keys": [
+      "alerts",
+      "findings",
+      "hints",
+      "request"
+    ],
+    "check_context": null
+  }
+}

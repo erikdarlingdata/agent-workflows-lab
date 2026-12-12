@@ -80,13 +80,20 @@ def evidence_line(item):
 # and `input_buffer` are texts that one session controls. `name` takes every key that ends in `_name` (`object_name`,
 # `database_name`, `server_name`): anyone who can create an object on a monitored server chooses its name, so digits in
 # it must not support a number of the write-up. A write-up that quotes a name with digits then stops at the number
-# check, which is the safe side. `queries` and `batches` are not listed, because the `query_text`
+# check, which is the safe side. `database` (and `databases`) is a name too: Lite writes the name of a database in
+# `findings[].remediation.targets[].database`, with no `_name` after it. `queries` and `batches` are not listed, because the `query_text`
 # inside each of their rows is. A name that is not here is not read as text, and neither is a camelCase or a hyphen key,
 # because Lite answers in snake_case. That is the limit that the number check README lists.
 COLLECTED_TEXT_KEY = re.compile(
     r"(?:^|_)(?:(?:text|sql|statement|batch|command|query|xml|plan|message|note|error|detail|reason|description"
-    r"|application|app|program|host|hostname|login|user|username|name|transaction_name|input_buffer)s?|hint)(?:_name)?\Z"
+    r"|application|app|program|host|hostname|login|user|username|name|database|transaction_name|input_buffer"
+    r"|path|mount_point)s?|hint)(?:_name)?\Z"
 )
+# `path` and `mount_point` are names Lite writes under keys that end in no `name` (round 2 of PR 363): `longest_pending_requests_file_path`
+# is a path (McpHealthParserTools.cs) and `volume_mount_point` a mount point (McpServerInfoTools.cs). `host` and `app` were already
+# collected text, and `blocked_client_app`, `blocking_client_app` (McpBlockingTools.cs) and `host` (McpServerRegistryTools.cs) are names too.
+# `server` is a name as well (McpHealthTools.cs and about 70 other tools write the display name of a server under it) and is NOT
+# listed: it is the key of the server of every finding, which each expectation of this folder and of the parity files reads as data.
 
 # The resource of a lock that `sp_getapplock` takes, as `wait_resource` shows it: `APPLICATION: 5:0:[name]:(8e14701f)`.
 # The name is what the caller of `sp_getapplock` chose, and any user of a database can call it, so the name is left out
@@ -130,8 +137,9 @@ def _without_key_lock_hash(text):
     return KEY_LOCK_HASH.sub(lambda hit: hit.group(1) + "()", text)
 
 
-# The key of a name, which is the end of a key that is a collected text (`database_name`, `object_names`, `login_name`).
-NAME_KEY = re.compile(r"names?\Z")
+# The key of a name, which is the end of a key that is a collected text (`database_name`, `object_names`, `login_name`,
+# `database`, `databases`).
+NAME_KEY = re.compile(r"(?:names?|databases?|(?:^|_)(?:hosts?|apps?|paths?|mount_points?))\Z")
 # The longest dropped name that is handed to the number check. A name of SQL Server is at most 128 characters.
 MAX_NAME_LENGTH = 256
 
@@ -298,7 +306,12 @@ def night_window(finding):
     investigation step reads some shapes that this check does not (`2026-01-15 00:00:00Z`, a lower-case t), so skipping the
     comparison would keep every call as data, and a call is left out instead (PR 59 review)."""
     investigate = finding.get("investigate")
-    inner = investigate.get("finding") if isinstance(investigate, dict) else None
+    return window_of(investigate.get("finding") if isinstance(investigate, dict) else None)
+
+
+def window_of(inner):
+    """night_window for the finding that the investigation was given itself (the `investigate.finding` of night_window, which
+    is also the `finding` input of the investigation step): the same answer, so the step runner and this check read one window."""
     if not isinstance(inner, dict) or not ("window_start" in inner or "window_end" in inner):
         return None
     try:
@@ -356,6 +369,19 @@ def window_mismatch(given, window):
     elif hours_of(given["hours_back"]) != hours:
         reasons.append("its hours_back is not the hours of the window")
     return "; ".join(reasons) or None
+
+
+def call_window_problem(tool, given, window):
+    """Why a call of this tool with this input is no read of the window of the night, or None when it is one (or when the
+    tool takes no window, or there is no window to compare with). `window` is what night_window or window_of answered. This is
+    the one rule of the number data of this check and of the step runner, which counts a call that fails it as a call that did
+    not work, so a read of other hours never stands in for a read of the window of the finding."""
+    if window is None or tool in TOOLS_WITHOUT_WINDOW:
+        return None
+    # A window of the finding that does not read leaves every call of a tool that takes one out.
+    if window == UNREADABLE_WINDOW:
+        return "the window of the finding does not read as two times with a zone"
+    return window_mismatch(given, window)
 
 
 def step_output(value):
@@ -445,15 +471,12 @@ def run(doc, config):
             # be checked, so the write-up has no claim to support from it.
             messages.append(f"the call to {tool} was left out of the data: its answer is not a JSON object")
             continue
-        if mine and window is not None and tool not in TOOLS_WITHOUT_WINDOW:
-            # A call for another window (or with no window given) says nothing of this night: a peak of days earlier could
-            # back a number about last night. The investigation step's prompt tells the agent to pass the window of the input.
-            # A window of the finding that does not read leaves every call of a tool that takes one out.
-            wrong = ("the window of the finding does not read as two times with a zone" if window == UNREADABLE_WINDOW
-                     else window_mismatch(given, window))
-            if wrong:
-                messages.append(f"the call to {tool} was left out of the data: {wrong}")
-                continue
+        # A call for another window (or with no window given) says nothing of this night: a peak of days earlier could
+        # back a number about last night. The investigation step's prompt tells the agent to pass the window of the input.
+        wrong = call_window_problem(tool, given, window) if mine else None
+        if wrong:
+            messages.append(f"the call to {tool} was left out of the data: {wrong}")
+            continue
         if mine:
             results.append(without_collected_text(without_echoed_inputs(t.get("result"), given), names))
             continue
