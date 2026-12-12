@@ -114,6 +114,14 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), RefuseRedi
 JSON_KINDS = {list: "array", str: "string", int: "number", float: "number", bool: "boolean", type(None): "null"}
 
 
+def body_bytes(body):
+    """The bytes that a runner call posts, and that max_body_bytes counts: compact JSON with the characters as they are, in UTF-8.
+    n8n posts the same bytes (JSON.stringify), so a body is the same size on every engine; a plain json.dumps writes each
+    character that is not ASCII as an escape of 6 or 12 bytes, and a body with much such text passed n8n and was refused here.
+    A lone surrogate is written as the escape that JSON.stringify writes for it (a plain encode would raise)."""
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace")
+
+
 def not_an_object(what, answer):
     """The text of an answer that is JSON but not an object: it names the kind and never repeats the answer."""
     return f"{what} is a JSON {JSON_KINDS.get(type(answer), 'value')}, not an object"
@@ -411,7 +419,7 @@ class Runner:
         self.waits = {s["name"]: s.get("timeout_seconds", 30) + 30 for s in steps}
 
     def __call__(self, name, body, tries=1):
-        data = json.dumps(body).encode("utf-8")
+        data = body_bytes(body)
         req = urllib.request.Request(f"{self.url}/steps/{name}", data=data, method="POST",
                                      headers={"Content-Type": "application/json", "X-Step-Runner-Key": self.key})
         for attempt in range(1, tries + 1):
