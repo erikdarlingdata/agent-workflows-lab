@@ -39,8 +39,12 @@ def main(step: str, body: str, runner_url: str, runner_key: str, timeout_seconds
         body = json.loads(body)
     # Compact JSON with the characters as they are, in UTF-8: the bytes that n8n posts (JSON.stringify), so the same body is the
     # same size on every engine and max_body_bytes counts the same bytes. A lone surrogate is written as the escape that
-    # JSON.stringify writes for it (a plain encode would raise).
-    data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace")
+    # JSON.stringify writes for it (a plain encode would raise). The text of a number can still differ: the body is the JSON text
+    # that the flow's JavaScript wrote, which Python reads and writes again, so a number below 0.0001 (1e-5, 1e-7) has another
+    # length than in n8n. That is a few bytes for each such number against max_body_bytes (6,000,000 at most), so it changes the
+    # outcome only for a body at the limit, and it is left: writing numbers as JavaScript does would need a float formatter
+    # for the sake of a few bytes (L1 of PR 377).
+    data =json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace")
     # A body over max_body_bytes is not sent, as the runner would refuse it with a 413: the answer is an error whose output
     # names the outcome body_too_large, and the step stops like any other error (#212). A body of exactly max_body_bytes is sent,
     # as the runner refuses only length > max_body_bytes. None checks nothing.

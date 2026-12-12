@@ -23,6 +23,8 @@ import functools
 import http.client
 import json
 import re
+import socket
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -56,6 +58,90 @@ class FollowNoRedirect(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+class CallClock:
+    """The time of the whole call (C3-2 and M1 of PR 377). A timer for the whole time sets `expired` and shuts down the socket of
+    the connection, so any read that is blocked on it ends, in any phase: the status line and each header, which a server can send
+    a byte at a time (http.client takes a line of 64 KiB and 100 headers, each byte under the time of a read), as well as the body.
+    A shutdown from the timer's thread works on Windows, where signal.setitimer does not exist. A socket that is opened after the
+    time is up is shut down at once. The connect itself is not cut: it ends at the time of one connect."""
+
+    def __init__(self, seconds):
+        self.expired = False
+        self._sock = None
+        self._lock = threading.Lock()
+        self._timer = threading.Timer(seconds, self._fire)
+        self._timer.daemon = True
+
+    def start(self):
+        self._timer.start()
+
+    def stop(self):
+        self._timer.cancel()
+
+    def _fire(self):
+        with self._lock:
+            self.expired = True
+            sock = self._sock
+        self._cut(sock)
+
+    def watch(self, sock):
+        with self._lock:
+            self._sock = sock
+            late = self.expired
+        if late:
+            self._cut(sock)
+
+    @staticmethod
+    def _cut(sock):
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # the other side has closed it already
+
+
+class WatchedMixin:
+    """A connection that hands its socket to the clock of the call, once it is connected (and after the TLS wrap, for https)."""
+
+    def __init__(self, *args, clock, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.clock = clock
+
+    def connect(self):
+        super().connect()
+        self.clock.watch(self.sock)
+
+
+class WatchedHTTPConnection(WatchedMixin, http.client.HTTPConnection):
+    pass
+
+
+class WatchedHTTPSConnection(WatchedMixin, http.client.HTTPSConnection):
+    pass
+
+
+class WatchedHTTPHandler(urllib.request.HTTPHandler):
+    handler_order = 400  # urllib's own handlers are 500, and the first handler that opens the request wins
+
+    def __init__(self, clock):
+        super().__init__()
+        self.clock = clock
+
+    def http_open(self, req):
+        return self.do_open(functools.partial(WatchedHTTPConnection, clock=self.clock), req)
+
+
+class WatchedHTTPSHandler(urllib.request.HTTPSHandler):
+    handler_order = 400
+
+    def __init__(self, clock):
+        super().__init__()
+        self.clock = clock
+
+    def https_open(self, req):
+        return self.do_open(functools.partial(WatchedHTTPSConnection, clock=self.clock), req, context=self._context)
 
 
 def shown(text):
@@ -521,11 +607,18 @@ def call(tool: str, arguments: dict, lite_url: str, lite_token: str, timeout_sec
     headers = {"Authorization": "Bearer " + lite_token, "Content-Type": "application/json",
                "Accept": "application/json, text/event-stream"}
     # timeout_seconds is also the time of the whole call, from here to the last byte of the answer: it is the limit of each
-    # socket read, which a server that sends a byte now and then never reaches, so the call would have no end.
+    # socket read, which a server that sends a byte now and then never reaches, so the call would have no end. The clock
+    # ends a read that is blocked in any phase (the status line, a header, the body) by shutting its socket down.
     deadline = time.monotonic() + timeout_seconds
+    clock = CallClock(timeout_seconds)
+    out_of_time = {"error": {"message": f"Lite did not finish its answer to {tool} within {timeout_seconds} seconds"}}
+    clock.start()
     try:
         # The empty ProxyHandler keeps the token off any proxy that the environment of the job names (#485).
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), FollowNoRedirect)
+        # Their handler_order puts them before the default http and https handlers, which then are never reached.
+        opener.add_handler(WatchedHTTPHandler(clock))
+        opener.add_handler(WatchedHTTPSHandler(clock))
         with opener.open(urllib.request.Request(lite_url, body, headers), timeout=timeout_seconds) as answer:
             # One byte past the cap is read, so an answer over it is told from one that ends at it (#34). The worker is a
             # long-lived process, so the size of the answer is bounded here. The reads are of 64 KiB at most. A single read
@@ -536,11 +629,14 @@ def call(tool: str, arguments: dict, lite_url: str, lite_token: str, timeout_sec
             while got <= LITE_ANSWER_MAX_BYTES:
                 block = answer.read1(min(READ_BLOCK_BYTES, LITE_ANSWER_MAX_BYTES + 1 - got))
                 if not block:
+                    # A shut-down socket reads as the end of an answer that has no Content-Length.
+                    if clock.expired:
+                        return out_of_time
                     break
                 blocks.append(block)
                 got += len(block)
-                if time.monotonic() >= deadline:
-                    return {"error": {"message": f"Lite did not finish its answer to {tool} within {timeout_seconds} seconds"}}
+                if clock.expired or time.monotonic() >= deadline:
+                    return out_of_time
             if got > LITE_ANSWER_MAX_BYTES:
                 return {"error": {"message": f"Lite's answer to {tool} is over {LITE_ANSWER_MAX_BYTES} bytes"}}
             raw = b"".join(blocks)
@@ -556,8 +652,13 @@ def call(tool: str, arguments: dict, lite_url: str, lite_token: str, timeout_sec
             return {"error": {"message": f"Lite answered {refused.code}, a redirect, and the step follows no redirect"}}
         return {"error": {"message": f"Lite answered {refused.code}"}}
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as problem:
+        # What http.client makes of an answer that the clock cut (a bad status line, an incomplete read) is not the cause.
+        if clock.expired:
+            return out_of_time
         return {"error": {"message": f"Lite did not answer: {problem.__class__.__name__}"}}
-    data = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
+    finally:
+        clock.stop()
+    data =[line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
     try:
         doc = json.loads(data[0] if data else text)
     except (ValueError, RecursionError):

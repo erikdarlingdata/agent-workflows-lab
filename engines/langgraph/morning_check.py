@@ -29,6 +29,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -105,11 +106,86 @@ class RefuseRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class CallClock:
+    """The time of the whole Lite call (the gap that PR 377 left in LiteMCP). A timer for the whole time sets `expired` and shuts
+    down the socket of the connection, so any read that is blocked on it ends, in any phase: the status line and each header,
+    which a server can send a byte at a time (http.client takes a line of 64 KiB and 100 headers, each byte under the time of
+    a read), as well as the body. A shutdown from the timer's thread works on Windows, where signal.setitimer does not exist. A
+    socket that is opened after the time is up is shut down at once. The connect itself is not cut: it ends at the time of one
+    connect."""
+
+    def __init__(self, seconds):
+        self.expired = False
+        self._sock = None
+        self._lock = threading.Lock()
+        self._timer = threading.Timer(seconds, self._fire)
+        self._timer.daemon = True
+
+    def start(self):
+        self._timer.start()
+
+    def stop(self):
+        self._timer.cancel()
+
+    def _fire(self):
+        with self._lock:
+            self.expired = True
+            sock = self._sock
+        self._cut(sock)
+
+    def watch(self, sock):
+        with self._lock:
+            self._sock = sock
+            late = self.expired
+        if late:
+            self._cut(sock)
+
+    @staticmethod
+    def _cut(sock):
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # the other side has closed it already
+
+
+# The clock of the Lite call that is running in this thread, or None. OPENER stays the one opener of the runner and Lite
+# calls (the cases that stand in for it keep working), and its connections hand their socket to the clock if there is one.
+CALL_CLOCK = contextvars.ContextVar("call_clock", default=None)
+
+
+class WatchedMixin:
+    def connect(self):
+        super().connect()  # for https, the TLS wrap is inside, so the socket given on is the wrapped one
+        clock = CALL_CLOCK.get()
+        if clock is not None:
+            clock.watch(self.sock)
+
+
+class WatchedHTTPConnection(WatchedMixin, http.client.HTTPConnection):
+    pass
+
+
+class WatchedHTTPSConnection(WatchedMixin, http.client.HTTPSConnection):
+    pass
+
+
+class WatchedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(WatchedHTTPConnection, req)
+
+
+class WatchedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(WatchedHTTPSConnection, req, context=self._context)
+
+
 # The opener of the runner and Lite calls: urlopen's default handlers with RefuseRedirects in the place of the redirect
 # handler, and an empty ProxyHandler so that the key and the token go to the address given and never to a proxy from the
 # environment or the system. Every address goes direct, with no check of the host, because the lab runs on one computer
-# (#485).
-OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), RefuseRedirects())
+# (#485). The two Watched handlers are the default http and https handlers, with connections that hand their socket to the
+# clock of a Lite call.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), RefuseRedirects(), WatchedHTTPHandler, WatchedHTTPSHandler)
 
 JSON_KINDS = {list: "array", str: "string", int: "number", float: "number", bool: "boolean", type(None): "null"}
 
@@ -118,7 +194,11 @@ def body_bytes(body):
     """The bytes that a runner call posts, and that max_body_bytes counts: compact JSON with the characters as they are, in UTF-8.
     n8n posts the same bytes (JSON.stringify), so a body is the same size on every engine; a plain json.dumps writes each
     character that is not ASCII as an escape of 6 or 12 bytes, and a body with much such text passed n8n and was refused here.
-    A lone surrogate is written as the escape that JSON.stringify writes for it (a plain encode would raise)."""
+    A lone surrogate is written as the escape that JSON.stringify writes for it (a plain encode would raise).
+    The text of a number can still differ from JavaScript's, because Python writes a float its own way: 1.0 is 3 bytes here and 1
+    in n8n, -0.0 is 4 and 1, 1e20 is 5 and 21, and a number such as 1e-5 or 1e-7 differs by a byte or two. That is a few bytes for
+    each such number against max_body_bytes (6,000,000 at most), so it changes the outcome only for a body at the limit, and it is
+    left: writing floats as JavaScript does would need a float formatter for the sake of a few bytes (L1 of PR 377)."""
     return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace")
 
 
@@ -625,6 +705,8 @@ def token_walked(value, token):
 # The most bytes of one Lite answer the engine reads. The largest page of the recorded nights in engines/lite-replay is
 # under 200 KB, so 8 MiB is far above a page that Lite gives.
 LITE_ANSWER_MAX_BYTES = 8 * 1024 * 1024
+# The time of one whole Lite call, in seconds: the timeout of n8n's MCP Client node and TOOL_SECONDS of the Windmill flow.
+LITE_CALL_SECONDS = 60
 
 
 class LiteMCP:
@@ -633,16 +715,23 @@ class LiteMCP:
     replay file gives and what the morning-check steps read, and a failed call as {"status": "error", "message": ...}, as a
     replay file without the answer."""
 
-    def __init__(self, url, token):
-        self.url, self.token = url, token
+    def __init__(self, url, token, seconds=LITE_CALL_SECONDS):
+        self.url, self.token, self.seconds = url, token, seconds
 
     def __call__(self, tool, args):
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                            "params": {"name": tool, "arguments": args}}).encode("utf-8")
         headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json",
                    "Accept": "application/json, text/event-stream"}
+        # `seconds` is the time of the whole call, from here to the last byte of the answer, where n8n's MCP Client node and the
+        # Windmill step give the call 60 s too. It was the limit of each read, which a Lite that sends a byte now and then
+        # never reaches: the clock ends a read that is blocked in any phase (the status line, a header, the body).
+        clock = CallClock(self.seconds)
+        out_of_time = {"status": "error", "message": f"Lite did not finish its answer to {tool} within {self.seconds} seconds"}
+        marked = CALL_CLOCK.set(clock)
+        clock.start()
         try:
-            with OPENER.open(urllib.request.Request(self.url, body, headers), timeout=60) as resp:
+            with OPENER.open(urllib.request.Request(self.url, body, headers), timeout=self.seconds) as resp:
                 # One byte past the cap is read, so an answer over it is told from one that ends at it. The engine is a
                 # long-running process and no step kill reaches this read, so the answer's size is bounded here.
                 # In blocks of 64 KiB: one read(n) of a chunked answer makes a bytes object for each chunk before it joins
@@ -651,6 +740,9 @@ class LiteMCP:
                 while got <= LITE_ANSWER_MAX_BYTES:
                     block = resp.read(min(65536, LITE_ANSWER_MAX_BYTES + 1 - got))
                     if not block:
+                        # A shut-down socket reads as the end of an answer that has no Content-Length.
+                        if clock.expired:
+                            return out_of_time
                         break
                     blocks.append(block)
                     got += len(block)
@@ -665,8 +757,14 @@ class LiteMCP:
         except urllib.error.HTTPError as e:
             return {"status": "error", "message": f"Lite answered {e.code} to {tool}"}
         except (OSError, ValueError, http.client.HTTPException) as e:
+            # What http.client makes of an answer that the clock cut (a bad status line, an incomplete read) is not the cause.
+            if clock.expired:
+                return out_of_time
             return {"status": "error", "message": f"Lite did not answer {tool}: {type(e).__name__}"}
-        data = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
+        finally:
+            clock.stop()
+            CALL_CLOCK.reset(marked)
+        data =[line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
         try:
             doc = json.loads(data[0] if data else text)
         except (ValueError, RecursionError):
