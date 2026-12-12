@@ -2740,7 +2740,7 @@ INSTALL_PLANTS = [
     ("sp_add_schedule never runs", "install", "IF @schedule_id IS NULL BEGIN EXECUTE msdb.dbo.sp_add_schedule", "IF @schedule_id IS NOT NULL BEGIN EXECUTE msdb.dbo.sp_add_schedule"),
     ("the attach test does not look for the schedule", "install", "AND js.schedule_id = @schedule_id ) BEGIN EXECUTE msdb.dbo.sp_attach_schedule",
      "AND 1 = 1 ) BEGIN EXECUTE msdb.dbo.sp_attach_schedule"),
-    ("the warning of a disabled job reads any job", "install", "WHERE j.name = @job_name AND j.enabled = 0 ) BEGIN RAISERROR", "WHERE 1 = 1 AND j.enabled = 0 ) BEGIN RAISERROR"),
+    ("the warning of a disabled job reads any job", "install", "WHERE j.job_id = @job_id AND j.enabled = 0 ) BEGIN RAISERROR", "WHERE 1 = 1 AND j.enabled = 0 ) BEGIN RAISERROR"),
     ("the warning of a disabled schedule reads any schedule", "install", "WHERE s.schedule_id = @schedule_id AND s.enabled = 0 ) BEGIN RAISERROR",
      "WHERE 1 = 1 AND s.enabled = 0 ) BEGIN RAISERROR"),
     ("the length of the output path is counted in characters", "install", "IF DATALENGTH(N'$(alarm_folder)\\state\\job-output.txt') / 2 > 200",
@@ -2750,10 +2750,12 @@ INSTALL_PLANTS = [
     ("the stop for a schedule of this name leaves out the second schedule of that name", "install", "WHERE s.name = N'missed-run-alarm hourly' ) > 1 OR EXISTS",
      "WHERE s.name = N'missed-run-alarm hourly' ) > 99 OR EXISTS"),
     ("the stop for another schedule of the job is gone", "install", "AND s.name <> N'missed-run-alarm hourly' ) BEGIN THROW 50115", "AND s.name <> N'x' ) BEGIN THROW 50115"),
+    ("the stop for a schedule of this name leaves out its owner", "install", "AND ISNULL(IS_SRVROLEMEMBER(N'sysadmin', SUSER_SNAME(s.owner_sid)), 0) <> 1 )",
+     "AND ISNULL(IS_SRVROLEMEMBER(N'sysadmin', SUSER_SNAME(s.owner_sid)), 0) <> 5 )"),
     ("the stop for a disabled proxy login leaves out the disabled flag", "install", "AND sp.is_disabled = 1 )", "AND sp.is_disabled = 0 )"),
     ("the stop for a long alarm_folder is off by one", "install", "/ 2 > 200 BEGIN THROW 50117", "/ 2 > 201 BEGIN THROW 50117"),
-    ("the schedule is attached by name", "install", "sp_attach_schedule @job_name = @job_name, @schedule_id = @schedule_id;",
-     "sp_attach_schedule @job_name = @job_name, @schedule_name = @schedule_name;"),
+    ("the schedule is attached by name", "install", "sp_attach_schedule @job_id = @job_id, @schedule_id = @schedule_id;",
+     "sp_attach_schedule @job_name = @job_name, @schedule_id = @schedule_id;"),
     ("the id of a new schedule is not taken from sp_add_schedule", "install", "@schedule_id = @schedule_id OUTPUT", "@schedule_id = @schedule_id"),
     # Round 2 of PR 42 (low 3): the id is set again before the attach test, and a login is enabled before the 50116 test.
     ("the id of a new schedule is set again as the newest schedule of any name", "install", "@schedule_id = @schedule_id OUTPUT; END; IF NOT EXISTS",
@@ -3150,11 +3152,14 @@ JOB_STOP = (
     r"OR j\.delete_level <> 0 OR EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysjobsteps AS js WHERE js\.job_id = j\.job_id AND js\.step_id <> 1 \) \) \) "
     r"BEGIN THROW 50114,")
 SCHEDULE_STOP = (
-    # A schedule of the name that is not attached to the alarm job stops. The owner is not tested: sp_add_schedule gives a new schedule to the login
-    # that ran the script, so a rerun by another sysadmin has to pass (round 1 of PR 42, findings 1 and 2).
+    # A schedule of the name that is not attached to the alarm job stops, and so does one whose owner is not a member of sysadmin: sp_add_schedule
+    # gives a new schedule to the login that ran the script, so a rerun by another sysadmin passes, and an older version of the script attached
+    # a schedule without looking at its owner.
     r"IF EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = N'missed-run-alarm hourly' AND NOT EXISTS \( SELECT 1/0 "
     r"FROM msdb\.dbo\.sysjobschedules AS jsc JOIN msdb\.dbo\.sysjobs AS j ON j\.job_id = jsc\.job_id WHERE jsc\.schedule_id = s\.schedule_id "
     r"AND j\.name = N'missed-run-alarm' \) \) OR \( SELECT COUNT_BIG\(\*\) FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = N'missed-run-alarm hourly' \) > 1 "
+    r"OR EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = N'missed-run-alarm hourly' "
+    r"AND ISNULL\(IS_SRVROLEMEMBER\(N'sysadmin', SUSER_SNAME\(s\.owner_sid\)\), 0\) <> 1 \) "
     r"OR EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysjobs AS j JOIN msdb\.dbo\.sysjobschedules AS jsc ON jsc\.job_id = j\.job_id "
     r"JOIN msdb\.dbo\.sysschedules AS s ON s\.schedule_id = jsc\.schedule_id WHERE j\.name = N'missed-run-alarm' AND s\.name <> N'missed-run-alarm hourly' \) "
     r"BEGIN THROW 50115,")
@@ -3182,8 +3187,8 @@ def job_problems(install):
     # The length of the path is counted in UTF-16 code units, as msdb stores it: LEN counts a character outside the BMP once under an _SC collation.
     if LENGTH_STOP not in install:
         problems.append("an alarm_folder that makes the output path longer than 200 UTF-16 code units does not stop with 50117")
-    if "sp_attach_schedule @job_name = @job_name, @schedule_id = @schedule_id;" not in install:
-        problems.append("the schedule is not attached by its id")
+    if "sp_attach_schedule @job_id = @job_id, @schedule_id = @schedule_id;" not in install:
+        problems.append("the schedule is not attached to the job by its id")
     # The id of a new schedule comes from sp_add_schedule and nothing sets it again before the attach test: a later read of the newest
     # schedule of any name would attach another schedule (round 2 of PR 42, low 3).
     if not re.search(SCHEDULE_ID_FROM_ADD, install):
@@ -3201,7 +3206,7 @@ def job_problems(install):
         problems.append("the schedule is not attached only when the job does not hold it yet")
     if "schedule_enabled = s.enabled" not in install:
         problems.append("the last row does not show schedule_enabled")
-    if not re.search(r"FROM msdb\.dbo\.sysjobs AS j WHERE j\.name = @job_name AND j\.enabled = 0 \) BEGIN RAISERROR\(N'Warning: the job [^']*', 0, 1\) WITH NOWAIT; END;", install):
+    if not re.search(r"FROM msdb\.dbo\.sysjobs AS j WHERE j\.job_id = @job_id AND j\.enabled = 0 \) BEGIN RAISERROR\(N'Warning: the job [^']*', 0, 1\) WITH NOWAIT; END;", install):
         problems.append("a disabled job is not warned about, or the warning does not read the job of this name")
     if not re.search(r"FROM msdb\.dbo\.sysschedules AS s WHERE s\.schedule_id = @schedule_id AND s\.enabled = 0 \) BEGIN RAISERROR\(N'Warning: the schedule [^']*', 0, 1\) WITH NOWAIT; END;", install):
         problems.append("a disabled schedule is not warned about, or the warning does not read the schedule that the script uses")
@@ -3332,8 +3337,8 @@ def start_check_batch_with(install, statement, end_of_batch=""):
 SCHEDULE_ID_LOOKUP = r"DECLARE @schedule_id integer = \( SELECT s\.schedule_id FROM msdb\.dbo\.sysschedules AS s WHERE s\.name = @schedule_name \); "
 SCHEDULE_ADD_WHEN_NEW = r"IF @schedule_id IS NULL BEGIN EXECUTE msdb\.dbo\.sp_add_schedule "
 SCHEDULE_ATTACH_TEST = (
-    r"IF NOT EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysjobschedules AS js JOIN msdb\.dbo\.sysjobs AS j ON j\.job_id = js\.job_id "
-    r"WHERE j\.name = @job_name AND js\.schedule_id = @schedule_id \) BEGIN EXECUTE msdb\.dbo\.sp_attach_schedule ")
+    r"IF NOT EXISTS \( SELECT 1/0 FROM msdb\.dbo\.sysjobschedules AS js "
+    r"WHERE js\.job_id = @job_id AND js\.schedule_id = @schedule_id \) BEGIN EXECUTE msdb\.dbo\.sp_attach_schedule ")
 # The id from sp_add_schedule and the attach test as one run of text: nothing sets the id between them.
 SCHEDULE_ID_FROM_ADD = r"@schedule_id = @schedule_id OUTPUT; END; " + SCHEDULE_ATTACH_TEST
 
@@ -3358,7 +3363,11 @@ def stops_copy_problems(install, live):
         if len(found) != 1:
             problems.append(f"the {name} is not one batch of the install script")
             continue
-        text = found[0][found[0].index(start):].strip("\n")
+        # The whole batch is compared, from its first character, so a statement above its DECLARE is checked too. Only the comment in front of the
+        # code is left out: the copy is the text after it (see the header of install_stops_test.sql).
+        text = found[0].strip("\n")
+        if text.startswith("/*"):
+            text = text[text.index("*/") + len("*/"):].strip("\n")
         for old, new in changes:
             if old not in text:
                 problems.append(f"the {name} of the install script has no {old}")
@@ -3385,7 +3394,10 @@ class InstallScriptTests(unittest.TestCase):
         for what, planted_install, planted_live in (
                 ("the stop of a job that the script did not make", install, live.replace("THROW 50118,", "THROW 50999,", 1)),
                 ("the stop of a schedule that the job does not hold", install.replace("THROW 50119,", "THROW 50999,", 1), live),
-                ("the stop of a login that is not a Windows user", install.replace("sp.type <> N'U'", "sp.type <> N'S'", 1), live)):
+                ("the stop of a login that is not a Windows user", install.replace("sp.type <> N'U'", "sp.type <> N'S'", 1), live),
+                ("a statement above the DECLARE of the job batch", install.replace("DECLARE\n    @job_name sysname", "SELECT 1;\nDECLARE\n    @job_name sysname", 1), live),
+                ("a statement above the DECLARE of the proxy login batch",
+                 install.replace("DECLARE\n    @proxy_account sysname", "SELECT 1;\nDECLARE\n    @proxy_account sysname", 1), live)):
             with self.subTest(defect=what):
                 self.assertNotEqual((planted_install, planted_live), (install, live))
                 self.assertTrue(stops_copy_problems(planted_install, planted_live), f"the planted defect '{what}' passed")
