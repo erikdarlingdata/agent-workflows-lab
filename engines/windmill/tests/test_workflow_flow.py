@@ -1375,6 +1375,48 @@ class ScriptCases(unittest.TestCase):
         self.assertEqual(main({"step": "d"}, None)["failed"], True)
         self.assertEqual(main(None, None), {"stop": None, "failed": False, "message": None, "report": None})
 
+    def test_loop_collect_writes_a_key_that_is_not_text_as_its_json_text(self):
+        main = sent(self.loop_collect.main, 0)
+        records = [{"v": {"id": 5}}, {"v": {"id": True}}, {"v": {"id": None}}, {"v": {"id": "t"}}]
+        self.assertEqual(list(main(records, "v.id")), ["5", "true", "null", "t"])
+
+    REFERENCE = "$var:f/lab/step_runner_key"
+
+    @staticmethod
+    def worker_resolves(value, depth=0):
+        """A stand-in for the worker that replaces a string of the form of a reference in the arguments of a job, at the top level,
+        inside an object and inside a list."""
+        if isinstance(value, str):
+            return "<resolved>" if value.startswith(("$var:", "$res:")) else value
+        if isinstance(value, dict):
+            return {k: ScriptCases.worker_resolves(v, depth + 1) for k, v in value.items()}
+        if isinstance(value, list):
+            return [ScriptCases.worker_resolves(v, depth + 1) for v in value]
+        return value
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow")
+    def test_a_collected_string_in_the_form_of_a_reference_reaches_a_script_unchanged_as_data(self):
+        node = subprocess.Popen(["node", "-e", JS_EVAL], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        self.addCleanup(node.stdin.close)
+        walk = Walk(node, None)
+        set_fields = load(FLOW_DIR / "set_fields.py", "set_fields_script")
+        for expr, want in [("flow_input.text", self.REFERENCE), ("({ inner: flow_input.text, list: [flow_input.text] })",
+                                                                 {"inner": self.REFERENCE, "list": [self.REFERENCE]})]:
+            with self.subTest(expr=expr):
+                text = walk.js("m", BUILDER.data(expr)["expr"], {}, {"text": self.REFERENCE})
+                self.assertEqual(self.worker_resolves(text), text)
+                self.assertEqual(set_fields.main(**self.worker_resolves({"value": text})), want)
+        # the same string as an object argument is replaced by the worker: the flow never gives one
+        self.assertNotEqual(self.worker_resolves({"inner": self.REFERENCE}), {"inner": self.REFERENCE})
+
+    def test_each_computed_input_of_a_script_module_is_one_json_text(self):
+        for doc_name in ("morning-check", "change-review", "oncall"):
+            flow = BUILDER.build(json.loads((ROOT / "workflows" / f"{doc_name}.json").read_text(encoding="utf-8")))
+            for m in walk(flow["value"]["modules"]):
+                for name, t in transforms(m).items():
+                    if t["type"] == "javascript":
+                        self.assertTrue(t["expr"].startswith("JSON.stringify(") and t["expr"].endswith(")"), (doc_name, m["id"], name))
+
     def test_loop_collect_keys_the_records_by_a_dotted_path_and_collects_one_answer(self):
         main = sent(self.loop_collect.main, 0)
         one, two = {"v": {"id": "a"}, "s": 1}, {"v": {"id": "b"}, "s": 2}
@@ -1384,7 +1426,7 @@ class ScriptCases(unittest.TestCase):
         self.assertEqual(main([one, two]), [one, two])
         self.assertEqual(main(None, "v.id"), {})
         self.assertEqual(main(None), [])
-        self.assertEqual(main([{"v": {"id": 7}}, {"v": 5}, {"w": 1}], "v.id"), {"7": {"v": {"id": 7}}, "None": {"w": 1}})
+        self.assertEqual(main([{"v": {"id": 7}}, {"v": 5}, {"w": 1}], "v.id"), {"7": {"v": {"id": 7}}, "null": {"w": 1}})
 
     def test_a_loop_record_holds_the_item_and_the_answer_of_each_id_in_order_and_null_for_a_step_that_did_not_run(self):
         record = sent(self.loop_record.main, 1, 3)("v", {"id": 1}, ["a", "b"], {"a": 5, "z": 9})
