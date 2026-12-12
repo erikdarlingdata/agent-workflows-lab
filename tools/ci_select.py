@@ -37,7 +37,7 @@ What the pull request gate skips (gate_skips): the merge run (a push to main or 
 run all of it.
 - The three plant-only Windmill files run on a pull request only when it changes a path they read or import: a file under
   engines/windmill or one of PLANT_INPUTS (the morning-check engine and the folders it imports, the step runner's files, the n8n
-  morning-check wiring).
+  morning-check wiring, the workflow files the flow tests build flows from and the workflow checker that push.py runs on them).
 - Python 3.13 runs on a pull request only when it changes one of the two LangGraph requirements files (REQUIREMENTS_FILES).
 - components/overnight-events-reader/test-restart.sql runs on a pull request only when it changes a file under
   components/overnight-events-reader or .github/workflows/ci.yml. The plan writes the `sql_restart` output for the step.
@@ -54,7 +54,8 @@ What runs (the rules the cases in tools/test_ci_select.py pin):
 - Windows input no runs no Windows file. Inputs yes and auto run the whole Windows set (WINDOWS_SET) among the selected files, so
   a ready pull request and a push run every Windows file whenever a test file runs.
 - The `ci-ok` job of the workflow runs `check` on the results of the other jobs and fails when a job the plan asked for did not
-  succeed, or when a change that is not documentation selected no file.
+  succeed, or when a change that is not documentation selected no file. A draft pull request has no Windows job, so its job reports
+  under the name ci-draft and only a run that can include Windows reports as ci-ok.
 - The plan job first runs tools/test_ci_select.py, so a change to this script that called itself documentation fails the plan job
   and so ci-ok (#558). The step fails unless the unittest summary, read from stderr alone, holds `Ran N tests` with N above 0 and
   ends in a plain `OK` line, so a change that quits with 0 at load or skips every case fails it too. A step that finds no such
@@ -178,7 +179,7 @@ WINDMILL_FOLDER = "engines/windmill/"
 # agents of engines/step-runner. A change to any of them can break a plant, so it runs the plant files. Add a path here when
 # flow_support.py reads or imports one (a case runs flow_support in a child process and fails on an imported file this list misses).
 PLANT_INPUTS = ("engines/morning-check/", "engines/step-runner/", "components/approval-gate/", "components/fix-test/",
-                "components/clean-result-control/")
+                "components/clean-result-control/", "workflows/", "components/workflow-spec/")
 # A pull request that changes one of these also runs 3.13, so each file is installed by a pull request (a pull request runs 3.10 only
 # otherwise, and the 3.10 file is the only one of the two that installs).
 REQUIREMENTS_FILES = (REQUIREMENTS_PY310, REQUIREMENTS_OTHER)

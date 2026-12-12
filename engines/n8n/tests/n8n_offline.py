@@ -173,7 +173,13 @@ class Evaluator:
         self.proc.stdout.close()
 
 
+class McpFailed(Exception):
+    """What the `lite` hook raises for a read of an MCP Client node that fails to connect (the node's own error handling continues)."""
+
+
 class Run:
+    failed_node_passes_input = True  # what a failed MCP Client node outputs: its input item with an `error`, or only the `error`
+
     def __init__(self, workflow, step, lite, execution_id, max_nodes=2000, clock=None, resume_url=None):
         self.wf, self.step, self.lite, self.execution_id = workflow, step, lite, execution_id
         self.resume_url = resume_url  # `$execution.resumeUrl`, undefined when none
@@ -265,7 +271,13 @@ class Run:
             found = []
             for item in items:
                 arguments = self.expr(p["jsonInput"], item, prev)
-                answered = self.lite(p["tool"]["value"], arguments)
+                try:
+                    answered = self.lite(p["tool"]["value"], arguments)
+                except McpFailed:
+                    # a read that fails to connect continues on error. Whether n8n then hands on the item that the node was given is
+                    # not settled, so a run states it: the item with an error added, or only the error
+                    found.append({**item, "error": "could not connect"} if self.failed_node_passes_input else {"error": "could not connect"})
+                    continue
                 # an McpResult is the whole result of the MCP Client (an isError result, content that is no list), any other answer is
                 # what content[0].text holds
                 found.append(dict(answered) if isinstance(answered, McpResult) else {"content": [{"type": "text", "text": answered}]})
