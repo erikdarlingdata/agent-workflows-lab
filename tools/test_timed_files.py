@@ -10,6 +10,7 @@ follow, and that is not in NOT_ALONE, fails. Python 3.10 or later, standard libr
 
 import ast
 import contextlib
+import importlib.util
 import io
 import pathlib
 import re
@@ -23,6 +24,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 TREE = HERE.parent
 SOURCE = HERE / "timed_files.py"
 WORKFLOW = TREE / ".github" / "workflows" / "repeat-timed.yml"
+IMPORTS_WORKFLOW = TREE / ".github" / "workflows" / "timed-imports.yml"
 
 
 def load(source):
@@ -489,6 +491,76 @@ def case_the_gate_passes_only_on_success_and_the_list_names_each_case(m):
     return problems
 
 
+def case_the_imports_check_fails_on_a_timed_file_the_repeat_cannot_import_and_names_it(m):
+    """imports_command imports each file that the repeat runs (#381, test_lite_deadline.py died at import in the repeat job because
+    it imports langgraph and the job installed nothing). A tree whose timed files import fine passes, and the file's own main does
+    not run. A timed file that imports a package that is not installed fails the run, the output names that file and the package
+    and not the files that passed, and the folder of the file is on the path (a helper beside it imports). It fails with no import
+    on another Python, and on a tree with no timed case."""
+    problems = []
+    with tempfile.TemporaryDirectory() as folder:
+        root = make_tree(folder)
+        (root / "x" / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+        # Its main would end the process with 5 if the file ran as __main__, and it needs the helper beside it.
+        (root / "x" / "test_e.py").write_text(
+            HEAD + "import helper\nclass T(unittest.TestCase):\n    def test_a(self):\n        time.monotonic()\nif __name__ == '__main__':\n    raise SystemExit(5)\n",
+            encoding="utf-8")
+        lines = []
+        problems += is_exactly("the exit code when every file imports", m.imports_command(root, environ={}, out=lines.append), 0)
+        problems += is_exactly("the OK lines", sorted(ln for ln in lines if ln.startswith("OK")),
+                               ["OK   x/test_a.py imports", "OK   x/test_c.py imports", "OK   x/test_e.py imports"])
+        (root / "x" / "test_d.py").write_text(
+            HEAD + "import no_such_package_of_the_repeat_job\nclass T(unittest.TestCase):\n    def test_a(self):\n        time.monotonic()\n",
+            encoding="utf-8")
+        lines = []
+        problems += is_exactly("the exit code with a file that cannot be imported", m.imports_command(root, environ={}, out=lines.append), 1)
+        text = "\n".join(lines)
+        problems += [] if "FAIL x/test_d.py cannot be imported" in text else ["the output does not name x/test_d.py as failed"]
+        problems += [] if "no_such_package_of_the_repeat_job" in text else ["the output does not show the missing package"]
+        problems += [] if "TOTAL files=4 cannot_be_imported=1" in text else ["the total line is wrong: " + text[-300:]]
+        problems += [f"the output names {name} as failed" for name in ("test_a.py", "test_c.py", "test_e.py") if f"FAIL x/{name}" in text]
+        calls = []
+        problems += is_exactly("the exit code on another Python", m.imports_command(root, lambda rel: calls.append(rel) or (0, []), {"EXPECTED_PYTHON": "2.7"}, lines.append), 1)
+        problems += is_exactly("the imports on another Python", calls, [])
+        problems += is_exactly("the files imported", (m.imports_command(root, lambda rel: calls.append(rel) or (0, []), {}, lines.append), calls),
+                               (0, ["x/test_a.py", "x/test_c.py", "x/test_d.py", "x/test_e.py"]))
+        for name in ("test_a.py", "test_c.py", "test_d.py", "test_e.py"):
+            (root / "x" / name).write_text("import unittest\n", encoding="utf-8")
+        calls.clear()
+        problems += is_exactly("the exit code of a tree with no timed case", m.imports_command(root, lambda rel: calls.append(rel) or (0, []), {}, lines.append), 1)
+        problems += is_exactly("the imports of a tree with no timed case", calls, [])
+    return problems
+
+
+def case_the_repeat_installs_the_requirements_file_of_its_python_and_the_install_names_what_is_missing(m):
+    """The repeat job runs Python 3.13 and installs the file that tools/ci_select.py gives 3.13 (not the pin of 3.10), which is in
+    the tree. install_command runs pip install -r on that file with the Python that runs it and returns pip's exit code, and fails with
+    no call to pip for a tree that lacks the file."""
+    problems = []
+    spec = importlib.util.spec_from_file_location("ci_select_for_the_requirements", HERE / "ci_select.py")
+    ci_select = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = ci_select
+    spec.loader.exec_module(ci_select)
+    problems += is_exactly("the Python of the repeat", m.REPEAT_PYTHON, "3.13")
+    problems += is_exactly("the requirements of the repeat", m.REPEAT_REQUIREMENTS, ci_select.requirements_for(m.REPEAT_PYTHON))
+    problems += [] if (TREE / m.REPEAT_REQUIREMENTS).is_file() else [f"{m.REPEAT_REQUIREMENTS} is not in the tree"]
+    commands = []
+
+    def fake_pip(command, cwd=None):
+        commands.append((command, cwd))
+        return types.SimpleNamespace(returncode=7)
+
+    lines = []
+    problems += is_exactly("the exit code of pip", m.install_command(TREE, fake_pip, lines.append), 7)
+    problems += is_exactly("the pip command", [c for c, _ in commands],
+                           [[sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-r", str(TREE / m.REPEAT_REQUIREMENTS)]])
+    commands.clear()
+    with tempfile.TemporaryDirectory() as folder:
+        problems += is_exactly("the exit code of a tree with no file", m.install_command(folder, fake_pip, lines.append), 1)
+    problems += is_exactly("the pip commands of a tree with no file", commands, [])
+    return problems
+
+
 def jobs_of(text):
     """{job name: its text} of the jobs section of a workflow file."""
     jobs, name = {}, None
@@ -535,6 +607,11 @@ def workflow_problems(text):
     for needle in ('python-version: "3.13"', 'EXPECTED_PYTHON: "3.13"', "run: python tools/timed_files.py run"):
         if needle not in repeat:
             problems.append(f"repeat has no line {needle!r}")
+    # The install of the packages (#381) comes before the passes, and reads its file from tools/timed_files.py.
+    if "      - run: python tools/timed_files.py install\n" not in repeat:
+        problems.append("repeat does not install the packages of the timed cases")
+    elif "timed_files.py run" in repeat and repeat.index("timed_files.py install") > repeat.index("timed_files.py run"):
+        problems.append("repeat installs the packages after its passes")
     if "    needs: repeat\n" not in gate:
         problems.append("repeat-ok does not need repeat")
     if not re.search(r"^    if: always\(\)$", gate, re.MULTILINE):
@@ -563,6 +640,44 @@ def workflow_problems(text):
     problems += [f"an action is not pinned to a commit: {u}" for u in uses if not re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u)]
     problems += [f"a run line reads an expression: {line.strip()}" for line in text.split("\n") if line.strip().startswith("run:") and "${{" in line]
     return problems
+
+
+def imports_workflow_problems(text):
+    """What is wrong with the text of timed-imports.yml (#381): it starts for a pull request alone, reads the contents and nothing
+    else, runs one job on Python 3.13 that installs the packages of the repeat with the same command as repeat-timed.yml and only
+    then imports the timed files on that Python, and keeps no credential and no unpinned action."""
+    problems = []
+    jobs = jobs_of(text)
+    problems += is_exactly("the jobs", sorted(jobs), ["imports"])
+    job = jobs.get("imports", "")
+    if not re.search(r"^    timeout-minutes: \d+$", job, re.MULTILINE):
+        problems.append("the job has no timeout")
+    for needle in ('python-version: "3.13"', 'EXPECTED_PYTHON: "3.13"', "      - run: python tools/timed_files.py install\n",
+                   "        run: python tools/timed_files.py imports"):
+        if needle not in job:
+            problems.append(f"the job has no line {needle!r}")
+    if "timed_files.py install" in job and "timed_files.py imports" in job and job.index("timed_files.py install") > job.index("timed_files.py imports"):
+        problems.append("the job imports before it installs")
+    triggers = "\n".join(line for line in (top_block(text, "on") or "").split("\n") if not line.strip().startswith("#"))
+    if not triggers.startswith("  pull_request:\n    paths:\n"):
+        problems.append("the workflow does not start on a pull request with a paths list")
+    problems += [f"a trigger besides pull_request: {line.strip()}" for line in triggers.split("\n")
+                 if re.fullmatch(r"  [\w_]+:\s*", line) and line.strip() != "pull_request:"]
+    problems += is_exactly("the permissions", top_block(text, "permissions"), "  contents: read")
+    if text.count("uses: actions/checkout@") != text.count("persist-credentials: false"):
+        problems.append("a checkout keeps its credential")
+    problems += [f"a permission of write: {line.strip()}" for line in text.split("\n")
+                 if not line.strip().startswith("#") and re.search(r":\s*write\b", line)]
+    uses = re.findall(r"^\s*(?:- )?uses: (\S+)", text, re.MULTILINE)
+    problems += is_exactly("the actions", [u.split("@")[0] for u in uses], ["actions/checkout", "actions/setup-python"])
+    problems += [f"an action is not pinned to a commit: {u}" for u in uses if not re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u)]
+    problems += [f"a run line reads an expression: {line.strip()}" for line in text.split("\n") if line.strip().startswith("run:") and "${{" in line]
+    return problems
+
+
+def case_the_check_workflow_installs_like_the_repeat_and_then_imports_the_timed_files(m):
+    """The text of .github/workflows/timed-imports.yml has no problem."""
+    return imports_workflow_problems(IMPORTS_WORKFLOW.read_text(encoding="utf-8"))
 
 
 def case_the_workflow_has_a_gate_that_fails_unless_the_repeat_succeeded(m):
@@ -622,10 +737,13 @@ CASES = [
     case_the_workflow_has_a_gate_that_fails_unless_the_repeat_succeeded,
     case_a_clock_in_a_module_beside_a_test_file_that_imports_it_makes_the_cases_timed,
     case_the_speed_of_the_runner_is_logged_at_the_start_and_after_a_failed_pass_and_changes_no_result,
+    case_the_imports_check_fails_on_a_timed_file_the_repeat_cannot_import_and_names_it,
+    case_the_check_workflow_installs_like_the_repeat_and_then_imports_the_timed_files,
+    case_the_repeat_installs_the_requirements_file_of_its_python_and_the_install_names_what_is_missing,
 ]
 CASES_BY_NAME = {case.__name__: case for case in CASES}
 (NOT_ALONE_CASE, TREE_CASE, FINDER, CASE_LIST, PROBLEM, HANGS, PYTHON, EVERY_PASS, REPEAT, GATE, WORKFLOW_CASE, SIBLING_CASE,
- SPEED) = (case.__name__ for case in CASES)
+ SPEED, IMPORTS, IMPORTS_WORKFLOW_CASE, INSTALL) = (case.__name__ for case in CASES)
 
 # The statement of timed_cases that follows the names in a tuple of the class, which several plants edit.
 LISTED = ("                found.update(text for text in listed.get(node, {}).get(sub.attr, ())\n"
@@ -804,6 +922,17 @@ PLANTS = [
      "(node.value is not None and holds_an_instance(node.value)):", CASE_LIST),
     ("an annotated value that makes an object is not read", "(names_a_class(node.annotation) or node.value is not None and holds_an_instance(node.value)):",
      "(names_a_class(node.annotation)):", CASE_LIST),
+    ("a file that cannot be imported passes the check", "    return 1 if failed else 0\n", "    return 0\n", IMPORTS),
+    ("the check runs the main of the file", '"timed_import_check"', '"__main__"', IMPORTS),
+    ("the check does not put the folder of the file on the path", "sys.path[0] = os.path.dirname(path)\n", "sys.path[0] = os.getcwd()\n", IMPORTS),
+    ("the check names no file that failed", 'out(f"FAIL {rel} cannot be imported', 'out(f"FAIL file cannot be imported', IMPORTS),
+    ("the check runs on another Python", '        out(f"imports error: {problem}")\n        return 1\n', '        out(f"imports error: {problem}")\n', IMPORTS),
+    ("the repeat installs the file pinned on 3.10", 'REPEAT_REQUIREMENTS = "engines/langgraph/requirements.txt"',
+     'REPEAT_REQUIREMENTS = "engines/langgraph/requirements-py310.txt"', INSTALL),
+    ("the repeat installs a file that is not there", 'REPEAT_REQUIREMENTS = "engines/langgraph/requirements.txt"',
+     'REPEAT_REQUIREMENTS = "engines/langgraph/requirements-none.txt"', INSTALL),
+    ("the install runs pip for another Python", '[sys.executable, "-m", "pip", "install"', '["pip", "install"', INSTALL),
+    ("the install drops the exit code of pip", ".returncode\n\n\ndef import_one", ".returncode * 0\n\n\ndef import_one", INSTALL),
     ("the event loops of a module beside the file are not read", "    loops = set().union(*(loop_names(each) for each in trees))\n", "    loops = loop_names(tree)\n", SIBLING_CASE),
 ]
 
@@ -837,10 +966,29 @@ WORKFLOW_PLANTS = [
     ("one job can write", "    timeout-minutes: 15\n    steps:\n", "    timeout-minutes: 15\n    permissions:\n      contents: write\n    steps:\n"),
     ("a manual run cancels the daily run", "github.run_id }}\n  cancel-in-progress: false", "github.run_id }}\n  cancel-in-progress: true"),
     ("the runs share a group", "group: ${{ github.workflow }}-${{ github.run_id }}", "group: ${{ github.workflow }}-${{ github.ref }}"),
-    ("a checkout is a tag", "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0\n        with:\n          persist-credentials: false\n      # No pip install",
-     "actions/checkout@v6 # v6.1.0\n        with:\n          persist-credentials: false\n      # No pip install"),
+    ("a checkout is a tag", "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0\n        with:\n          persist-credentials: false\n      - uses: actions/setup-python",
+     "actions/checkout@v6 # v6.1.0\n        with:\n          persist-credentials: false\n      - uses: actions/setup-python"),
+    ("the repeat installs nothing", "      - run: python tools/timed_files.py install\n", ""),
     ("the setup is a tag", "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0", "actions/setup-python@v6 # v6.3.0"),
     ("the setup is a short hash", "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1", "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a"),
+]
+
+
+# (name, the exact text to replace once in timed-imports.yml, its replacement): imports_workflow_problems must report a problem.
+IMPORTS_WORKFLOW_PLANTS = [
+    ("the job does not install", "      - run: python tools/timed_files.py install\n", ""),
+    ("the job does not import", "        run: python tools/timed_files.py imports", "        run: python tools/timed_files.py list"),
+    ("the job imports before it installs", "      - run: python tools/timed_files.py install\n",
+     "      - env:\n          EXPECTED_PYTHON: \"3.13\"\n        run: python tools/timed_files.py imports\n      - run: python tools/timed_files.py install\n"),
+    ("the job runs another Python", 'python-version: "3.13"', 'python-version: "3.12"'),
+    ("the job does not name its Python", 'EXPECTED_PYTHON: "3.13"', 'EXPECTED_PYTHON: "3.12"'),
+    ("the job has no timeout", "    timeout-minutes: 5\n", ""),
+    ("the trigger is pull_request_target", "  pull_request:\n", "  pull_request_target:\n"),
+    ("a push trigger is added", "  pull_request:\n", "  push:\n  pull_request:\n"),
+    ("the token can write", "permissions:\n  contents: read\n", "permissions:\n  contents: write\n"),
+    ("a checkout keeps its credential", "        with:\n          persist-credentials: false\n", ""),
+    ("an action is a tag", "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1", "actions/setup-python@v6"),
+    ("a run line reads an expression", "run: python tools/timed_files.py imports", "run: python tools/timed_files.py imports ${{ github.ref }}"),
 ]
 
 
@@ -869,6 +1017,13 @@ class Cases(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(text.count(old), 1, f"plant {name!r}: the text to replace is not in the workflow exactly once")
                 self.assertNotEqual(workflow_problems(text.replace(old, new)), [], f"plant {name!r} passed the workflow case")
+
+    def test_every_imports_workflow_plant_is_caught(self):
+        text = IMPORTS_WORKFLOW.read_text(encoding="utf-8")
+        for name, old, new in IMPORTS_WORKFLOW_PLANTS:
+            with self.subTest(name):
+                self.assertEqual(text.count(old), 1, f"plant {name!r}: the text to replace is not in the workflow exactly once")
+                self.assertNotEqual(imports_workflow_problems(text.replace(old, new)), [], f"plant {name!r} passed the workflow case")
 
     def test_the_module_and_its_cases_parse_as_python_3_10(self):
         ast.parse(SOURCE.read_text(encoding="utf-8"), feature_version=(3, 10))

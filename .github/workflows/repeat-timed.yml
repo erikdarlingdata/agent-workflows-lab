@@ -7,6 +7,10 @@
 # that fails fails the job.
 # The six LangGraph scripts and the overnight events script have no case ids and cannot run alone (NOT_ALONE in
 # tools/timed_files.py). ci.yml runs the six in its Linux shards, and the overnight events script in its sql job.
+# The job installs the LangGraph requirements first (tools/timed_files.py install, the file is REPEAT_REQUIREMENTS there): a timed
+# case of the LangGraph tests imports langgraph (engines/langgraph/tests/test_lite_deadline.py, #380), and without the packages all
+# three passes of that file died at import (#381). timed-imports.yml installs the same way and imports each timed file on a pull
+# request, because this workflow never runs on one.
 # The job repeat-ok fails unless the repeat job succeeded, so a repeat that failed, was cancelled or never started is not read as a
 # pass. The last job, alarm, opens or updates one issue when repeat-ok did not succeed on the daily run (see the alarm job of ci.yml,
 # which is the same job for ci-ok).
@@ -34,10 +38,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      # No pip install: no timed case needs a package, and the LangGraph scripts that do are not in the repeat.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
+          cache: pip
+      # The packages that a timed case imports (#381): the requirements file of 3.13 (not the pin of 3.10), named in one place,
+      # REPEAT_REQUIREMENTS in tools/timed_files.py, which timed-imports.yml reads too.
+      - run: python tools/timed_files.py install
       # Three passes of each timed case, in a row. The run fails when the Python it runs is not 3.13, when no timed case is found,
       # when a pass ran fewer cases than it was asked for or skipped all of them, and when any pass fails.
       - env:
