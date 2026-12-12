@@ -87,7 +87,8 @@ def whole_copy(path):
 
 
 def size(body):
-    return len(json.dumps(body).encode("utf-8"))
+    """The bytes that the runner calls post and that max_body_bytes counts: compact UTF-8 JSON, as n8n posts it (E3)."""
+    return len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
 def night(workflow, max_body_bytes=None):

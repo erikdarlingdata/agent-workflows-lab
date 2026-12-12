@@ -645,16 +645,16 @@ def answer_cap_problems(lite):
             return f"lite_call raised {type(failed).__name__}"
 
     problems = []
-    original_read, sizes = http.client.HTTPResponse.read, []
+    original_read, sizes = http.client.HTTPResponse.read1, []  # lite_call reads with read1, one socket read at a time (C3-2)
 
-    def counted_read(response, amt=None):
-        sizes.append(amt)
+    def counted_read(response, amt=-1):
+        sizes.append(None if amt is None or amt < 0 else amt)
         return original_read(response, amt)
     try:
         for number, (name, past, mode, stream) in enumerate(ANSWER_CAP_CASES):
             body = capped_answer(ANSWER_CAP + past, stream)
             if number == 0:
-                with mock.patch.object(http.client.HTTPResponse, "read", counted_read):
+                with mock.patch.object(http.client.HTTPResponse, "read1", counted_read):
                     got = ask(body, mode, stream)
                 if not sizes or any(size is None or size > ANSWER_BLOCK for size in sizes):
                     largest = max((size for size in sizes if size is not None), default=0)
@@ -684,7 +684,7 @@ def answer_cap_problems(lite):
 
 # Each plant takes out one part of the cap, and names the case that must find it (#34).
 ANSWER_CAP_PLANTS = [
-    ("the whole read back", [("answer.read(min(READ_BLOCK_BYTES, LITE_ANSWER_MAX_BYTES + 1 - got))", "answer.read()")],
+    ("the whole read back", [("answer.read1(min(READ_BLOCK_BYTES, LITE_ANSWER_MAX_BYTES + 1 - got))", "answer.read()")],
      ANSWER_HELD_CASE),
     ("no cap check", [("if got > LITE_ANSWER_MAX_BYTES:", "if False:")], "an answer one byte over the cap"),
     ("no check of the bytes still owed", [('if getattr(answer, "length", None):', "if False:")], ANSWER_SHORT_CASE),

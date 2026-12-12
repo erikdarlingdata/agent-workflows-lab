@@ -10,6 +10,8 @@ and the flow stops at it like at any other error. The cases run the real scripts
   stop of the run that the fixture names (the other engines read the same file);
 - the boundary: a body of exactly the limit is sent, and one byte more is not (the runner refuses only `length > max_body_bytes`),
   for runner_step.py and for the call of wait_step.py;
+- a body with much non-ASCII text, with the limit at the bytes that n8n counts for it (Node.js: the UTF-8 length of JSON.stringify),
+  is sent by both scripts, and the runner reads that many bytes (E3: both count compact UTF-8 JSON, as n8n does);
 - a call with no max_body_bytes is not checked;
 - every runner module of the built flow, and the wait module, carries the one limit: the flow of the parity fixture has no approval
   part and so no wait, which is why the flow of workflows/morning-check.json is built too.
@@ -57,10 +59,12 @@ class Runner:
 
     def __init__(self):
         self.calls = []
-        kept = self.calls
+        self.lengths = []  # the Content-Length of each call
+        kept, lengths = self.calls, self.lengths
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
+                lengths.append(int(self.headers["Content-Length"]))
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
                 kept.append((self.path.rsplit("/", 1)[-1], body))
                 answer = json.dumps({"status": "ok", "continue": True, "output": {"continue": True, "requests": []}}).encode("utf-8")
@@ -86,8 +90,20 @@ class Runner:
 
 
 def sent_bytes(body):
-    """What runner_step.py and wait_step.py post: json.dumps(body) as UTF-8."""
-    return len(json.dumps(body).encode("utf-8"))
+    """What runner_step.py and wait_step.py post, and what n8n posts (JSON.stringify): compact JSON with the characters as they
+    are, as UTF-8."""
+    return len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace"))
+
+
+N8N_COUNT = ("let s = ''; process.stdin.on('data', d => s += d).on('end', () => "
+             "console.log(Buffer.byteLength(JSON.stringify(JSON.parse(s)), 'utf8')));")
+
+
+def n8n_bytes(body):
+    """The bytes that the n8n export counts for the body: the UTF-8 length of JSON.stringify(body), worked out by Node.js (the
+    body goes in as ASCII-only JSON, so the pipe does not change it)."""
+    done = subprocess.run(["node", "-e", N8N_COUNT], input=json.dumps(body), capture_output=True, text=True, check=True, timeout=60)
+    return int(done.stdout)
 
 
 class RealRunnerWalk(flows.Smoke):
@@ -152,6 +168,30 @@ def boundary_problems(step_script, wait_script):
     return problems
 
 
+def n8n_problems(step_script, wait_script):
+    """E3: a body with much non-ASCII text (a lone surrogate, nesting and the spaces of a default json.dumps too), with the limit
+    at the bytes that n8n counts for it, is sent by runner_step.py and by the call of wait_step.py, and the runner reads exactly
+    that many bytes. The bytes of a plain json.dumps are about twice as many, so that body was refused here and passed on n8n."""
+    body = {"text": "é€\U0001F600" * 200 + "\ud800", "list": [1, 2, {"k": "v"}], "n": None}
+    want = n8n_bytes(body)
+    problems = []
+    if sent_bytes(body) != want:
+        problems.append(f"the count of the test ({sent_bytes(body)}) is not the count of n8n ({want})")
+    for name, call in (("runner_step", lambda url, limit: step_script.main("s", body, url, "k", timeout_seconds=5, max_body_bytes=limit)),
+                       ("wait_step", lambda url, limit: wait_script.build_again(url, "k", body, 5, None, limit))):
+        runner = Runner()
+        try:
+            try:
+                call(runner.url, want)
+            except RuntimeError as problem:
+                problems.append(f"{name}: a body of {want} bytes by the count of n8n, with that limit, was refused: {problem}")
+            if runner.lengths != [want]:
+                problems.append(f"{name}: the runner got {runner.lengths} bytes, not [{want}]")
+        finally:
+            runner.close()
+    return problems
+
+
 def limit_problems(builder):
     """Where a module of a built flow that calls the runner lacks the one limit. The parity fixture has no approval part, so its
     flow holds no wait module: the flow of workflows/morning-check.json (it has one) is built too, and must hold a wait."""
@@ -187,6 +227,9 @@ class BodySize(unittest.TestCase):
 
     def test_a_body_of_exactly_the_limit_is_sent_and_one_byte_more_is_not(self):
         self.assertEqual(boundary_problems(loaded(FLOW_DIR / "runner_step.py"), loaded(FLOW_DIR / "wait_step.py")), [])
+
+    def test_a_body_with_non_ascii_text_at_the_limit_counted_as_n8n_counts_it_is_sent(self):
+        self.assertEqual(n8n_problems(loaded(FLOW_DIR / "runner_step.py"), loaded(FLOW_DIR / "wait_step.py")), [])
 
     def test_a_call_with_no_limit_is_not_checked(self):
         runner = Runner()

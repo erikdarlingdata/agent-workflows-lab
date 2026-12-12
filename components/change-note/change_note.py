@@ -16,6 +16,7 @@ Exit codes: 0 when the note was written, 1 for bad input and for a crash.
 import json
 import re
 import sys
+import unicodedata
 from datetime import datetime, timezone
 
 STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "error")
@@ -29,6 +30,7 @@ MAX_DEPTH = 120
 TOO_DEEP = f"the input is nested too deeply: at most {MAX_DEPTH} levels of arrays and objects are read"
 READ_FAILURES = (OSError, ValueError, RecursionError)
 MAX_UNSUPPORTED = 20
+MAX_CODE = 400  # the longest text a code span of the note shows: the cut of the morning report's code()
 # The naming of the parts an investigation could not read is the one of components/investigation-report (report.py): at most 10, and a
 # part is named only when it is a tool of the step's own calls.
 MAX_NAMED = 10
@@ -73,10 +75,13 @@ def shown(value):
 
 def code(text):
     """The text on one line in a code span whose fence is longer than any run of backticks inside it, so that a name or a value from
-    the collected data shows as text and never renders as a link, an image or HTML. A span cannot hold a line break: every run of white
-    space, a line feed included, becomes one space first, so the text cannot move a line of the note. The same rule as the code() of
-    the morning report, which a step of this folder does not import."""
-    one = " ".join(str(text).split()) or "(empty)"
+    the collected data shows as text and never renders as a link, an image or HTML. A span cannot hold a line break: every control (Cc)
+    or format (Cf) character, a NUL or a bidi override among them, becomes a space first, then every run of white space, a line feed
+    included, becomes one space, and the text is cut to MAX_CODE characters, so the text cannot move a line of the note or reorder it.
+    The same rule as the code() of the morning report, which a step of this folder does not import. A lone surrogate is left as it is:
+    change-review-write-note writes it as an escape."""
+    blanked = "".join(" " if unicodedata.category(c) in ("Cc", "Cf") else c for c in str(text))
+    one = " ".join(blanked.split())[:MAX_CODE] or "(empty)"
     longest = max((len(run) for run in re.findall(r"`+", one)), default=0)
     fence = "`" * (longest + 1)
     pad = " " if one.startswith("`") or one.endswith("`") else ""
@@ -108,8 +113,9 @@ def verdict_matches(word, rule):
     return VERDICT_OF_RULE.get(rule) == word
 
 
-def gates_required(state):
-    return state == "ready"
+def gates_required(change):
+    """Only a ready set of server_config has gates: a set of another source is not judged, so the sample reads and the gates are skipped for it."""
+    return change["state"] == "ready" and change["source"] == "server_config"
 
 
 def agent_allowed(verdict):
@@ -174,10 +180,10 @@ def gates_shape(value):
             and all(isinstance(g, dict) and g.get("status") in STATUS_WORDS and isinstance(g.get("continue"), bool) for g in value.values()))
 
 
-def read_gates(value, state, problems):
+def read_gates(value, change, problems):
     """The gates, when the step ran them. A set that was not placed has none."""
     if value is None:
-        if gates_required(state):
+        if gates_required(change):
             problems.append("gates is required for a ready set")
         return None
     if not gates_shape(value):
@@ -382,7 +388,7 @@ def not_judged_lines(verdict):
 
 
 def restart_lines(change, verdict):
-    if change["state"] != "ready":
+    if not gates_required(change):  # a set that was not judged has no start time to report
         return []
     restart = verdict["restart"]
     if restart.get("server_start") is None and not restart.get("start_in_window"):
@@ -457,7 +463,7 @@ def evaluate(document):
             problems.append(f"{name} is not text")
     verdict = read_verdict(document.get("verdict"), problems)
     change = read_set(document.get("set"), problems)
-    gates = read_gates(document.get("gates"), change["state"], problems) if change else None
+    gates = read_gates(document.get("gates"), change, problems) if change else None
     agent = read_agent(document.get("investigation"), document.get("number_check"), verdict, problems) if verdict else None
     if verdict and change and not problems:
         problems.extend(tie_problems(server, as_of, change, gates, verdict))

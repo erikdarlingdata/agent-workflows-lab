@@ -53,7 +53,7 @@ def by_value(value):
 
 
 def size(body):
-    return len(json.dumps(body).encode("utf-8"))
+    return len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace"))  # as runner_step.py posts (E3)
 
 
 def failed_runs(case):

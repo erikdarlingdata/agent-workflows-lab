@@ -2,8 +2,8 @@
 
     python engines/langgraph/tests/test_body_size.py
 
-interpreter.py measures the body of a step as the UTF-8 bytes of json.dumps(body), which are the bytes that Runner
-(morning_check.py) posts, and a body over --max-body-bytes is not posted: the step stops with status error and outcome
+interpreter.py measures the body of a step as the bytes of mc.body_bytes(body): compact JSON with the characters as they are,
+in UTF-8, which are the bytes that Runner (morning_check.py) posts and the bytes that n8n posts and counts (E3), and a body over --max-body-bytes is not posted: the step stops with status error and outcome
 body_too_large. It prints one FLAG line for each case and plant and exits 1 if one fails:
 - body-parity-point: the shared parity point of workflows/tests/body-too-large.parity.json. interpreter.py runs the fixture's
   workflow as a process, with --max-body-bytes set to the fixture's limit, against a local stand-in of the runner that records
@@ -12,8 +12,8 @@ body_too_large. It prints one FLAG line for each case and plant and exits 1 if o
 - body-boundary-ascii and body-boundary-multibyte: through the real Runner against the same local server, which counts the bytes
   of each request, a body whose posted bytes are exactly the limit is sent (and the server read that many), and one whose posted
   bytes are the limit plus one is not, and stops with error and body_too_large (the runner refuses only `length > max_body_bytes`):
-  once with ASCII only and once with a text of 1, 2, 3 and 4 byte characters. json.dumps writes each character that is not ASCII
-  as an escape (6 bytes, 12 for a 4 byte one), so each limit is taken from the bytes the server read, not from the text;
+  once with ASCII only and once with a text of 1, 2, 3 and 4 byte characters. The limit is taken from the bytes the server read,
+  and those must be the bytes that n8n counts (the UTF-8 length of the compact JSON, not the escapes of a plain json.dumps);
 - body-go-on: a go_on step over the limit is not stopped, and the step after it runs.
 - one case for each other kind of runner call (GW2b of #212: every runner call goes through `measured`), each run in process
   through the real Runner with a document and a limit under which that call's body is the first one over the limit; the runner
@@ -31,7 +31,7 @@ body_too_large. It prints one FLAG line for each case and plant and exits 1 if o
     check's output as resume_check, the last check that ran, not null;
   - body-call-decide: a verified check with a long jwt_payload; the check is sent, decide is not and answers body_too_large.
 - body-plant-*: a copy of interpreter.py with one change, which the named case must catch: no check, `>=` for `>`, `<` for `>`,
-  the measure of other bytes than the posted ones (ensure_ascii=False), the flag not reaching the check, and one call of each
+  the measure of other bytes than the posted ones (a plain json.dumps, with escapes), the flag not reaching the check, and one call of each
   kind above sent past `measured` (start-run, finish-run, restart, wait: the check with no answer, check, decide). One plant
   is of morning_check.py, whose wait_for_approval holds the rule for both graphs (#243): the check that was not sent kept as
   call_check (check-not-sent-kept). The parity point runs its plants as a process too. A plant whose text is not in its file
@@ -186,8 +186,11 @@ def boundary(module, context, text, label):
     size = posted[0]["read"]  # the posted bytes, as the server read them
     if posted[0]["length"] != size:
         return False, f"Content-Length {posted[0]['length']} and {size} bytes read"
-    measure = len(json.dumps(posted[0]["body"]).encode("utf-8"))
+    # What n8n counts (E3): the UTF-8 bytes of JSON.stringify(body), compact JSON with the characters as they are.
+    measure = len(json.dumps(posted[0]["body"], ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     problems = []
+    if size != measure:
+        problems.append(f"the posted bytes ({size}) are not the bytes that n8n counts ({measure})")
     calls, stopped = run_in_process(module, doc, size, server, folder, f"{label}1")
     sent = [c for c in calls if c["step"] == BIG_STEP]
     if [(c["length"], c["read"]) for c in sent] != [(size, size)]:
@@ -198,7 +201,7 @@ def boundary(module, context, text, label):
         problems.append(f"a body of the limit plus one ({size} bytes, limit {size - 1}) was sent")
     elif stop_of_run(calls) != TOO_LARGE:
         problems.append(f"the limit plus one stopped as {stop_of_run(calls)}")
-    return not problems, f"posted {size} bytes (json.dumps measure {measure}, text {len(text.encode('utf-8'))} UTF-8 bytes): " + (
+    return not problems, f"posted {size} bytes (n8n measure {measure}, text {len(text.encode('utf-8'))} UTF-8 bytes): " + (
         "; ".join(problems) or f"limit {size} sent, limit {size - 1} not sent and stopped {TOO_LARGE}")
 
 
@@ -362,7 +365,7 @@ POINTS = [("body-parity-point", lambda module, context: parity_point(context)),
           ("body-call-check-last-ran", call_check_last_ran), ("body-call-decide", call_decide)]
 
 CHECK = "if size > max_body_bytes:"
-MEASURE = 'size = len(json.dumps(body).encode("utf-8"))'
+MEASURE = 'size = len(mc.body_bytes(body))'
 FLAG_PASSED = "build=build_from(doc, sha, a.max_body_bytes)"
 START_BODY = ('{"call": "start_run", "run_key": at_start(s, "run_key"), "workflow_name": workflow, '
               '"scheduled_for": at_start(s, "scheduled_for"), "started_by": at_start(s, "started_by")}')
@@ -378,7 +381,7 @@ PLANTS = [
     ("body-plant-no-check", "body-parity-point", CHECK, "if False:"),
     ("body-plant-limit-refused", "body-boundary-ascii", CHECK, "if size >= max_body_bytes:"),
     ("body-plant-small-refused", "body-go-on", CHECK, "if size < max_body_bytes:"),
-    ("body-plant-other-bytes", "body-boundary-multibyte", MEASURE, 'size = len(json.dumps(body, ensure_ascii=False).encode("utf-8"))'),
+    ("body-plant-other-bytes", "body-boundary-multibyte", MEASURE, 'size = len(json.dumps(body).encode("utf-8"))'),
     ("body-plant-flag-not-passed", "body-parity-point", FLAG_PASSED, "build=build_from(doc, sha, MAX_BODY_BYTES)"),
     ("body-plant-start-run-unmeasured", "body-call-start-run", "\n            a = ledger_start(s)\n",
      f'\n            a = step(ledger["step"], {START_BODY})\n'),

@@ -1,0 +1,23 @@
+{
+  "description": "A server change at 13:00 and a trace flag change 4 hours later. Another source counts: the server change is cannot_place and its reason names the trace flag change. The trace flag set cannot be placed either, because its rows have no previous capture.",
+  "input": {
+    "server": "lab-j", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
+    "answers": {
+      "server_config": {
+        "server": "lab-j", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 2,
+        "changes": [
+          {"change_time": "2026-03-09T13:00:00.0000000", "configuration_name": "cost threshold for parallelism", "old_value_in_use": 0, "new_value_in_use": 4, "previous_capture_time": "2026-03-09T12:00:00.0000000"}
+        ]
+      },
+      "database_config": {"status": "empty", "message": "none", "hints": {"effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null}},
+      "trace_flags": {"server": "lab-j", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z", "window_truncated": false, "truncation_note": null, "change_count": 1, "changes": [{"change_time": "2026-03-09T17:00:00.0000000", "trace_flag": 3226, "previous_status": "Off", "new_status": "On", "scope": "Global", "is_global": "Yes", "is_session": "No", "change_description": "enabled"}]}
+    }
+  },
+  "expect": {"status": "ok", "continue": true, "outcome": "candidates",
+    "sets": [
+      {"source": "server_config", "change_time": "2026-03-09T13:00:00Z", "state": "cannot_place", "rows": 1},
+      {"source": "trace_flags", "change_time": "2026-03-09T17:00:00Z", "state": "cannot_place", "rows": 1}
+    ],
+    "counts": {"ready": 0, "too_recent": 0, "too_old": 0, "cannot_place": 2}, "reason_count": 2,
+    "reasons_contain": ["trace_flags at 2026-03-09T17:00:00Z"]}
+}

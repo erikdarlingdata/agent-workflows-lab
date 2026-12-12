@@ -37,7 +37,10 @@ def main(step: str, body: str, runner_url: str, runner_key: str, timeout_seconds
     # tests call the step so).
     if isinstance(body, str):
         body = json.loads(body)
-    data = json.dumps(body).encode("utf-8")
+    # Compact JSON with the characters as they are, in UTF-8: the bytes that n8n posts (JSON.stringify), so the same body is the
+    # same size on every engine and max_body_bytes counts the same bytes. A lone surrogate is written as the escape that
+    # JSON.stringify writes for it (a plain encode would raise).
+    data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace")
     # A body over max_body_bytes is not sent, as the runner would refuse it with a 413: the answer is an error whose output
     # names the outcome body_too_large, and the step stops like any other error (#212). A body of exactly max_body_bytes is sent,
     # as the runner refuses only length > max_body_bytes. None checks nothing.

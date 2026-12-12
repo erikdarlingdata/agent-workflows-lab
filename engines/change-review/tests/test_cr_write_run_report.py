@@ -40,14 +40,15 @@ class TheRunReport(unittest.TestCase):
         self.assertEqual(doc["skipped"], DOC["skipped"])
         self.assertEqual(doc["sets"], DOC["sets"])
         text = (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8")
-        for line in ("- lab-h: too_recent", f"- lab-f {cc.KEY} (ready): noted", "- lab-f server_config 2026-03-10T03:00:00Z: value_in_use did not change"):
+        for line in ("- `lab-h`: `too_recent`", f"- `lab-f` `{cc.KEY}` (`ready`): `noted`",
+                     "- `lab-f` `server_config` `2026-03-10T03:00:00Z`: `value_in_use did not change`"):
             self.assertIn(line, text)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["langgraph%3Ae42.json", "langgraph%3Ae42.md"])
 
     def test_a_run_that_stopped_before_any_set_says_so(self):
         out = self.write({**DOC, "outcome": "no_server", "servers": [], "sets": [], "skipped": []})
         self.assertEqual(out["status"], "ok")
-        self.assertIn("Stopped before any set: no_server", (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8"))
+        self.assertIn("Stopped before any set: `no_server`", (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8"))
 
     def test_a_second_write_of_the_same_run_replaces_the_report(self):
         self.write()
@@ -222,7 +223,36 @@ class TheRunReport(unittest.TestCase):
     def test_hidden_characters_of_a_name_are_written_as_escapes_in_the_text(self):
         out = self.write({**DOC, "servers": [{"server": "lab\x1b[31m", "outcome": "noted"}]})
         self.assertEqual(out["status"], "ok")
-        self.assertNotIn("\x1b", (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8"))
+        text = (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8")
+        self.assertNotIn("\x1b", text)
+        self.assertIn("`lab\\u001b[31m`", text)  # the escape stays readable: the code span would blank the character and lose which one it was
+
+    def test_text_of_the_run_is_shown_as_text_and_never_renders_as_markdown(self):
+        """A server name with a line feed and Markdown in it, and the same in a state, an outcome and a reason, stays on its own line in a
+        code span: no heading, list item, link or image of the run report comes from it."""
+        hostile = "lab-f\n# Injected ![x](http://example.invalid/x)\n- [l](http://example.invalid/l) `tick`"
+        out = self.write({**DOC, "outcome": hostile, "servers": [{"server": hostile, "outcome": hostile}],
+                          "sets": [{"server": hostile, "change_key": cc.KEY, "state": hostile, "outcome": hostile}],
+                          "skipped": [{"server": hostile, "source": hostile, "change_time": hostile, "reason": hostile}]})
+        self.assertEqual(out["status"], "ok")
+        text = (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8")
+        escaped = "lab-f\\u000a# Injected ![x](http://example.invalid/x)\\u000a- [l](http://example.invalid/l) `tick`"
+        code = f"`` {escaped} ``"  # the text ends in a backtick, so the span is padded and its fence is longer than the one backtick run
+        self.assertIn(f"- {code}: {code}", text)
+        self.assertIn(f"- {code} `{cc.KEY}` ({code}): {code}", text)
+        self.assertIn(f"- {code} {code} {code}: {code}", text)
+        self.assertIn(f"- Stopped before any set: {code}", text)
+        self.assertEqual([line for line in text.split("\n") if line.startswith(("# Injected", "- [l]", "!["))], [])
+        self.assertEqual([line for line in text.split("\n") if line.startswith("# ")], ["# Change review run `langgraph:e42`"])
+
+    def test_a_name_cut_at_400_characters_does_not_end_in_half_an_escape(self):
+        """399 letters and then a bidi mark: shown() writes the mark as the 6 characters \\u202e, and the cut at 400 leaves the whole escape out
+        and does not keep its first backslash."""
+        name = "a" * 399 + "‮" + "tail"
+        out = self.write({**DOC, "servers": [{"server": name, "outcome": "noted"}]})
+        self.assertEqual(out["status"], "ok")
+        text = (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8")
+        self.assertIn(f"- `{'a' * 399}`: `noted`", text)
 
     def test_the_command_line_stops_on_a_bad_input(self):
         done = subprocess.run([sys.executable, str(cc.CR / "cr_write_run_report.py")], input=b"[]", capture_output=True, timeout=60)
@@ -338,7 +368,7 @@ class ThePlanForm(unittest.TestCase):
                 "outcomes": [], "list_outcome": "no_server"}
         out = self.write(plan_doc(None, plan) | {"sets": None})
         self.assertEqual((out["status"], out["outcomes"]), ("ok", []))
-        self.assertIn("Stopped before any set: no_server", (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8"))
+        self.assertIn("Stopped before any set: `no_server`", (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8"))
 
     def test_a_body_of_both_forms_is_refused(self):
         for key, value in (("servers", []), ("outcome", None), ("skipped", [])):
@@ -398,6 +428,13 @@ class Plants(unittest.TestCase):
              "test_hidden_characters_of_a_name_are_written_as_escapes_in_the_text"),
             ("any run key names a file", mock.patch.object(cr_write_run_report.cr, "RUN_KEY", re.compile(".+")),
              "test_an_input_that_is_not_valid_writes_nothing"),
+            ("the text of the run is written as it comes", mock.patch.object(cr_write_run_report, "code", lambda text, *a, **k: str(text)),
+             "test_text_of_the_run_is_shown_as_text_and_never_renders_as_markdown"),
+            ("the text of the run is in a span that a line feed can leave", mock.patch.object(
+                cr_write_run_report, "quoted", lambda text: "`" + str(text) + "`"), "test_text_of_the_run_is_shown_as_text_and_never_renders_as_markdown"),
+            ("the cut of a name can split an escape", mock.patch.object(
+                cr_write_run_report, "quoted", lambda text: cr_write_run_report.code(cr_write_run_report.mc.shown(text))),
+             "test_a_name_cut_at_400_characters_does_not_end_in_half_an_escape"),
         ]
         for description, patch, method in plants:
             with self.subTest(plant=description):
