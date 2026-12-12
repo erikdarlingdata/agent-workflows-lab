@@ -92,7 +92,7 @@ class Runner:
 def sent_bytes(body):
     """What runner_step.py and wait_step.py post, and what n8n posts (JSON.stringify): compact JSON with the characters as they
     are, as UTF-8."""
-    return len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    return len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace"))
 
 
 N8N_COUNT = ("let s = ''; process.stdin.on('data', d => s += d).on('end', () => "
