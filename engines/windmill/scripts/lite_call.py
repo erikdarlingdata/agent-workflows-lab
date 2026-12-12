@@ -487,13 +487,17 @@ def failed_text(result, tool, token):
     return cut_whole_escapes(one_line(said, 300, token), 200)
 
 
-def main(tool: str, arguments: dict, lite_url: str, lite_token: str, timeout_seconds: int = 60,
+def main(tool: str, arguments: str, lite_url: str, lite_token: str, timeout_seconds: int = 60,
          is_error_fails: bool = False, answer_only: bool = False):
     """With answer_only true (every tool entry of a flow built from a workflow file, GW36 of #148) the call gives what LangGraph's
     LiteMCP gives: the first text block of the result, parsed (any JSON value), and for a failed call {"status": "error", "message":
     ...}. A call fails there as is_error_fails reads it (isError true, content that is not a list, no text block, a first text that is
     not a string or not JSON), and a failed call of any other kind (no answer, a refusal, a redirect, an answer over the limit) fails
     the same way, with the message that the call gave."""
+    # The arguments come as one JSON text (workflow_flow.data), so that no collected string is an argument the worker could read as a
+    # reference to a variable (a value that is not text, such as a dict, is used as it is: the tests call the step so).
+    if isinstance(arguments, str):
+        arguments = json.loads(arguments)
     result = call(tool, arguments, lite_url, lite_token, timeout_seconds, True if answer_only is True else is_error_fails)
     if answer_only is not True:
         return result

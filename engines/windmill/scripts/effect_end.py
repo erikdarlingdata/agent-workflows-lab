@@ -11,7 +11,9 @@ With raise_when_failed (a list that ends the run at a stop, approval.then) a sto
 around entry as it reads any earlier entry (an entry that did not run is not in it, and reads as null). It is kept under the one
 key `around` of the answer (#255, AROUND_KEY of workflow_flow.py), apart from the answer's own keys and from stop, stopped and
 go_on, so an around entry named like one of them is not shadowed. `around` comes last, so it replaces nothing of the answer.
+The answer, `finish` and `ids` come as one JSON text each (workflow_flow.data) that this step parses.
 It decides nothing about the check itself."""
+import json
 
 CLEAN = ("ok", "empty")
 LEDGER_FAILED = "ledger_failed"
@@ -23,6 +25,7 @@ def goes_on(answer):
 
 
 def main(mode: str, effect: str, step: str, answer=None, finish=None, stops=None, raise_when_failed: bool = False, ids=None):
+    answer, finish, ids = (None if x is None else json.loads(x) for x in (answer, finish, ids))
     output = answer.get("output") if isinstance(answer, dict) and isinstance(answer.get("output"), dict) else {}
     failed = {"step": effect, "status": "error", "outcome": LEDGER_FAILED}
     if mode == "begin":

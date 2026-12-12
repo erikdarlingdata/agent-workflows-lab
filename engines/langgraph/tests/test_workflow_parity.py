@@ -481,6 +481,9 @@ def plan():
         contains = f'"server": "{rng.choice(items)}"' if items is SERVERS else rng.choice(items) if items else "-"
         cases.append((f"stop-{id_}", (step, word, contains), "signed" if phase == "resume" else None))
     cases += [("wait-refused-too-large", None, "refused-too-large"), ("wait-refused-runner-413", None, "refused-runner-413")]
+    # A clean stop at the write step (the night's files are already on disk): the run ends there, so no approval wait follows.
+    # Last in the list, with a fixed word, so the seed's picks of the cases above do not move.
+    cases.append(("stop-write-clean", (STEP_OF["write"], "ok", "-"), None))
     return cases
 
 
@@ -1125,7 +1128,9 @@ def cross_points(fixture_text):
 RUN_LEVEL = "run"
 # The run_status of a case's finish_run when it is not "incomplete" (a failed write: the run failed). The rule of
 # ledger_step.pick_run_status, which the interpreter's ledger step runs, gives the word from the stop and the report.
-RUN_STATUS = {"stop-write": "failed"}
+# A clean stop at write (ok, continue false) still sends write's answer as the report, and that answer did not go on, so the table's
+# report_failed row gives failed (report_went_on wants continue true). The no_report row is for a stop with no report at all.
+RUN_STATUS = {"stop-write": "failed", "stop-write-clean": "failed"}
 
 
 def server_of(row):

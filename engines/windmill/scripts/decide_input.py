@@ -2,10 +2,12 @@
 wrote: the body {requests, jwt_payload, authorization, resume_check, wait_ran_out} of the last round, with resume_check from
 the last round in which a call came in and its check ran (never a wake with no call, and never an answer refused for its size
 before the check ran: GW28 and GW29 of #243), and the resume_url of the last wait, which is what $resume_url reads after the
-wait. It decides nothing about the approvals."""
+wait. The rounds come as one JSON text (workflow_flow.data) that this step parses. It decides nothing about the approvals."""
+import json
 
 
-def main(rounds: list):
+def main(rounds: str):
+    rounds = None if rounds is None else json.loads(rounds)
     if not rounds:
         raise RuntimeError("the approval wait made no round")
     last = rounds[-1]

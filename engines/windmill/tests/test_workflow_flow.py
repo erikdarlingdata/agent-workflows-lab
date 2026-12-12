@@ -22,7 +22,7 @@ import subprocess
 import types
 import unittest
 
-from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, expressions, inline_file, load, planted, transforms
+from flow_support import FLOW_DIR, JS_EVAL, ROOT, Stopped, Walk, decoded, expressions, inline_file, load, planted, sent, transforms
 
 WINDMILL = ROOT / "engines" / "windmill"
 BUILDER = load(WINDMILL / "workflow_flow.py", "workflow_flow")
@@ -163,10 +163,10 @@ def wait_problems(flow):
     # those of the first build: check_resume compares the `aud` of a token with the resume_url of the requests it is given.
     if wait.get("continue_on_error") is True:
         problems.append("wait_for_approval goes on after its last try (continue_on_error), and it must fail the run")
-    check_body = transforms(mods["check_resume"]).get("body", {}).get("expr")
+    check_body = BUILDER.unwrapped(transforms(mods["check_resume"]).get("body", {}).get("expr"))
     if check_body != WAIT_CHECK_BODY:
         problems.append(f"check_resume does not get the answer body and the requests of the wait: {str(check_body)[:80]!r}")
-    end_in = {k: transforms(end).get(k, {}).get("expr") for k in WAIT_END_INPUTS}
+    end_in = {k: BUILDER.unwrapped(transforms(end).get(k, {}).get("expr")) for k in WAIT_END_INPUTS}
     problems += [f"wait_end {k} is {end_in[k]!r} and not {want!r}" for k, want in WAIT_END_INPUTS.items() if end_in[k] != want]
     return problems
 
@@ -275,7 +275,7 @@ def whole_body_problems(flow, doc):
     for e in doc_entries(doc):
         if "step" in e and isinstance(e.get("in"), str) and e["in"].split(".")[0] in go_on:
             m = next(x for x in walk(flow["value"]["modules"]) if x["id"] in (e["id"], e["id"] + "_call") and x["value"]["type"] == "rawscript")
-            if not transforms(m)["body"]["expr"].endswith(" ?? {}"):
+            if not BUILDER.unwrapped(transforms(m)["body"]["expr"]).endswith(" ?? {}"):
                 problems.append(f"{e['id']}: the body reads a step that goes on and does not end in `?? {{}}`")
     return problems
 
@@ -401,21 +401,22 @@ class Smoke(Walk):
             raise
 
     def script(self, m, file, given):
+        seen = decoded(m, given)
         if file == "set_fields.py":
-            return given["value"]
+            return seen["value"]
         if file == "engine_run.py":
             return {"execution_id": "abc", "resume_url": "wm/resume", "run_key": "windmill:abc", "run_at": "2026-12-05T06:00:00Z"}
         if file == "runner_step.py":
-            self.calls.append((given["step"], given["body"]))
+            self.calls.append((given["step"], seen["body"]))
             answer = self.answers.get(given["step"], {"status": "ok", "continue": True, "output": {"continue": True}})
-            return answer(given["body"]) if callable(answer) else answer
+            return answer(seen["body"]) if callable(answer) else answer
         if file == "lite_call.py":
             return {"content": [{"text": {}}]}
         if file == "wait_step.py":
-            self.waits.append(given)
+            self.waits.append(seen)
             return {"requests": [{"request": {"request_id": "r1"}}], "resume_url": "wm/resume/1", "wait_until": "2999-01-01T00:00:00Z"}
         if file == "stop_run.py":
-            raise Stopped(given["message"])
+            raise Stopped(seen["message"])
         return load(FLOW_DIR / file, file[:-3]).main(**given)
 
 
@@ -592,6 +593,22 @@ class SmokeCases(unittest.TestCase):
         walk = Smoke(self.node, dict(ANSWERS, **clean, **later))
         walk.modules(flow["value"]["modules"], {}, {})
         self.assertEqual(walk.calls[-1][1]["stop"], {"step": "listed", "status": "empty", "outcome": "no_servers"})
+
+    def test_a_clean_stop_of_the_write_ends_the_run_with_no_approval_wait_and_no_fix_test_call(self):
+        # LangGraph and n8n end the run at any stop, so Windmill asks no one to approve fixes after one: a write that answers ok with
+        # continue false (the night's files are already on disk) is a clean stop, and the run is not failed by it either.
+        flow = BUILDER.build(DOC)
+        stopped = {"morning-check-write-report-with-ledger": {"status": "ok", "continue": False, "output": {"continue": False}}}
+        walk = self.run_flow(flow, stopped)
+        steps = [s for s, _ in walk.calls]
+        self.assertEqual(walk.waits, [])
+        self.assertNotIn("fix-test", steps)
+        finish = [b for s, b in walk.calls if s == "run-ledger"][-1]
+        self.assertEqual((finish["call"], finish["stop"]["step"], finish["stop"]["status"]), ("finish_run", "write", "ok"))
+        # the same file with no stop asks once and runs the fixes, so the case above is the stop's doing
+        walk = self.run_flow(flow, {})
+        self.assertEqual(len(walk.waits), 1)
+        self.assertIn("fix-test", [s for s, _ in walk.calls])
 
     def test_a_step_level_when_runs_the_step_when_the_output_of_the_named_step_continues_and_skips_it_otherwise(self):
         # N1 of PR 207: the file of the morning check has no step-level when, so no case built one.
@@ -1076,7 +1093,7 @@ REPORT_FIRST_PLANTS = [
     ("the copy of the report keeps the ids of the report", "        mid += self.suffix\n", "", "case_a_clean_stop_runs_the_report"),
     ("a failure stop runs the report", "        record = b.stop_record(eid, scope, True)\n",
      "        record = b.stop_record(eid, scope, False)\n", "case_a_failure_stop_runs_no_report"),
-    ("a failure of the report goes unseen", '            if report_stop:\n                given["report_stop"] = js(report_stop)\n', "",
+    ("a failure of the report goes unseen", '            if report_stop:\n                given["report_stop"] = data(report_stop)\n', "",
      "case_a_failure_of_the_report_fails_the_run"),
     ("an end stop runs the report", 'on_stop(eid, scope) if on_stop and e.get("on_false", "stop") == "stop"', "on_stop(eid, scope) if on_stop",
      "case_an_end_stop_runs_no_report"),
@@ -1110,8 +1127,8 @@ REPORT_FIRST_PLANTS = [
      'pairs = [f"{i}: results.{i}" for i in scope.defs]', "case_a_report_with_loops_and_a_go_on_step_runs_in_the_copy"),
     ("the record of a loop of the copy reads the ids of the report", 'f"{i}: results.{i}{s.suffix}" for i in do_ids',
      'f"{i}: results.{i}" for i in do_ids', "case_a_report_with_loops_and_a_go_on_step_runs_in_the_copy"),
-    ("the keyed records of a loop of the copy read the loop of the report", "js(f\"results.{loop['id']}\")",
-     'js(f"results.{loop_id}")', "case_a_report_with_loops_and_a_go_on_step_runs_in_the_copy"),
+    ("the keyed records of a loop of the copy read the loop of the report", "data(f\"results.{loop['id']}\")",
+     'data(f"results.{loop_id}")', "case_a_report_with_loops_and_a_go_on_step_runs_in_the_copy"),
     ("the key true with an empty report builds a copy", 'report_first = ledger.get("report_before_start") is True and bool(doc["report"])',
      'report_first = ledger.get("report_before_start") is True', "case_the_key_true_with_an_empty_report_builds_the_flow_of_the_key_false"),
 ]
@@ -1339,7 +1356,7 @@ class ScriptCases(unittest.TestCase):
     GOOD = {"output": {"resume": True, "jwt_payload": {"sub": "x"}, "status": "ok", "reasons": []}}
 
     def test_a_stop_record_reads_the_status_and_the_outcome_of_the_answer_and_reads_error_for_no_status(self):
-        main = self.stop_record.main
+        main = sent(self.stop_record.main, 1, 4)
         self.assertEqual(main("s", None), {"stop": {"step": "s", "status": "error", "outcome": None}, "stopped": None})
         self.assertEqual(main("s", {"status": "empty", "output": {"outcome": "no_window"}}),
                          {"stop": {"step": "s", "status": "empty", "outcome": "no_window"}, "stopped": "no_window"})
@@ -1347,7 +1364,7 @@ class ScriptCases(unittest.TestCase):
         self.assertEqual(main("s", {"status": "ok", "output": "text"})["stop"]["outcome"], None)
 
     def test_a_stop_record_that_raises_for_a_failed_stop_only_names_the_status_and_the_outcome(self):
-        main = self.stop_record.main
+        main = sent(self.stop_record.main, 1, 4)
         with self.assertRaisesRegex(RuntimeError, r"^s stopped the run with status error, outcome why$"):
             main("s", {"status": "error", "output": {"outcome": "why"}}, True)
         with self.assertRaisesRegex(RuntimeError, r"^s stopped the run with status refused$"):
@@ -1358,7 +1375,7 @@ class ScriptCases(unittest.TestCase):
 
     def test_first_stop_gives_the_first_failure_else_the_first_clean_stop_and_fails_for_any_status_but_ok_or_empty(self):
         # GW23 (#222): a failure of report replaces a clean stop of parts, and nothing replaces a failure.
-        main = self.first_stop.main
+        main = sent(self.first_stop.main, 0, 1, 2)
         parts, report = {"step": "a", "status": "ok"}, {"step": "b", "status": "error"}
         self.assertEqual(main(parts, report, {"status": "ok"}),
                          {"stop": report, "failed": True, "message": "b stopped the run with status error", "report": {"status": "ok"}})
@@ -1374,8 +1391,50 @@ class ScriptCases(unittest.TestCase):
         self.assertEqual(main({"step": "d"}, None)["failed"], True)
         self.assertEqual(main(None, None), {"stop": None, "failed": False, "message": None, "report": None})
 
+    def test_loop_collect_writes_a_key_that_is_not_text_as_its_json_text(self):
+        main = sent(self.loop_collect.main, 0)
+        records = [{"v": {"id": 5}}, {"v": {"id": True}}, {"v": {"id": None}}, {"v": {"id": "t"}}]
+        self.assertEqual(list(main(records, "v.id")), ["5", "true", "null", "t"])
+
+    REFERENCE = "$var:f/lab/step_runner_key"
+
+    @staticmethod
+    def worker_resolves(value, depth=0):
+        """A stand-in for the worker that replaces a string of the form of a reference in the arguments of a job, at the top level,
+        inside an object and inside a list."""
+        if isinstance(value, str):
+            return "<resolved>" if value.startswith(("$var:", "$res:")) else value
+        if isinstance(value, dict):
+            return {k: ScriptCases.worker_resolves(v, depth + 1) for k, v in value.items()}
+        if isinstance(value, list):
+            return [ScriptCases.worker_resolves(v, depth + 1) for v in value]
+        return value
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js runs the expressions of the flow")
+    def test_a_collected_string_in_the_form_of_a_reference_reaches_a_script_unchanged_as_data(self):
+        node = subprocess.Popen(["node", "-e", JS_EVAL], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        self.addCleanup(node.stdin.close)
+        walk = Walk(node, None)
+        set_fields = load(FLOW_DIR / "set_fields.py", "set_fields_script")
+        for expr, want in [("flow_input.text", self.REFERENCE), ("({ inner: flow_input.text, list: [flow_input.text] })",
+                                                                 {"inner": self.REFERENCE, "list": [self.REFERENCE]})]:
+            with self.subTest(expr=expr):
+                text = walk.js("m", BUILDER.data(expr)["expr"], {}, {"text": self.REFERENCE})
+                self.assertEqual(self.worker_resolves(text), text)
+                self.assertEqual(set_fields.main(**self.worker_resolves({"value": text})), want)
+        # the same string as an object argument is replaced by the worker: the flow never gives one
+        self.assertNotEqual(self.worker_resolves({"inner": self.REFERENCE}), {"inner": self.REFERENCE})
+
+    def test_each_computed_input_of_a_script_module_is_one_json_text(self):
+        for doc_name in ("morning-check", "change-review", "oncall"):
+            flow = BUILDER.build(json.loads((ROOT / "workflows" / f"{doc_name}.json").read_text(encoding="utf-8")))
+            for m in walk(flow["value"]["modules"]):
+                for name, t in transforms(m).items():
+                    if t["type"] == "javascript":
+                        self.assertTrue(t["expr"].startswith("JSON.stringify(") and t["expr"].endswith(")"), (doc_name, m["id"], name))
+
     def test_loop_collect_keys_the_records_by_a_dotted_path_and_collects_one_answer(self):
-        main = self.loop_collect.main
+        main = sent(self.loop_collect.main, 0)
         one, two = {"v": {"id": "a"}, "s": 1}, {"v": {"id": "b"}, "s": 2}
         self.assertEqual(main([one, two], "v.id"), {"a": one, "b": two})
         self.assertEqual(main([one, two], "v.id", "s"), {"a": 1, "b": 2})
@@ -1383,16 +1442,16 @@ class ScriptCases(unittest.TestCase):
         self.assertEqual(main([one, two]), [one, two])
         self.assertEqual(main(None, "v.id"), {})
         self.assertEqual(main(None), [])
-        self.assertEqual(main([{"v": {"id": 7}}, {"v": 5}, {"w": 1}], "v.id"), {"7": {"v": {"id": 7}}, "None": {"w": 1}})
+        self.assertEqual(main([{"v": {"id": 7}}, {"v": 5}, {"w": 1}], "v.id"), {"7": {"v": {"id": 7}}, "null": {"w": 1}})
 
     def test_a_loop_record_holds_the_item_and_the_answer_of_each_id_in_order_and_null_for_a_step_that_did_not_run(self):
-        record = self.loop_record.main("v", {"id": 1}, ["a", "b"], {"a": 5, "z": 9})
+        record = sent(self.loop_record.main, 1, 3)("v", {"id": 1}, ["a", "b"], {"a": 5, "z": 9})
         self.assertEqual(record, {"v": {"id": 1}, "a": 5, "b": None})
         self.assertEqual(list(record), ["v", "a", "b"])
-        self.assertEqual(self.loop_record.main("v", 1, ["a"]), {"v": 1, "a": None})
+        self.assertEqual(sent(self.loop_record.main, 1, 3)("v", 1, ["a"]), {"v": 1, "a": None})
 
     def test_decide_input_takes_the_check_of_the_last_call_and_the_rest_of_the_last_round(self):
-        main = self.decide_input.main
+        main = sent(self.decide_input.main, 0)
         with self.assertRaisesRegex(RuntimeError, "made no round"):
             main([])
         called = {"came_in": True, "checked": True, "resume_check": {"resume": False}, "resume_url": "u1"}
@@ -1409,7 +1468,7 @@ class ScriptCases(unittest.TestCase):
         self.assertFalse(main([dict(woke, deadline_passed="yes")])["body"]["wait_ran_out"])
 
     def test_wait_end_resumes_on_a_check_that_says_resume_and_gives_the_authorization_of_the_token(self):
-        main = self.wait_end.main
+        main = sent(self.wait_end.main, 0, 1, 2, 3, 4)
         end = main({"token": "aaa.bbb.ccc"}, self.GOOD, ["r"], "u", "2999-01-01T00:00:00Z")
         self.assertEqual(end, {"resumed": True, "answered": True, "came_in": True, "checked": True, "resume_check": self.GOOD["output"],
                                "jwt_payload": {"sub": "x"}, "authorization": "Bearer aaa.bbb.ccc", "requests": ["r"],
@@ -1421,7 +1480,7 @@ class ScriptCases(unittest.TestCase):
         self.assertFalse(main({}, {"output": {"resume": "true"}}, [], None, None)["resumed"])
 
     def test_wait_end_names_a_check_that_gave_no_answer_and_reads_the_status_from_the_output_then_the_check(self):
-        main = self.wait_end.main
+        main = sent(self.wait_end.main, 0, 1, 2, 3, 4)
         for check, reasons, status in [({"error": "boom"}, ["boom"], "error"), ("none", ["approval-check-resume gave no answer"], "error"),
                                        ({"status": "empty"}, ["approval-check-resume gave no answer"], "empty"),
                                        ({"status": "error", "output": {"status": "ok"}}, ["approval-check-resume gave no answer"], "ok"),
@@ -1432,7 +1491,7 @@ class ScriptCases(unittest.TestCase):
         self.assertIsNone(main({}, {"error": "boom"}, [], None, None)["resume_check"])
 
     def test_wait_end_reads_a_token_of_three_parts_from_a_body_or_the_text_of_one_and_refuses_any_other_body(self):
-        main = self.wait_end.main
+        main = sent(self.wait_end.main, 0, 1, 2, 3, 4)
         for body, answered in [({"token": "aaa.bbb.ccc"}, True), ('{"token": "aaa.bbb.ccc"}', True), ({"token": "aaa.bbb"}, False),
                                ({"token": "aaa.bbb.ccc.ddd"}, False), ({"token": 12}, False), ({"token": "a b.c.d"}, False),
                                ("not json", False), (["aaa.bbb.ccc"], False), (None, False)]:
@@ -1442,7 +1501,7 @@ class ScriptCases(unittest.TestCase):
         self.assertIs(main("[" * 200000, {}, [], None, None)["answered"], False)
 
     def test_wait_end_tells_a_failed_call_from_an_answer_and_a_passed_wait_until_from_one_to_come(self):
-        main = self.wait_end.main
+        main = sent(self.wait_end.main, 0, 1, 2, 3, 4)
         for body, came in [({"error": {"message": "x"}}, False), ({"error": "text"}, True), ({}, True), ("{}", True)]:
             with self.subTest(body=body):
                 self.assertIs(main(body, {}, [], None, None)["came_in"], came)
@@ -1462,18 +1521,18 @@ class ScriptCases(unittest.TestCase):
         for name, second, want in (("not sent for the limit of the flow", not_sent, CHECK_REFUSED["output"]),
                                    ("refused by the runner with a 413", RUNNER_413, CHECK_REFUSED["output"]),
                                    ("a check with no answer", NO_ANSWER, None)):
-            rounds = [wait_end.main(SIGNED, CHECK_REFUSED, ["r"], "u1", later), wait_end.main(SIGNED, second, ["r"], "u2", later),
-                      wait_end.main(CANCEL, CHECK_REFUSED, ["r"], "u3", past)]
-            got = decide_input.main(rounds)["body"]
+            rounds = [sent(wait_end.main, 0, 1, 2, 3, 4)(SIGNED, CHECK_REFUSED, ["r"], "u1", later), sent(wait_end.main, 0, 1, 2, 3, 4)(SIGNED, second, ["r"], "u2", later),
+                      sent(wait_end.main, 0, 1, 2, 3, 4)(CANCEL, CHECK_REFUSED, ["r"], "u3", past)]
+            got = sent(decide_input.main, 0)(rounds)["body"]
             if (got["resume_check"], got["jwt_payload"], got["authorization"], got["wait_ran_out"]) != (want, None, None, True):
                 problems.append(f"{name}: decide gets {got}")
         return problems
 
     def test_decide_input_keeps_the_check_before_an_answer_refused_for_its_size_and_null_after_a_check_with_no_answer(self):
         self.assertEqual(self.size_problems(self.wait_end, self.decide_input), [])
-        self.assertIs(self.wait_end.main(SIGNED, RUNNER_413, [], None, None)["checked"], False)
-        self.assertIs(self.wait_end.main(SIGNED, NO_ANSWER, [], None, None)["checked"], True)
-        self.assertIs(self.wait_end.main(SIGNED, "none", [], None, None)["checked"], True)
+        self.assertIs(sent(self.wait_end.main, 0, 1, 2, 3, 4)(SIGNED, RUNNER_413, [], None, None)["checked"], False)
+        self.assertIs(sent(self.wait_end.main, 0, 1, 2, 3, 4)(SIGNED, NO_ANSWER, [], None, None)["checked"], True)
+        self.assertIs(sent(self.wait_end.main, 0, 1, 2, 3, 4)(SIGNED, "none", [], None, None)["checked"], True)
 
     def test_plant_each_defect_of_the_size_rule_fails_a_size_case(self):
         for name, file, old, new in SIZE_PLANTS:

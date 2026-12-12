@@ -595,7 +595,7 @@
           "conditions": [
             {
               "id": "6b29e8ea-d816-5ae5-b78e-fc75adb875a9",
-              "leftValue": "={{ Array.isArray($json.items) && $json.items.length > 0 }}",
+              "leftValue": "={{ (() => { try { return $('listed').first().json; } catch (e) { return null; } })()?.output?.continue === true && Array.isArray($json.items) && $json.items.length > 0 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",

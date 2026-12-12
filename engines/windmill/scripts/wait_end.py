@@ -32,6 +32,10 @@ def parsed(body):
 
 
 def main(answer_body, check_resume, requests, resume_url, wait_until):
+    # Each input comes as one JSON text (workflow_flow.data), so that no collected string is an argument the worker could read as a
+    # reference to a variable. answer_body can itself be a text (the body of the call that ended the wait), which stays one.
+    answer_body, check_resume, requests, resume_url, wait_until = (
+        None if x is None else json.loads(x) for x in (answer_body, check_resume, requests, resume_url, wait_until))
     body = parsed(answer_body)
     check = check_resume if isinstance(check_resume, dict) else {}
     output = check.get("output") if isinstance(check.get("output"), dict) else None
