@@ -6,6 +6,7 @@ cr_write_run_report.py. Each one reads one JSON object on standard input and wri
 engines/morning-check and engines/oncall do, and the exit code is 0 when `continue` is true and 1 otherwise. The ledger decisions of
 the flow are in cr_ledger.py.
 """
+import hashlib
 import json
 import re
 import sys
@@ -29,6 +30,11 @@ RUN_REPORT_DIR = ROOT / "reports" / "change-review-runs"
 
 CHANGE_KEY = re.compile(r"[0-9a-f]{64}")
 DEVICE_NAME = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])", re.IGNORECASE)  # the names Windows reserves, whatever follows a dot
+# The most characters of a folder name. A path on Windows holds 260 characters, and the file under the folder is the 64 character key, an
+# extension and the temporary suffix of cr_write_note (about 90 in all), so a folder much over 100 characters is refused by the write that
+# comes after the model call, every hour. A name that makes a longer folder is cut and ends in the hash of the whole name.
+MAX_FOLDER = 100
+HASH_CHARS = 16
 RUN_KEY = re.compile(r"[A-Za-z0-9._:-]{1,80}")
 
 
@@ -125,7 +131,9 @@ def folder_of(server):
     underscore written as %XX. Raises ValueError for a name that is not text, is blank, or is only dots (a path part). Two more names
     would not be folders of their own on Windows (C32.1 of #123): a name that ends in a dot (Windows drops the dot, so `srv.` would
     share the folder of `srv`) gets its last dot written as %2E, and a device name (con, prn, aux, nul, com1 to com9, lpt1 to lpt9,
-    with any extension) gets its first character written as %XX, so the folder is a name and not the device."""
+    with any extension) gets its first character written as %XX, so the folder is a name and not the device. A folder of more than
+    MAX_FOLDER characters is cut at an escape boundary and ends in "~" and the first 16 hex digits of the SHA-256 of the whole name
+    (UTF-8): "~" is always written as %7E, so no other name makes that folder, and two long names with one start stay apart."""
     if not isinstance(server, str) or not server.strip():
         raise ValueError("server must be a server name")
     if not server.strip("."):
@@ -135,6 +143,13 @@ def folder_of(server):
         folder = folder[:-1] + "%2E"
     if DEVICE_NAME.fullmatch(folder.split(".")[0]):
         folder = f"%{ord(folder[0]):02X}" + folder[1:]
+    if len(folder) > MAX_FOLDER:
+        start = folder[:MAX_FOLDER - HASH_CHARS - 1]
+        if start.endswith("%"):
+            start = start[:-1]
+        elif start[-2:-1] == "%":
+            start = start[:-2]
+        folder = f"{start}~{hashlib.sha256(server.encode('utf-8')).hexdigest()[:HASH_CHARS]}"
     return folder
 
 

@@ -33,7 +33,7 @@ SCRIPT = os.path.join(HERE, "change_note.py")
 CASES_PATH = os.path.join(HERE, "cases.json")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 57
+CASE_COUNT = 59
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -126,7 +126,8 @@ def rule_problems(name, got):
     # The data holds every line of the explanation that the markdown shows, in the same order (#147 part 10c, round 1).
     # This compares by prefix, so it does not catch a text that is only a leading part of the block, or one that lost a leading or a trailing
     # newline. The cases with an explanation_text catch those: the summaries that hold a blank line, a leading newline and a trailing newline.
-    start = lines.index("## Explanation") + 1
+    # The agent's text, once kept, is in a fenced block, so the lines of the text follow the opening fence.
+    start = lines.index("## Explanation") + 1 + (1 if note["explanation"]["kept"] else 0)
     shown_text = note["explanation"]["text"].split("\n")
     if lines[start:start + len(shown_text)] != shown_text:
         found.append("explanation.text is not the lines of the explanation in the markdown")
@@ -351,6 +352,10 @@ DEFECTS = [
      "a-blank-summary-with-the-status-bogus-is-no-answer"),
     ("a summary that is no text of an unfinished investigation is read as a blank summary", "blank_summary_of_unfinished", summary_that_is_not_none_test,
      "a-summary-that-is-a-number-with-status-error-is-no-answer"),
+    ("the server name is written as it comes", "code", lambda text: str(text), "a-line-feed-in-the-server-name-cannot-move-the-verdict-line"),
+    ("a line feed in a code span is kept", "code", lambda text: "`" + str(text) + "`", "a-line-feed-in-the-server-name-cannot-move-the-verdict-line"),
+    ("text from the data and the agent is written as it comes", "fenced", lambda lines: list(lines), "text-from-the-data-and-the-agent-is-shown-as-text"),
+    ("a fence that is no longer than the backticks inside the text", "fenced", lambda lines: ["```", *lines, "```"], "text-from-the-data-and-the-agent-is-shown-as-text"),
     ("the scope line drifts from the one of change-verdict", "SCOPE", change_note.SCOPE.replace("on a schedule", "daily"), "regression-note-keeps-the-agent-text"),
 ]
 
@@ -365,7 +370,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 55)
+        self.assertEqual(len(DEFECTS), 59)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
