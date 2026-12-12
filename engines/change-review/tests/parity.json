@@ -29535,6 +29535,7 @@
       "too_recent": [
        {
         "change_key": "0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f",
+        "change_time": "2026-03-10T09:00:00Z",
         "outcome": "too_recent",
         "server": "lab-f",
         "state": "too_recent"
@@ -30404,6 +30405,7 @@
         "too_recent": [
          {
           "change_key": "0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f",
+          "change_time": "2026-03-10T09:00:00Z",
           "outcome": "too_recent",
           "server": "lab-f",
           "state": "too_recent"
@@ -30518,7 +30520,7 @@
    "outcome": "too_recent",
    "run_key": "n8n:<execution_id>",
    "run_report": {
-    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"unread\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"noted\"\n    },\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f\",\n      \"state\": \"too_recent\",\n      \"outcome\": \"too_recent\"\n    }\n  ],\n  \"skipped\": []\n}\n",
+    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"unread\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"noted\"\n    },\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f\",\n      \"state\": \"too_recent\",\n      \"outcome\": \"too_recent\",\n      \"change_time\": \"2026-03-10T09:00:00Z\"\n    }\n  ],\n  \"skipped\": []\n}\n",
     "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: reviewed\n\n## Sets\n\n- lab-f 916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 (ready): noted\n- lab-f 0717e1ee5d6e5c8d04c952b8fa89eabb4d903e5ec014fed9576e7eefa0caa10f (too_recent): too_recent\n\n## Skipped (no note)\n\n- none\n"
    },
    "run_status": "succeeded"
@@ -34046,7 +34048,7 @@
    "outcome": "read_failed",
    "run_key": "n8n:<execution_id>",
    "run_report": {
-    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"unread\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"read_failed\"\n    }\n  ],\n  \"skipped\": []\n}\n",
+    "n8n%3A<execution_id>.json": "{\n  \"run_key\": \"n8n:<execution_id>\",\n  \"as_of\": \"2026-03-10T12:00:00Z\",\n  \"outcome\": null,\n  \"unread\": null,\n  \"servers\": [\n    {\n      \"server\": \"lab-f\",\n      \"outcome\": \"reviewed\"\n    }\n  ],\n  \"sets\": [\n    {\n      \"server\": \"lab-f\",\n      \"change_key\": \"916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53\",\n      \"state\": \"ready\",\n      \"outcome\": \"read_failed\",\n      \"change_time\": \"2026-03-09T20:00:00Z\"\n    }\n  ],\n  \"skipped\": []\n}\n",
     "n8n%3A<execution_id>.md": "# Change review run n8n:<execution_id>\n\n- Window ends: 2026-03-10T12:00:00Z\n- Stopped before any set: no\n\n## Servers\n\n- lab-f: reviewed\n\n## Sets\n\n- lab-f 916327b862f7d1144df4aa8abd97647dae9f5b0c52b1f93806ea9c221f4aaa53 (ready): read_failed\n\n## Skipped (no note)\n\n- none\n"
    },
    "run_status": "failed"

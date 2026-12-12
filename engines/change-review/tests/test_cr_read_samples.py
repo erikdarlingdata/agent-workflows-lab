@@ -127,8 +127,32 @@ class TheReads(unittest.TestCase):
                 out = read(cc.FakeLite({**ANSWERS, "get_collection_log": {"status": word, "message": "none"}}))
                 self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, None))
 
-    def test_a_collection_log_that_lite_refused_is_a_failed_call(self):
-        out = read(cc.FakeLite({**ANSWERS, "get_collection_log": {"status": "invalid", "message": "no"}}))
+    def test_a_collection_log_that_lite_answered_unavailable_or_error_is_a_failed_call_and_the_set_is_retried(self):
+        # Round 2 of the review of PR 365: the plant LOG_NOT_READ = ("error",) stayed green, because no case sent Lite's `unavailable`.
+        for word in ("unavailable", "error"):
+            with self.subTest(word=word):
+                out = read(cc.FakeLite({**ANSWERS, "get_collection_log": {"status": word, "message": "no"}}))
+                self.assertEqual((out["status"], out["continue"], out["outcome"]), ("unavailable", False, "read_failed"))
+                self.assertTrue(any("get_collection_log (wait_stats) failed" in r for r in out["reasons"]), out["reasons"])
+
+    def test_a_collection_log_that_cannot_be_read_whole_is_retried_because_lite_does_not_say_a_retry_cannot_change_it(self):
+        # A log that never ends (every page truncated) is the step's own page cap: Lite marks nothing, so it keeps the retry.
+        page = {"truncated": True, "oldest_returned_collection_time": "2026-03-10T11:00:00Z", "window_truncated": False,
+                "runs": [{"collector": "wait_stats", "collection_time": "2026-03-10T11:00:00Z", "status": "SUCCESS"}]}
+        out = read(cc.FakeLite({**ANSWERS, "get_collection_log": page}))
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("unavailable", False, "read_failed"))
+
+    def test_a_collection_log_that_lite_refused_is_no_retry_the_set_goes_on_and_the_gate_gets_the_refusal(self):
+        # Lite's tool guide for the word `invalid`: "retrying unchanged answers the same way". The same request goes out each run.
+        lite = cc.FakeLite({**ANSWERS, "get_collection_log": {"status": "invalid", "message": "no", "hints": {"parameter": "hours_back"}}})
+        out = read(lite)
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("unavailable", True, None))
+        self.assertTrue(any("refused by Lite (invalid)" in r and "retry cannot change" in r for r in out["reasons"]), out["reasons"])
+        for entry in out["gate_entries"].values():
+            self.assertEqual(entry["collection_logs"]["wait_stats"]["status"], "invalid")
+
+    def test_a_refused_log_does_not_hide_a_failed_read_that_a_later_run_can_make(self):
+        out = read(cc.FakeLite({**ANSWERS, "get_collection_log": {"status": "invalid", "message": "no"}}, raises=("get_query_store_duration_trend",)))
         self.assertEqual((out["status"], out["continue"], out["outcome"]), ("unavailable", False, "read_failed"))
 
     def test_each_gate_has_its_own_window_logs_and_the_schedules_of_the_sample_collectors(self):
