@@ -35,7 +35,7 @@ SCRIPT = os.path.join(HERE, "change_note.py")
 CASES_PATH = os.path.join(HERE, "cases.json")
 
 # The number of cases. A wrong path or a lost case would make the case test run nothing and pass, so the count is pinned.
-CASE_COUNT = 63
+CASE_COUNT = 64
 
 with open(CASES_PATH, encoding="utf-8") as handle:
     RAW = {name: case for name, case in json.load(handle).items() if not name.startswith("_")}
@@ -237,10 +237,16 @@ def code_without_padding(text):
     return _span(" ".join(blanked.split())[:change_note.MAX_CODE] or "(empty)", pad=False)
 
 
-def _span(one, pad=True):
+def code_padded_at_the_start_only(text):
+    """A code span that pads text that starts in a backtick and not text that only ends in one."""
+    blanked = "".join(" " if unicodedata.category(c) in ("Cc", "Cf") else c for c in str(text))
+    return _span(" ".join(blanked.split())[:change_note.MAX_CODE] or "(empty)", pad_end=False)
+
+
+def _span(one, pad=True, pad_end=True):
     longest = max((len(run) for run in re.findall(r"`+", one)), default=0)
     fence = "`" * (longest + 1)
-    space = " " if pad and (one.startswith("`") or one.endswith("`")) else ""
+    space = " " if pad and (one.startswith("`") or (pad_end and one.endswith("`"))) else ""
     return f"{fence}{space}{one}{space}{fence}"
 
 
@@ -405,6 +411,8 @@ DEFECTS = [
     ("a long name is not cut in its code span", "code", code_not_cut, "a-nul-and-a-bidi-mark-in-the-server-name-are-blanked-and-a-long-name-is-cut"),
     ("a code span of text that starts or ends in a backtick has no space inside its fence", "code", code_without_padding,
      "a-server-name-that-starts-and-ends-in-a-backtick-is-padded-in-its-span"),
+    ("a code span of text that only ends in a backtick has no space inside its fence", "code", code_padded_at_the_start_only,
+     "a-server-name-that-only-ends-in-a-backtick-is-padded-in-its-span"),
     ("the change block has a fence of 3 backticks, whatever the rows hold", "fenced", flat_fence_for(lambda lines: lines[0].startswith("Key: ")),
      "text-in-the-change-metric-and-not-judged-blocks-is-shown-as-text"),
     ("the metric block has a fence of 3 backticks, whatever the names hold", "fenced", flat_fence_for(lambda lines: lines[0].startswith("- ")),
@@ -427,7 +435,7 @@ class CaseTests(unittest.TestCase):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_planted_defect_count_is_pinned(self):
-        self.assertEqual(len(DEFECTS), 67)
+        self.assertEqual(len(DEFECTS), 68)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.

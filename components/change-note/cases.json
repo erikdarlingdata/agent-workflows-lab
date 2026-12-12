@@ -435,6 +435,12 @@
     "expect": {"status": "ok", "kept": true,
                "line_starts": {"0": "# Change review: `` `lab-f` ``, server_config at 2026-03-10T03:00:00Z", "2": "Verdict: regression"}}
   },
+  "a-server-name-that-only-ends-in-a-backtick-is-padded-in-its-span": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"server": "lab-f`", "verdict.page.server": "lab-f`"},
+    "expect": {"status": "ok", "kept": true,
+               "line_starts": {"0": "# Change review: `` lab-f` ``, server_config at 2026-03-10T03:00:00Z", "2": "Verdict: regression"}}
+  },
   "text-in-the-change-metric-and-not-judged-blocks-is-shown-as-text": {
     "base": "regression-note-keeps-the-agent-text",
     "edit": {"set.rows": [{"configuration_name": "a```b ![i](http://example.invalid/i.png)", "old_value_in_use": 50, "new_value_in_use": 5, "requires_restart": "No", "previous_capture_time": "2026-03-10T02:00:00Z"}],

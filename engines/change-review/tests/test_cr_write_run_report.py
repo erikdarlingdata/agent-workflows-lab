@@ -159,6 +159,15 @@ class TheRunReport(unittest.TestCase):
         self.assertEqual([line for line in text.split("\n") if line.startswith(("# Injected", "- [l]", "!["))], [])
         self.assertEqual([line for line in text.split("\n") if line.startswith("# ")], ["# Change review run `langgraph:e42`"])
 
+    def test_a_name_cut_at_400_characters_does_not_end_in_half_an_escape(self):
+        """399 letters and then a bidi mark: shown() writes the mark as the 6 characters \\u202e, and the cut at 400 leaves the whole escape out
+        and does not keep its first backslash."""
+        name = "a" * 399 + "‮" + "tail"
+        out = self.write({**DOC, "servers": [{"server": name, "outcome": "noted"}]})
+        self.assertEqual(out["status"], "ok")
+        text = (self.dir / "langgraph%3Ae42.md").read_text(encoding="utf-8")
+        self.assertIn(f"- `{'a' * 399}`: `noted`", text)
+
     def test_the_command_line_stops_on_a_bad_input(self):
         done = subprocess.run([sys.executable, str(cc.CR / "cr_write_run_report.py")], input=b"[]", capture_output=True, timeout=60)
         self.assertEqual(done.returncode, 1)
@@ -326,6 +335,9 @@ class Plants(unittest.TestCase):
              "test_text_of_the_run_is_shown_as_text_and_never_renders_as_markdown"),
             ("the text of the run is in a span that a line feed can leave", mock.patch.object(
                 cr_write_run_report, "quoted", lambda text: "`" + str(text) + "`"), "test_text_of_the_run_is_shown_as_text_and_never_renders_as_markdown"),
+            ("the cut of a name can split an escape", mock.patch.object(
+                cr_write_run_report, "quoted", lambda text: cr_write_run_report.code(cr_write_run_report.mc.shown(text))),
+             "test_a_name_cut_at_400_characters_does_not_end_in_half_an_escape"),
         ]
         for description, patch, method in plants:
             with self.subTest(plant=description):
