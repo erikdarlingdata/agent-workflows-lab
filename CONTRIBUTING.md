@@ -116,7 +116,7 @@ If you know a way that the design of the lab breaks in practice, open an issue w
 - Mark the pull request ready when the test passes and the deny list check is clean.
 - Write no attribution trailer in a commit message, a pull request body, a review, an issue or a comment: no `Co-Authored-By` line, no session link and no "Generated with" line. Start each pull request body, issue and comment with a `Contributor:` line that names the author instead (a review starts with its verdict line and is signed by its `Reviewer:` line). GitHub's default squash message copies the trailers of the branch's commits, so whoever merges writes the squash message without them.
 - Never push to `main` and never force-push. A pull request merges only when all of these are true:
-  - Its own CI is green.
+  - Its own CI is green: the `ci-ok` check. A draft pull request reports `ci-draft`, which does not count.
   - It has a review that counts (see "Pull request reviews").
   - It has a second reviewer as well when it does one of these things (for a pull request that a field contributor wrote, the second reviewer is `erik-session`, because only one other field contributor can review it):
     - It changes code that handles a secret, a token or a key.
