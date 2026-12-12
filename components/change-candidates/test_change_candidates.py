@@ -28,7 +28,7 @@ CASES_DIR = os.path.join(HERE, "cases")
 STEP = os.path.join(HERE, "change_candidates.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the case test run nothing and pass.
-MIN_CASES = 66
+MIN_CASES = 69
 
 
 def load_cases():

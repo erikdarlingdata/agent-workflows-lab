@@ -11,7 +11,7 @@ Turns the answers of the three change reads of one server into the sets of chang
 | Changes | Nothing. |
 | Permissions | None. It reads its input and writes standard output. It opens the input file when you name one, and no database or network connection. |
 | Time limit | None of its own. It does no database or network I/O, so the engine's step limit applies. The engine must treat a timeout, a crash or any exit code other than `0` as a stop. |
-| Test | `python components/change-candidates/test_change_candidates.py`. It runs the 66 cases in `cases/`, the keys that the cases name against each other, the depth limit and the command line rules. Then it plants 86 known defects one at a time, such as "a trace flag set is placed", "a gap of 2 hours cannot be placed", "the rows are not sorted for the key" and "an answer that says window_truncated is believed". It fails if any case gives the wrong result, if the checks find a problem in the unchanged step, or if a planted defect passes every check. |
+| Test | `python components/change-candidates/test_change_candidates.py`. It runs the 69 cases in `cases/`, the keys that the cases name against each other, the depth limit and the command line rules. Then it plants 86 known defects one at a time, such as "a trace flag set is placed", "a gap of 2 hours cannot be placed", "the rows are not sorted for the key" and "an answer that says window_truncated is believed". It fails if any case gives the wrong result, if the checks find a problem in the unchanged step, or if a planted defect passes every check. |
 
 ## Lesson
 
