@@ -87,6 +87,10 @@ R_VARPROC = ("the text runs a procedure that is named by a variable (EXEC @name)
              "so it refuses it also when the original holds the same call")
 R_CR = "the text holds a carriage return that no line feed follows, and the check cannot know where SQL Server ends a line there"
 R_PARTFIRST = "a quoted part under EXEC starts with a name that is not a statement, so it may call a procedure with no EXEC"
+R_BRACE = ("the text holds a brace outside quoted text and names, the start of an ODBC escape such as a call escape, which no rule "
+           "reads, so the check refuses it also when the original holds it")
+R_CALLVAR = ("the text calls a procedure and gives it a variable, and the query has a parameter list whose values the check cannot "
+             "read, so a procedure could run one as SQL, and the check refuses it also when the original holds the same call")
 R_PROC = "the text runs a procedure with EXEC that the original does not run with EXEC"
 R_CALLS = "the text holds more EXEC calls than the original"
 R_PLUS = ("the text joins quoted text with + in an EXEC call, which can split a word between the parts, and the original "
@@ -2154,6 +2158,17 @@ def cases():
     # own and the USE that follows it is joined to that word. Without the sign in the money pattern the scanner reads a lone symbol
     # and then a number with an exponent, and refuses the USE.
     ev("a-use-right-after-a-signed-pound-amount-and-e-is-accepted", accepted(after_number(POUND + "-1e", "USE master;")))
+    # A lone currency symbol ends a constant as a number does, so a $ right after it starts the next constant and the two minus
+    # signs after that $ are a sign and a minus, not a comment. On SQL Server 2025, SELECT $$--1 AS a SELECT 2 AS b fails near $-,
+    # so the server reads $ and then $-. Read as a name (a$$), the minus signs were a comment and the USE that follows was never read.
+    ev("a-use-after-two-dollar-signs-and-two-minus-signs-on-one-line-is-refused", refused(after_number("$$", "--1; USE master;"), R_USE))
+    ev("a-use-after-three-dollar-signs-and-two-minus-signs-on-one-line-is-refused", refused(after_number("$$$", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-pound-sign-a-dollar-sign-and-two-minus-signs-on-one-line-is-refused", refused(
+        after_number(POUND + "$", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-dollar-sign-and-a-space-and-a-dollar-sign-and-two-minus-signs-is-refused", refused(
+        after_number("$ $", "--1; USE master;"), R_USE))
+    ev("a-use-after-a-name-that-ends-in-two-dollar-signs-and-two-minus-signs-is-a-comment", accepted(
+        "SELECT p.Id AS a$$--1; USE master;\nFROM dbo.Posts AS p WHERE p.OwnerUserId = 1;"))
 
     # #134 finding 4 (field-2): digits and exponents of two characters, a letter that is not ASCII, a longer sequence name of
     # one part and a line break that does not end an OUTPUT clause.
@@ -2647,6 +2662,63 @@ def cases():
     for n, bad in enumerate(("", "  ", 5, None, ["@p1 int"])):
         ev(f"a-parameter-list-that-is-blank-or-not-text-{n}", (dict(INPUT, parameters=bad), one(G1), out("precondition", messages=[
             "the input is not valid: parameters is not text, or blank (leave the key out for a query with no parameter list)"])))
+
+    # An ODBC escape starts with a brace ({fn ...}, {d '...'}, a call escape), and no rule reads one, so a brace in the cleaned
+    # text is refused whatever the original holds. A brace in quoted text, a bracketed name or a comment is cut out first.
+    ev("a-brace-in-a-function-escape-is-refused", refused(ORIGINAL + " AND {fn LEN('x')} > 0", R_BRACE))
+    ev("a-brace-in-a-date-escape-is-refused", refused("SELECT p.Id FROM dbo.Posts AS p WHERE p.CreationDate < {d '2020-01-01'}", R_BRACE))
+    ev("a-lone-closing-brace-is-refused", refused(ORIGINAL + " }", R_BRACE))
+    ev("a-brace-that-the-original-holds-is-refused", (
+        dict(INPUT, original_sql="SELECT {fn NOW()} AS t"), one("SELECT {fn GETDATE()} AS t"), out("ok", reasons=[f"variant 'a': {R_BRACE}"])))
+    ev("a-brace-in-quoted-sql-under-exec-is-refused", (
+        dict(INPUT, original_sql="EXEC sys.sp_executesql N'SELECT 1 AS t'"), one("EXEC sys.sp_executesql N'SELECT {fn NOW()} AS t'"),
+        out("ok", reasons=[f"variant 'a': {R_BRACE}"])))
+    ev("a-brace-in-quoted-text-is-accepted", accepted("SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = N'{x}' AND p.OwnerUserId = 22656"))
+    ev("a-brace-in-a-bracketed-name-is-accepted", accepted("SELECT p.[{Id}] FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656"))
+    ev("a-brace-in-a-comment-is-accepted", accepted("SELECT p.Id FROM dbo.Posts AS p /* {fn x} */ WHERE p.OwnerUserId = 22656 -- }"))
+
+    # A query with a parameter list is run with compiled values from the monitoring data, which no word rule reads, so a call that
+    # is given a variable (a parameter) is refused, with EXEC or with none, and with a procedure number between the name and the
+    # variable. A named argument (@i =) is no variable that is passed, and a call without a list is read as before.
+    listed = dict(INPUT, original_sql="EXEC dbo.GetPosts @i = 1", parameters="@p1 int")
+    unlisted = dict(INPUT, original_sql="EXEC dbo.GetPosts @i = 1")
+    ev("a-call-with-a-parameter-as-its-value-is-refused-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts @i = @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-a-variable-is-read-as-before-when-the-query-has-no-list", (
+        unlisted, one("EXEC dbo.GetPosts @i = @p1"), out("ok", [v("a", "EXEC dbo.GetPosts @i = @p1")])))
+    ev("a-call-with-a-literal-value-is-accepted-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts @i = 2"), out("ok", [v("a", "EXEC dbo.GetPosts @i = 2")])))
+    ev("a-call-with-a-positional-parameter-is-refused-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-a-procedure-number-and-a-parameter-is-refused-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts;1 @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-a-spaced-procedure-number-and-a-parameter-is-refused-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts /* a */ ; 1 @i = @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-no-exec-and-a-parameter-is-refused-when-the-query-has-a-list", (
+        dict(listed, original_sql="dbo.GetPosts @i = 1"), one("dbo.GetPosts @i = @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-no-exec-a-procedure-number-and-a-parameter-is-refused-when-the-query-has-a-list", (
+        dict(listed, original_sql="dbo.GetPosts @i = 1"), one("dbo.GetPosts;1 @p1"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-call-with-a-parameter-in-quoted-sql-under-exec-is-refused-when-the-query-has-a-list", (
+        dict(listed, original_sql="EXEC sys.sp_executesql N'EXEC dbo.GetPosts @i = 1'"),
+        one("EXEC sys.sp_executesql N'EXEC dbo.GetPosts @i = @p1'"), out("ok", reasons=[f"variant 'a': {R_CALLVAR}"])))
+    ev("a-parameter-after-the-end-of-a-call-is-accepted-when-the-query-has-a-list", (
+        listed, one("EXEC dbo.GetPosts @i = 2; SELECT @p1 AS a"), out("ok", [v("a", "EXEC dbo.GetPosts @i = 2; SELECT @p1 AS a")])))
+    ev("a-query-that-reads-a-parameter-with-no-call-is-accepted-when-the-query-has-a-list", (
+        dict(INPUT, original_sql="SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = @p1", parameters="@p1 int"),
+        one("SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = @p1 AND p.Score > 0"),
+        out("ok", [v("a", "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = @p1 AND p.Score > 0")])))
+    # sp_executesql with a variable for its text is refused with no list too, also with a procedure number before the variable.
+    ev("sp-executesql-of-a-variable-with-a-procedure-number-is-refused", (
+        dict(INPUT, original_sql="EXEC sys.sp_executesql N'SELECT 1 AS a';"),
+        one("DECLARE @s nvarchar(max) = N'SELECT 1 AS a';\nEXEC sys.sp_executesql;1 @s;"), out("ok", reasons=[f"variant 'a': {R_VAR}"])))
+
+    # An original over the limit is refused before any rule reads it, and one at the limit is read (the largest original that the
+    # tests above build is under 1000 characters).
+    at_limit = ORIGINAL + " " * (100000 - len(ORIGINAL))
+    ev("an-original-of-the-most-characters-is-read", (dict(INPUT, original_sql=at_limit), one(G1), out("ok", [v("a", G1)])))
+    over_limit_original = at_limit + " "
+    ev("an-original-over-the-limit-gets-no-check", (dict(INPUT, original_sql=over_limit_original), one(G1), out("precondition", messages=[
+        "the input is not valid: original_sql has 100001 characters, the limit is 100000"])))
 
     # The files that the check reads.
     bad_limits = {k: x for k, x in REAL_LIMITS.items() if k != "max_variant_chars"}

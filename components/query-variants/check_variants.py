@@ -61,6 +61,12 @@ MAX_COST_USD = 0.25
 MAX_MINUTES = 5
 MAX_TURNS = 2
 MAX_VARIANT_CHARS = 50000
+# The most characters that the original may hold. Every rule reads the original before the length of a variant is looked at, and a
+# long text that is dense in + signs and quoted text took the read past the time that a step may run, so one such original
+# lost the requests of the whole night. The largest original that any test builds is well under 2000 characters and a real query is
+# a few thousand, so 100000 is a wide margin, and twice the highest limit that a variant may be given. An original over it is
+# refused before it is read, in check_input and in original_problems.
+MAX_ORIGINAL_CHARS = 100000
 # The fix test refuses a variant_name that is not 1 to 100 characters, because its #variants column is nvarchar(100)
 # (components/fix-test/fix_test.py), so a longer name that passed this check would pass the approval and be refused by the fix
 # test every time (#490). The names are ASCII apart from white space at their ends (rule 15), and each character that strip()
@@ -318,6 +324,21 @@ EXEC_WORD = re.compile(r"\b(?:exec|execute|sp_executesql)\b", re.IGNORECASE)
 # SQL from a variable is refused always, also when the original holds the same call (#43, field-1 review of PR 44,
 # round 4).
 VARIABLE_SQL = re.compile(r"\b(?:exec(?:ute)?\s*\([^)]*@|sp_executesql\s+@)", re.IGNORECASE)
+# The same call with a procedure number between the name and the variable (sp_executesql;1 @s), which VARIABLE_SQL does not read.
+VARIABLE_SQL_NUMBERED = re.compile(r"\bsp_executesql\s*;\s*[0-9]+\s*@", re.IGNORECASE)
+# A brace is the start or end of an ODBC escape ({fn ...}, {d '...'}, {call ...}), which no rule reads and which the check does not
+# model, so a brace in the cleaned text is refused (quoted text, names and comments are already cut out of it).
+BRACE = re.compile(r"[{}]")
+# A call that is given a variable, in a query that has a parameter list. The compiled values of the list are text that comes from the
+# monitoring data, and no word rule reads them, so a procedure that is handed one can run it as SQL (EXEC dbo.p @p1, EXEC
+# sys.sp_executesql @p1, sys.sp_executesql;1 @p1, EXEC p @a = @p1). The read is wide on purpose: a call runs from its EXEC to the next
+# ; that is no procedure number (;1 stays in the call, as p;1 @p1 is one call), or to the end of the text, and any variable in it that
+# is not the name of a named argument (a name followed by =) counts, so a following statement with no ; is refused too. A call with
+# no EXEC is the first statement of the batch with a name that starts no statement. The names text keeps a bracketed name between
+# \x01 and \x02, and a ; inside one is no end.
+STATEMENT_END = re.compile(r";(?!\s*[0-9]+(?![\w$#@]))")
+VARIABLE_ARGUMENT = re.compile(r"@\w+\b(?!\s*=)")
+NAME_MARKS = re.compile(r"\x01[^\x02]*\x02")
 # A procedure that is named by a variable: EXEC @name, EXECUTE @name @i = 1, EXEC @code = @name. The variable can be built
 # with REPLACE to name any procedure, such as master.sys.xp_dirtree, so no word rule reads which procedure runs. A variant
 # that runs one is refused always, also when the original holds the same call. EXEC @code = dbo.p names its procedure after
@@ -578,6 +599,12 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
                 char = " " if sql[i] in SERVER_SPACES else sql[i]
                 out.append(char)
                 shape += char
+                if symbol:
+                    # A lone currency symbol ends a constant as a number does, so a $ right after it is the start of the next
+                    # constant and not part of a name: on SQL Server 2025, SELECT $$--1 AS a SELECT 2 AS b fails near $-, so the
+                    # server reads $ and then $- and the two hyphens are no comment. Read as a name ($$), the hyphens were a comment
+                    # here and the rest of the line was code that no rule read.
+                    number_end = i + 1
                 i += 1
     return "".join(out)
 
@@ -848,6 +875,31 @@ def joins_under_exec(sql):
                          if text[:m.start()].rstrip().endswith(("'", '"'))
                          or re.match(r"\s*N?(?:''|\"\")", text[m.end():], re.IGNORECASE))
     return count
+
+
+def calls_with_a_variable(sql):
+    """True when a call in the text, or in a quoted part under EXEC, is given a variable: an EXEC with a variable in it up to the
+    end of its statement, or the first statement of the batch with a name that starts no statement and a variable after it. A
+    procedure number (p;1 @v) stays in the call, a variable that a = follows is the name of a named argument and counts for
+    nothing, and a bracketed name is one token, so a ; inside it ends nothing."""
+    for _, names in exec_levels(sql):
+        names = NAME_MARKS.sub(lambda m: m.group(0).replace(";", "\x00"), names)
+        pos = 0
+        while (call := EXEC_CALL.search(names, pos)):
+            end = STATEMENT_END.search(names, call.end())
+            stop = end.start() if end else len(names)
+            if VARIABLE_ARGUMENT.search(names, call.end(), stop):
+                return True
+            pos = stop
+        first = FIRST_NAME.match(names)
+        if first and re.match(r"[\w\x01]", first.group(1)):
+            token = first.group(1)
+            if (("\x01" in token or not token.isascii() or token.upper() not in FIRST_WORDS + ("EXEC", "EXECUTE"))
+                    and not _phrase_start(names)):
+                end = STATEMENT_END.search(names, first.end())
+                if VARIABLE_ARGUMENT.search(names, first.end(), end.start() if end else len(names)):
+                    return True
+    return False
 
 
 def name_text(token):
@@ -1167,6 +1219,9 @@ def word_problems(sql, original_sql):
     if VARIABLE_SQL.search(expanded(sql, True)):
         problems.append("the text runs SQL that is built in a variable (EXEC (@name or sp_executesql @name), and the "
                         "check cannot read the text that runs, so it refuses it also when the original holds the same call")
+    elif VARIABLE_SQL_NUMBERED.search(expanded(sql, True)):
+        problems.append("the text runs SQL that is built in a variable (EXEC (@name or sp_executesql @name), and the "
+                        "check cannot read the text that runs, so it refuses it also when the original holds the same call")
     if VARIABLE_PROC.search(expanded(sql, True)):
         problems.append("the text runs a procedure that is named by a variable (EXEC @name), and the check cannot read which "
                         "procedure runs, so it refuses it also when the original holds the same call")
@@ -1274,6 +1329,10 @@ def check_input(doc):
         value = doc.get(key)
         if not isinstance(value, str) or not value.strip():
             problems.append(f"{key} is missing or not text")
+    original = doc.get("original_sql")
+    if isinstance(original, str) and len(original) > MAX_ORIGINAL_CHARS:
+        # Refused before any rule reads it: the reads take time in step with the text, and one long original lost the whole night.
+        problems.append(f"original_sql has {len(original)} characters, the limit is {MAX_ORIGINAL_CHARS}")
     if "parameters" in doc and (not isinstance(doc["parameters"], str) or not doc["parameters"].strip()):
         # The parameter list of a parameterized query, optional (#347). A query with no list has no key.
         problems.append("parameters is not text, or blank (leave the key out for a query with no parameter list)")
@@ -1343,9 +1402,10 @@ def check_output(value, schema, path="$"):
     return problems
 
 
-def variant_problems(variant, original_sql, max_chars, earlier_names):
+def variant_problems(variant, original_sql, max_chars, earlier_names, parameters=None):
     """The reasons that one variant is refused, in a fixed order. Empty when it passes. earlier_names holds the
-    name_key of every earlier variant that passed, so the names of the variants that pass are unique."""
+    name_key of every earlier variant that passed, so the names of the variants that pass are unique. parameters is the parameter
+    list of the input, or None for a query with no list."""
     sql = variant["variant_sql"]
     problems = []
     if not sql.translate(SPACE_TABLE).strip():
@@ -1384,6 +1444,18 @@ def variant_problems(variant, original_sql, max_chars, earlier_names):
         problems.append("the text opens a transaction (BEGIN TRAN, BEGIN TRANSACTION, BEGIN DISTRIBUTED TRANSACTION, SET "
                         "IMPLICIT_TRANSACTIONS ON or SET ANSI_DEFAULTS ON, also in a list of SET options), which keeps the locks of the batch on the copy until the session ends, so "
                         "the check refuses it also when the original holds it")
+    # Refused always, also when the original holds one. An ODBC escape ({fn ...}, {d '...'}, a call escape) is no shape that any
+    # rule reads or that the check models, so a brace in the cleaned text, which holds no comment, no quoted text and no name, is
+    # refused. The quoted parts under EXEC are read the same way.
+    if not too_long and BRACE.search(expanded(sql)):
+        problems.append("the text holds a brace outside quoted text and names, the start of an ODBC escape such as a call escape, "
+                        "which no rule reads, so the check refuses it also when the original holds it")
+    # Refused always, also when the original holds the same call. A query with a parameter list is run with compiled values that
+    # come from the monitoring data and that no word rule reads, so a call that is given a variable (a parameter) can run one as SQL.
+    if parameters is not None and not too_long and calls_with_a_variable(sql):
+        problems.append("the text calls a procedure and gives it a variable, and the query has a parameter list whose values the "
+                        "check cannot read, so a procedure could run one as SQL, and the check refuses it also when the original "
+                        "holds the same call")
     # Refused always, also when the original holds one, and on a text over the limit too: only U+200B and a mark after a letter
     # were tried (#209), and the server reads a number such as U+00B2 next to a word character in another way (#226).
     if holds_format_character(sql):
@@ -1458,15 +1530,18 @@ def _result(status, passed=(), reasons=(), messages=()):
             "reasons": list(reasons), "messages": list(messages)}
 
 
-def original_problems(sql):
+def original_problems(sql, parameters=None):
     """The reasons that the original query text meets a rule that a variant is refused for whatever the original holds. The
     original runs first, as variant 1, in the same session as the variants, and its text comes from the copied database, so it
     is read by the same rules as a variant is, from the same function, and the two lists cannot drift apart. The text stands in
     for the original and for the limit here, so every rule that compares a variant with the original passes, and the rules that
     read the text alone are the ones that can answer. Only "the text is the original" is left out: it is true of this text by
     construction."""
+    if len(sql) > MAX_ORIGINAL_CHARS:
+        # Before any read: the rules below take time in step with the text, and a text this long is refused whole.
+        return [f"the original text has {len(sql)} characters, the limit is {MAX_ORIGINAL_CHARS}"]
     variant = {"variant_name": "name", "variant_sql": sql}
-    return [p for p in variant_problems(variant, sql, max(len(sql), 1), set())
+    return [p for p in variant_problems(variant, sql, max(len(sql), 1), set(), parameters)
             if not p.startswith("the text is the original after")]
 
 
@@ -1509,7 +1584,7 @@ def evaluate(step_input, step_output, limits=None, schema=None):
     reasons = []
     seen = set()
     for variant in result["variants"]:
-        found = variant_problems(variant, step_input["original_sql"], limits["max_variant_chars"], seen)
+        found = variant_problems(variant, step_input["original_sql"], limits["max_variant_chars"], seen, step_input.get("parameters"))
         reasons.extend(f"variant {variant['variant_name']!r}: {p}" for p in found)
         if not found:
             passed.append(dict(variant))
