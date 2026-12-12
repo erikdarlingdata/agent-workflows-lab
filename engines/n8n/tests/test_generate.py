@@ -961,7 +961,8 @@ class Generated(unittest.TestCase):
         bare["report"] = []
         for what, doc in (("on_false end", end), ("no report", bare)):
             with self.subTest(what):
-                self.assertFalse([n for n in generate.generate(doc)["nodes"] if "_at_" in n["name"] or n["name"].startswith("Run at ")])
+                # the end stop of w has no copy of report (the start_after step `later` has its own copy, which the checker needs)
+                self.assertFalse([n for n in generate.generate(doc)["nodes"] if (what == "no report" and ("_at_" in n["name"] or n["name"].startswith("Run at "))) or n["name"].startswith(("rep_at_w", "Run at w"))])
         calls, _ = run_first({"oncall-window": stop_answer("ok")}, end)
         self.assertEqual([name for name, _ in calls], ["oncall-window"])
 
@@ -2016,7 +2017,7 @@ class TrimmedLoops(unittest.TestCase):
 
 
 TOOL_DOC = {"schema": 1, "workflow": "tool-read", "trigger": {"poll_minutes": 5, "manual": True}, "input": ["xs"],
-            "ledger": {"step": "run-ledger", "start_after": "w", "run_key": "$run_key"},
+            "ledger": {"step": "run-ledger", "start_after": "use", "run_key": "$run_key"},
             "parts": [{"id": "w", "step": "oncall-window", "on_false": "go_on"},
                       {"id": "t", "tool": "list_investigation_requests", "when": "w", "in": {"state": {"value": "open"}}},
                       {"id": "use", "step": "oncall-submit", "in": {"whole": "t", "one": "t.requests"}}],
