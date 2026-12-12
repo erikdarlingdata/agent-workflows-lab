@@ -28,7 +28,10 @@ The hours that no run read: the report keeps the end of the window of every run 
 report in the folder that is earlier than this run's. A run reads `window_hours` of config.json back from its `as_of`. When the earlier
 `as_of` is before the start of this run's window, the hours between the two were read by no run, and the report names them as
 `unread` {from, to, minutes} (the gap in whole minutes, rounded up; null when there is no gap, or no earlier report: a first run has nothing to compare with). The report
-only names the hours: the window is not widened and nothing reads them later.
+only names the hours: the window is not widened and nothing reads them later. The hours also start at the change time of a set that an
+earlier run left read_failed or too_recent (its item in `sets` then carries `change_time`) when no run can read that set any more: the set
+is older than this run's window and was inside the window of the latest earlier run, so a run past the end of the ready band by more
+than the window still ends the set with the gap line, whatever the gap (a too_recent set is lost by a gap of 36 to 48 hours). The first run that cannot find the set names it, and no later run does.
 
 The report is reports/change-review-runs/<run_key>.md and .json (the run key written as %XX for any other character). Both are written
 under temporary names and moved with os.replace, so a crash leaves no half file under the final name. A run that is written again with
@@ -54,6 +57,10 @@ import mc_common as mc
 
 ITEM_FIELDS = {"servers": ("server", "outcome"), "sets": ("server", "change_key", "state", "outcome"),
                "skipped": ("server", "source", "change_time", "reason")}
+# A set that stopped with read_failed, or that waits as too_recent, also says its change_time: a later run past the 48 hours of its
+# read cannot find the set, and the report of that run names the hours (unread_hours). The other sets do not carry it.
+LOST_WORDS = ("read_failed", "too_recent")
+OPTIONAL_FIELDS = {"sets": ("change_time",)}
 OLD_FORM = ("run_key", "as_of", "outcome", "servers", "sets", "skipped")
 PLAN_FORM = ("run_key", "as_of", "plan", "sets")
 PLAN_FIELDS = ("servers", "skipped", "too_recent", "outcomes", "list_outcome")
@@ -90,7 +97,10 @@ def from_plan(doc):
         if not isinstance(inner, dict):
             raise ValueError(f"sets[{i}] must be a record of the set loop, with set {{server, set}}")
         word = set_word(record)
-        sets.append({"server": item.get("server"), "change_key": inner.get("change_key"), "state": inner.get("state"), "outcome": word})
+        listed = {"server": item.get("server"), "change_key": inner.get("change_key"), "state": inner.get("state"), "outcome": word}
+        if word == "read_failed" and isinstance(inner.get("change_time"), str):
+            listed["change_time"] = inner["change_time"]
+        sets.append(listed)
         words.append(word)
     for i, item in enumerate(output["too_recent"]):
         if not isinstance(item, dict) or not isinstance(item.get("outcome"), str):
@@ -110,13 +120,14 @@ def read_items(doc):
         items = doc[name]
         if not isinstance(items, list):
             raise ValueError(f"{name} must be a list")
+        optional = OPTIONAL_FIELDS.get(name, ())
         for i, item in enumerate(items):
-            if not isinstance(item, dict) or sorted(item) != sorted(fields):
+            if not isinstance(item, dict) or not set(fields) <= set(item) <= set(fields + optional):
                 raise ValueError(f"{name}[{i}] must be an object with {', '.join(fields)}")
-            for f in fields:
+            for f in item:
                 if not isinstance(item[f], str):
                     raise ValueError(f"{name}[{i}].{f} must be text")
-        out[name] = [{f: item[f] for f in fields} for item in items]
+        out[name] = [{f: item[f] for f in fields + optional if f in item} for item in items]
     return out
 
 
@@ -124,28 +135,60 @@ def unread_hours(folder, own_file, as_of, window_hours):
     """{from, to, minutes} for the time between the end of the window of the latest earlier run report and the start of this run's window,
     or None when there is no earlier report or no gap. A file that cannot be read as a report with an `as_of` is not a report."""
     this = mc.parse_time(as_of, require_offset=True)
-    latest = None
+    earlier = []  # (as_of, the report) of each report before this run
     for path in folder.glob("*.json") if folder.is_dir() else ():
         if path == own_file:
             continue
         try:
-            before = mc.parse_time(json.loads(path.read_text(encoding="utf-8"))["as_of"], require_offset=True)
+            report = json.loads(path.read_text(encoding="utf-8"))
+            before = mc.parse_time(report["as_of"], require_offset=True)
         except (OSError, ValueError, KeyError, TypeError, RecursionError):  # a file of JSON nested past the parser's depth is no report either
             continue
-        if before < this and (latest is None or before > latest):
-            latest = before
+        if before < this:
+            earlier.append((before, report))
+    earlier.sort(key=lambda pair: pair[0])
+    latest = earlier[-1][0] if earlier else None
     start = this - timedelta(hours=window_hours)
-    if latest is None or latest >= start:
+    starts = lost_changes(earlier, latest, start, window_hours)
+    if latest is not None and latest < start:
+        starts.append(latest)
+    if not starts:
         return None
+    begin = min(starts)
     # One rule for the length: whole minutes, rounded up, so a gap of 1 second is 1 minute and never 0 hours.
-    return {"from": mc.iso_z(latest), "to": mc.iso_z(start), "minutes": math.ceil((start - latest).total_seconds() / 60)}
+    return {"from": mc.iso_z(begin), "to": mc.iso_z(start), "minutes": math.ceil((start - begin).total_seconds() / 60)}
+
+
+def lost_changes(earlier, latest, start, window_hours):
+    """The change times of sets that no run can read any more and that no run finished: the set's latest report says read_failed or
+    too_recent (a set that waits for a later run, 36 to 48 hours of gap is enough to lose it), and
+    its change time is before this run's window start but not before the start of the window of the latest earlier run. Such a set was
+    read by the latest earlier run (or an older one) and is outside this run's read, so this is the first run that cannot find it:
+    every later run has a latest earlier run past the set's window, and names nothing for it again. The gap line (a run that was missed
+    for more than the window) starts at the latest report's own end and misses these, because the failing set is older than that."""
+    left = {}  # change_key -> change time text of the latest report that has the set, or None when the set is neither read_failed nor too_recent
+    for _, report in earlier:
+        sets = report.get("sets") if isinstance(report, dict) else None
+        for item in sets if isinstance(sets, list) else ():
+            if isinstance(item, dict) and isinstance(item.get("change_key"), str):
+                left[item["change_key"]] = item.get("change_time") if item.get("outcome") in LOST_WORDS else None
+    found = []
+    for text in left.values():
+        try:
+            moment = mc.parse_time(text, require_offset=True)
+        except (ValueError, TypeError):
+            continue  # None (the set was finished) or a time that cannot be read
+        if latest - timedelta(hours=window_hours) <= moment < start:
+            found.append(moment)
+    return found
 
 
 def markdown(run_key, as_of, outcome, items, unread=None):
     lines = [f"# Change review run {mc.shown(run_key)}", "", f"- Window ends: {mc.shown(as_of)}",
              f"- Stopped before any set: {mc.shown(outcome) if outcome else 'no'}"]
     if unread:
-        lines.append(f"- No run read {unread['minutes']} minutes, from {unread['from']} to {unread['to']}")
+        minutes = unread["minutes"]
+        lines.append(f"- No run read {minutes} minute{'' if minutes == 1 else 's'}, from {unread['from']} to {unread['to']}")
     lines += ["", "## Servers", ""]
     lines += [f"- {mc.shown(s['server'])}: {mc.shown(s['outcome'])}" for s in items["servers"]] or ["- none"]
     lines += ["", "## Sets", ""]

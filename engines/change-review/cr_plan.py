@@ -127,8 +127,12 @@ def run(doc, config):
                                 for s in skipped]
             for item in sets:
                 if item["state"] == "too_recent":
-                    plan["too_recent"].append({"server": server, "change_key": item["change_key"], "state": item["state"],
-                                               "outcome": "too_recent"})
+                    waiting = {"server": server, "change_key": item["change_key"], "state": item["state"], "outcome": "too_recent"}
+                    # The change time goes to the run report: a set that waits is read by a later run, and a run that comes 36 to 48 hours
+                    # after this one cannot find it any more (it is older than the 48 hour read), so the report names the hours.
+                    if isinstance(item.get("change_time"), str):
+                        waiting["change_time"] = item["change_time"]
+                    plan["too_recent"].append(waiting)
                 else:
                     plan["sets"].append({"server": server, "set": item})
         except (KeyError, TypeError) as e:
