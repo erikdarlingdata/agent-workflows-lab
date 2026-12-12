@@ -129,9 +129,9 @@ def run_with_results(*calls, final=None, display_name=None):
     return Run("\n".join(json.dumps(e) for e in events), **extra)
 
 
-def run_with_inputs(*calls, final=None, finding=None):
-    """A run whose stream has these calls of the lite server for the server of FINDING, each (tool, input, error): input is what the call gave
-    besides server_name, and error is true for a result with is_error and false for one that worked. A `finding` replaces FINDING in the input."""
+def stream_of_inputs(*calls, final=None):
+    """The stream of a run with these calls of the lite server for the server of FINDING, each (tool, input, error): input is what the call
+    gave besides server_name, and error is true for a result with is_error and false for one that worked. Then the answer call."""
     events = [{"type": "system", "subtype": "init"}]
     for i, (tool, given, error) in enumerate(calls):
         events.append({"type": "assistant", "message": {"content": [
@@ -141,8 +141,13 @@ def run_with_inputs(*calls, final=None, finding=None):
             block["is_error"] = True
         events.append({"type": "user", "message": {"content": [block]}})
     events += [named_events(claude_cli.ANSWER_TOOL), final or cli_doc()]
+    return "\n".join(json.dumps(e) for e in events)
+
+
+def run_with_inputs(*calls, final=None, finding=None):
+    """A Run of stream_of_inputs. A `finding` replaces FINDING in the input."""
     extra = {} if finding is None else {"raw_input": json.dumps({"finding": finding})}
-    return Run("\n".join(json.dumps(e) for e in events), **extra)
+    return Run(stream_of_inputs(*calls, final=final), **extra)
 
 
 def component_copy(tmp, **files):
@@ -950,15 +955,8 @@ class RunWithFakes(unittest.TestCase):
         wider = {"as_of": FINDING["window_end"], "hours_back": 24}
         # read_calls says why a call did not read: None for a read, "failed" for a call that failed, "other hours" for a call that
         # worked for other hours than the window.
-        events = [{"type": "system", "subtype": "init"}]
-        for i, (given, error) in enumerate(((WINDOW_INPUT, False), (WINDOW_INPUT, True), (wider, False), (wider, True))):
-            events.append({"type": "assistant", "message": {"content": [
-                {"type": "tool_use", "id": f"r{i}", "name": "mcp__lite__get_blocking_stats", "input": {"server_name": "test-server-1", **given}}]}})
-            block = {"type": "tool_result", "tool_use_id": f"r{i}", "content": [{"type": "text", "text": READ_ANSWER}]}
-            if error:
-                block["is_error"] = True
-            events.append({"type": "user", "message": {"content": [block]}})
-        text = "\n".join(json.dumps(e) for e in events)
+        text = stream_of_inputs(("get_blocking_stats", WINDOW_INPUT, False), ("get_blocking_stats", WINDOW_INPUT, True),
+                                ("get_blocking_stats", wider, False), ("get_blocking_stats", wider, True))
         window = claude_cli.finding_window(FINDING)
         self.assertEqual([c[2] for c in claude_cli.read_calls(text, "mcp__lite__", window)],
                          [None, claude_cli.CALL_FAILED, claude_cli.OTHER_HOURS, claude_cli.CALL_FAILED])
@@ -974,17 +972,18 @@ class RunWithFakes(unittest.TestCase):
         self.assertEqual((r.out["status"], r.out["messages"]),
                          ("unavailable", ["the write-up cites get_blocking_stats, whose call failed, so that part is not checked"]))
 
-    def test_a_finding_with_only_one_end_of_its_window_leaves_no_call_as_a_read(self):
-        # A window_start with no window_end (or the other way round) is a window that does not read (check_input.window_of), and a call of a tool that takes a
-        # window is then no read of it, as it is for a window that is not a time. A window that is none at all (neither key) has no rule.
-        for given in ("window_end", "window_start"):
-            with self.subTest(left_out=given):
-                half = {k: v for k, v in FINDING.items() if k != given}
-                r = run_with_inputs(("get_blocking_stats", WINDOW_INPUT, False), finding=half)
-                self.assertEqual((r.out["status"], r.out["messages"]), ("unavailable", [OTHER_HOURS_CITED]))
-        none = {k: v for k, v in FINDING.items() if k not in ("window_start", "window_end")}
-        r = run_with_inputs(("get_blocking_stats", {}, False), finding=none)
-        self.assertEqual((r.out["status"], r.out["messages"]), ("ok", []))
+    def test_a_finding_with_only_one_end_of_its_window_is_a_window_that_no_call_reads(self):
+        # run refuses a finding without both times, so the window of one reaches read_calls only from a caller that gives it. A window_start
+        # with no window_end (or the other way round) is a window that does not read (check_input.window_of), and no call of a tool
+        # that takes a window is a read of it. A finding with neither key has no window, and no rule.
+        text = stream_of_inputs(("get_blocking_stats", WINDOW_INPUT, False))
+        for left_out in ("window_end", "window_start"):
+            with self.subTest(left_out=left_out):
+                window = claude_cli.finding_window({k: v for k, v in FINDING.items() if k != left_out})
+                self.assertIsNotNone(window)
+                self.assertEqual([c[2] for c in claude_cli.read_calls(text, "mcp__lite__", window)], [claude_cli.OTHER_HOURS])
+        self.assertIsNone(claude_cli.finding_window({k: v for k, v in FINDING.items() if k not in ("window_start", "window_end")}))
+        self.assertEqual([c[2] for c in claude_cli.read_calls(text, "mcp__lite__", claude_cli.finding_window(FINDING))], [None])
 
     def test_a_window_end_with_seven_fraction_digits_is_read_as_lite_writes_it(self):
         # Lite writes the time of the brief with seven fractional digits and the window end is that text. A call that copies it, or that
@@ -4297,7 +4296,7 @@ RUNNER_PLANTS = [
      "RunWithFakes.test_a_read_of_other_hours_never_clears_a_failed_read_of_the_window_of_the_finding"),
     ("a window with one end is no window", '    if not isinstance(finding, dict) or not ("window_start" in finding or "window_end" in finding):',
      '    if not isinstance(finding, dict) or not ("window_start" in finding and "window_end" in finding):',
-     "RunWithFakes.test_a_finding_with_only_one_end_of_its_window_leaves_no_call_as_a_read"),
+     "RunWithFakes.test_a_finding_with_only_one_end_of_its_window_is_a_window_that_no_call_reads"),
     ("a call for other hours is reported as a failed call", "        return OTHER_HOURS if other_window else None",
      "        return CALL_FAILED if other_window else None", "RunWithFakes.test_a_read_of_other_hours_is_not_called_a_failed_call"),
     ("a result with a status word of Lite is a call that worked", '    bad = bool(block.get("is_error")) or not answer_read(block.get("content"), inputs.get(block.get("tool_use_id")))',
@@ -4341,8 +4340,8 @@ RUNNER_PLANTS = [
      "    return any(_key(k) not in ANSWER_NO_DATA_KEYS and bool(v) for k, v in doc.items())", CASE),
     ("the answer is read a chunk of 64 KiB past the cap", "r.read1(min(65536, MAX_ANSWER_BYTES + 1 - read))", "r.read1(65536)",
      "LiteAnswerCap.test_an_endless_body_is_read_to_one_byte_over_the_cap_and_no_further"),
-    ("a result that comes after the answer call counts", '        return bad or (answer_at is not None and position > answer_at)',
-     '        return bad', "RunWithFakes.test_a_call_whose_result_comes_after_the_answer_did_not_work"),
+    ("a result that comes after the answer call counts", '        if bad or (answer_at is not None and position > answer_at):',
+     '        if bad:', "RunWithFakes.test_a_call_whose_result_comes_after_the_answer_did_not_work"),
     ("a name that ends with the answer name is the answer call", '        tool_calls -= sum(1 for n in tool_names if n == ANSWER_TOOL)',
      '        tool_calls -= sum(1 for n in tool_names if n.endswith(ANSWER_TOOL))',
      "RunWithFakes.test_the_answer_call_does_not_use_one_of_the_tool_calls"),
