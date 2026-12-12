@@ -87,8 +87,19 @@ def evidence_line(item):
 COLLECTED_TEXT_KEY = re.compile(
     r"(?:^|_)(?:(?:text|sql|statement|batch|command|query|xml|plan|message|note|error|detail|reason|description"
     r"|application|app|program|host|hostname|login|user|username|name|database|transaction_name|input_buffer"
-    r"|path|mount_point|host_object)s?|hint)(?:_name)?\Z"
+    r"|path|mount_point|host_object|tag|tag_filter|slowest|databases_left_out|filter_applied|compiled_parameter|note_summary)s?|hint)(?:_name)?\Z"
 )
+# Round 1 of PR 375 and the sweep of every string key of the tools of `components/investigation-step/tools.json` and
+# `engines/lite-replay/tools.json` (#name-keys). Each key below holds a name or a text that a person or a program of the monitored
+# server, or the operator of Lite, chose, and no `name` ends it:
+#   `slowest` (`get_collection_health`, `McpHealthTools.cs` line 552): the slowest item of a collector that fans out, a database or an item name.
+#   `tag` (`get_top_queries_by_cpu` line 194, `get_top_procedures_by_cpu` line 409 of `McpQueryTools.cs`): the query tag the operator wrote.
+#   `tag_filter` (`McpQueryTools.cs` line 491, `get_top_procedures_by_cpu`): the tag of the call, as the caller gave it.
+#   `databases_left_out` (`get_top_queries_by_cpu`, `get_top_procedures_by_cpu`, `get_query_store_regressions`): a list of the names of databases.
+#   `filter_applied` (`get_top_queries_by_cpu` line 248): a sentence that holds `query tag '<tag>'` beside Lite's own words.
+#   `compiled_parameters` (`get_query_store_regressions` line 989): the compiled value of each parameter of a plan, a value of the monitored server's data.
+#   `note_summary` (`get_collection_health` line 539): the text of `last_note`, which is on this list, as one sentence.
+# The table of every key checked is in the body of the pull request that added these.
 # `host_object` is the name of the procedure or function that hosts a statement: `get_top_queries_by_cpu` writes it on each row
 # (`Lite/Mcp/McpQueryTools.cs` line 224) and `get_query_trend` writes it beside `host_object_note` (same file, line 2744). The name
 # is chosen by whoever creates the procedure, and no other key of the tools of Lite ends in `_object` (the `hand_object` of
@@ -143,7 +154,9 @@ def _without_key_lock_hash(text):
 
 # The key of a name, which is the end of a key that is a collected text (`database_name`, `object_names`, `login_name`,
 # `database`, `databases`).
-NAME_KEY = re.compile(r"(?:names?|databases?|(?:^|_)(?:hosts?|host_objects?|apps?|paths?|mount_points?))\Z")
+NAME_KEY = re.compile(
+    r"(?:names?|databases?|(?:^|_)(?:hosts?|host_objects?|apps?|paths?|mount_points?|tags?|tag_filters?|slowest|databases_left_out))\Z"
+)
 # The longest dropped name that is handed to the number check. A name of SQL Server is at most 128 characters.
 MAX_NAME_LENGTH = 256
 

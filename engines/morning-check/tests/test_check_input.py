@@ -25,7 +25,8 @@ CHECK = cb.MC.parents[1] / "components" / "number-check" / "check.py"
 # Every name that check_input.COLLECTED_TEXT_KEY lists (round 1 of PR 501: 15 of them were the end of no key of any case).
 TEXT_KEY_NAMES = ["text", "sql", "statement", "batch", "command", "query", "xml", "plan", "message", "note", "notes", "error",
                   "hint", "detail", "reason", "description", "application", "app", "program", "host", "hostname", "login",
-                  "user", "username", "name", "database", "transaction_name", "input_buffer", "path", "mount_point", "host_object"]
+                  "user", "username", "name", "database", "transaction_name", "input_buffer", "path", "mount_point", "host_object",
+                  "slowest", "tag", "tag_filter", "databases_left_out", "filter_applied", "compiled_parameter", "note_summary"]
 
 
 class Cases(unittest.TestCase):
@@ -952,7 +953,11 @@ class SupportOfMeasuredData(unittest.TestCase):
                           ("blocking_client_app", "Loader 4711"), ("longest_pending_requests_file_path", "D:/Data 4711/log.ldf"),
                           ("volume_mount_point", "E:/Vol 4711/"),
                           # The follow-up of PR 363: `host_object` is the procedure that hosts a statement (get_top_queries_by_cpu, get_query_trend).
-                          ("host_object", "dbo.usp_Load4711")):
+                          ("host_object", "dbo.usp_Load4711"),
+                          # The sweep of every string key (round 1 of PR 375): a name that no `name` ends. `slowest` is the slowest item of a
+                          # collector that fans out (get_collection_health) and `tag` the query tag of a row (get_top_queries_by_cpu,
+                          # get_top_procedures_by_cpu), `tag_filter` the tag a call filtered on (get_top_procedures_by_cpu).
+                          ("slowest", "Orders4711"), ("tag", "nightly4711"), ("tag_filter", "nightly4711")):
             with self.subTest(key=key):
                 result = {"reports_returned": 2, "reports": [{key: name}]}
                 quoted = self.doc(result, summary=f"There were 2 blocked process reports on {name}.")
@@ -960,6 +965,37 @@ class SupportOfMeasuredData(unittest.TestCase):
                 self.assertEqual(check_input.run(quoted, CONFIG)["number_check_input"]["ignore"], [name])
                 claimed = self.doc(result, summary=f"There were 2 blocked process reports on {name} and 4711 sessions waited.")
                 self.assertEqual(self.stopped_on(claimed), ["4711"])
+
+    def test_the_list_of_names_of_databases_left_out_is_handed_over_and_is_no_support(self):
+        # `databases_left_out` (get_top_queries_by_cpu, get_top_procedures_by_cpu, get_query_store_regressions) is a list of database names.
+        names = ["Sales4711", "Orders2025"]
+        result = {"reports_returned": 2, "databases_left_out": names, "databases_left_out_count": 2}
+        quoted = self.doc(result, summary="There were 2 blocked process reports, and Sales4711 and Orders2025 were left out.")
+        self.assertEqual(self.stopped_on(quoted), [])
+        self.assertEqual(check_input.run(quoted, CONFIG)["number_check_input"]["ignore"], names)
+        claimed = self.doc(result, summary="There were 2 blocked process reports, Sales4711 and Orders2025 were left out, and 4711 sessions waited.")
+        self.assertEqual(self.stopped_on(claimed), ["4711"])
+        # The count beside the names is a figure of Lite and still supports.
+        counted = self.doc(result, summary="There were 2 blocked process reports and 2 databases were left out.")
+        self.assertEqual(self.stopped_on(counted), [])
+
+    def test_a_text_that_holds_a_tag_or_a_parameter_value_or_a_run_note_is_no_support(self):
+        # The sweep of every string key (round 1 of PR 375): three keys hold a text with a name or a value of the monitored
+        # server's data in it, `filter_applied` (`query tag '<tag>'`), `compiled_parameters` (a value for each parameter of a
+        # plan) and `note_summary` (the text of `last_note`). No digit of one of them backs a number of the write-up, and a
+        # figure of Lite beside them still does.
+        for key, value in (("filter_applied", "query tag 'nightly 4711' (applied in SQL before the top-10 ranking)"),
+                           ("compiled_parameters", {"@p1": "(4711)", "@p2": "N'batch 4711'"}),
+                           ("note_summary", "enumeration yielded 0 items for Sales4711")):
+            with self.subTest(key=key):
+                result = {"reports_returned": 2, key: value}
+                said = self.doc(result, summary="There were 2 blocked process reports and 4711 rows.")
+                self.assertEqual(self.stopped_on(said), ["4711"])
+                data = check_input.run(said, CONFIG)["number_check_input"]["data"]
+                self.assertNotIn("4711", json.dumps(data))
+                self.assertNotIn("ignore", check_input.run(said, CONFIG)["number_check_input"])
+                kept = self.doc(result, summary="There were 2 blocked process reports.")
+                self.assertEqual(self.stopped_on(kept), [])
 
     # Round 2 of PR 23: the blanking of a name stays inside the name.
     def test_a_name_with_no_digit_hides_no_magnitude_of_a_claim(self):
@@ -1578,6 +1614,12 @@ REAL_SAME = check_input.same_input_value
 def name_key_without_database(key):
     """_is_name_key as it was before `database` was a name: only a key that ends in `name` or `names`."""
     return isinstance(key, str) and re.search(r"names?\Z", key.strip().lower()) is not None
+
+
+def name_key_without_the_tags_and_the_list_of_databases(key):
+    """_is_name_key as it was before the sweep of the string keys: no `tag`, `tag_filter`, `slowest` or `databases_left_out`."""
+    return isinstance(key, str) and re.search(
+        r"(?:names?|databases?|(?:^|_)(?:hosts?|host_objects?|apps?|paths?|mount_points?))\Z", key.strip().lower()) is not None
 REAL_WITHOUT_TEXT = check_input.without_collected_text
 REAL_KEPT_STRING = check_input._kept_string
 
@@ -1976,6 +2018,10 @@ MEASURED_PLANTS = [
      "test_a_write_up_that_quotes_a_name_with_digits_is_not_stopped_on_them_and_the_name_is_still_no_support"),
     ("_is_name_key", REAL_IS_KEY, "test_only_a_name_is_handed_over_to_be_ignored_and_a_name_with_no_letter_hides_nothing"),
     ("_is_name_key", name_key_without_database, "test_the_database_of_a_target_of_a_finding_is_a_name_that_leaves_the_data_and_joins_ignore"),
+    ("_is_name_key", name_key_without_the_tags_and_the_list_of_databases,
+     "test_a_name_that_lite_writes_under_a_key_with_no_name_in_it_is_handed_over_and_is_no_support"),
+    ("_is_name_key", name_key_without_the_tags_and_the_list_of_databases,
+     "test_the_list_of_names_of_databases_left_out_is_handed_over_and_is_no_support"),
     ("without_collected_text", list_strings_leave_no_null, "test_a_list_of_names_keeps_its_count_as_support"),
     # Round 2 of PR 23.
     ("without_collected_text", names_with_no_length_cap, "test_a_name_over_the_length_cap_is_not_handed_over"),

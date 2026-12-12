@@ -32,7 +32,7 @@ REQUEST = os.path.join(HERE, "request.py")
 # is checked too.
 MIN_CASES = 68
 
-PLANTED_DEFECTS = 54
+PLANTED_DEFECTS = 56
 
 LIMIT = 8192  # the default of the contract, written here so that a change of the default fails a check
 
@@ -554,6 +554,11 @@ DEFECTS = [
     ("a figure label keeps any string", "FIGURE_VALUE", re.compile(r"(?s).*")),
     ("the single-snapshot bar is null", "BAR_LABELS", frozenset()),
     ("the single-snapshot bar keeps any string", "BAR_VALUE", re.compile(r"(?s).*")),
+    # Round 1 of PR 375, Low: two shapes of the value rule that every case let through before.
+    ("the single-snapshot bar ends with a dollar sign, which stops before a trailing newline", "BAR_VALUE",
+     re.compile(r"[0-9]{1,15}s \([0-9]{1,3}" + chr(0xD7) + r" threshold; below it, [0-9]{1,3} consecutive collections\)$", re.ASCII)),
+    ("the single-snapshot bar takes any three characters for the multiplier", "BAR_VALUE",
+     re.compile(r"[0-9]{1,15}s \(.{1,3}" + chr(0xD7) + r" threshold; below it, [0-9]{1,3} consecutive collections\)\Z", re.ASCII)),
     ("the name labels of the context of an alert are null and not listed as names", "NAME_LABELS", frozenset()),
     ("a label is read with the spaces around it", "label_kind", label_kind_without_strip),
     ("a context that is a string is kept", "without_strings", without_strings_keeping_a_bare_string),
