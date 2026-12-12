@@ -98,9 +98,11 @@ def deny_list_readings(raw):
     mostly in one byte position of each pair (the high byte of the Latin-1 characters and of each line break).
 
     That test also fires for a UTF-8 or cp1252 list that holds a single NUL byte, and the UTF-16 reading of such a list is garbage
-    that holds no name. So when the test picks UTF-16 the list has both readings, the UTF-16 one and the one decode_text gives
-    (the reading before this test existed). A wrong reading then adds names that are garbage and never takes
-    a right one away. The UTF-16 reading takes an even number of bytes: an odd last byte would read as U+FFFD, a name on its own line.
+    that holds no name of the list. So when the test picks UTF-16 the list has both readings, the UTF-16 one and the one decode_text gives
+    (the reading before this test existed). For a list with stray NULs the wrong reading adds garbage names that match nothing
+    and never takes a right one away. That does not hold the other way: for a UTF-16 list with no BOM the main reading can cut a
+    name in two (at a character whose low byte is a line end), and the fragments are names of it. A fragment can hit a tracked file,
+    which is loud, the same as on main before the UTF-16 reading existed. The UTF-16 reading takes an even number of bytes: an odd last byte would read as U+FFFD, a name on its own line.
     A list needs a BOM to be read as UTF-16 in every case: with no BOM it is read right only when its NULs sit mostly in one byte
     position, which a list with no Latin-1 character and no line break does not have (#362).
     The readings are kept apart, and not joined into one text, so each name is numbered in its own reading (see load_names)."""
@@ -128,13 +130,17 @@ def names_of(text):
 
 
 def load_names(path):
-    """A list of (entry number, name). An entry number is the name's place in its own reading, and the reading decode_text gives
-    (the one a reader counts in the file) is listed first, so its numbers match the file. A name that another reading has too is
-    kept once, under the number of the first reading that has it. A name repeated inside one reading keeps each of its entries."""
+    """A list of (entry number, name). An entry number is the name's place in its own reading. When there are two readings the
+    UTF-16 one is first, and it is the one that counts the names as the file has them, so its numbers match the file (the main
+    reading can cut a name in two at a UTF-16 low byte that is a line end). A name that another reading has too is kept once,
+    under the number of the first reading that has it. A name repeated inside one reading keeps each of its entries."""
     entries = []
     seen = set()
-    # The decode_text reading is the last of the readings, and goes first here.
-    for text in reversed(deny_list_readings(read_bytes(path))):
+    # The UTF-16 reading goes first, as deny_list_readings lists it. The main reading cuts a name in two at a character whose
+    # low byte is a line-end byte (U+040A), and every later name then has a number one too high in it. When the UTF-16 reading is the
+    # file, it is the right one to number from. When it is garbage (a stray NUL in a UTF-8 list) it holds no name of the main
+    # reading, so it takes no number from one.
+    for text in deny_list_readings(read_bytes(path)):
         found = names_of(text)
         entries.extend((entry, name) for entry, name in found if name not in seen)
         seen.update(name for _, name in found)
