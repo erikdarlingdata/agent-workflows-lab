@@ -123,6 +123,8 @@ class WatchedHTTPSConnection(WatchedMixin, http.client.HTTPSConnection):
 
 
 class WatchedHTTPHandler(urllib.request.HTTPHandler):
+    handler_order = 400  # urllib's own handlers are 500, and the first handler that opens the request wins
+
     def __init__(self, clock):
         super().__init__()
         self.clock = clock
@@ -132,6 +134,8 @@ class WatchedHTTPHandler(urllib.request.HTTPHandler):
 
 
 class WatchedHTTPSHandler(urllib.request.HTTPSHandler):
+    handler_order = 400
+
     def __init__(self, clock):
         super().__init__()
         self.clock = clock
@@ -611,8 +615,10 @@ def call(tool: str, arguments: dict, lite_url: str, lite_token: str, timeout_sec
     clock.start()
     try:
         # The empty ProxyHandler keeps the token off any proxy that the environment of the job names (#485).
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), FollowNoRedirect,
-                                             WatchedHTTPHandler(clock), WatchedHTTPSHandler(clock))
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), FollowNoRedirect)
+        # Their handler_order puts them before the default http and https handlers, which then are never reached.
+        opener.add_handler(WatchedHTTPHandler(clock))
+        opener.add_handler(WatchedHTTPSHandler(clock))
         with opener.open(urllib.request.Request(lite_url, body, headers), timeout=timeout_seconds) as answer:
             # One byte past the cap is read, so an answer over it is told from one that ends at it (#34). The worker is a
             # long-lived process, so the size of the answer is bounded here. The reads are of 64 KiB at most. A single read
