@@ -27,6 +27,7 @@ Output: status, lite_status, continue, outcome, request_id, written, reasons.
 The folder is reports/oncall under the root of the repository, and .gitignore lists it (R10).
 """
 import json
+import re
 import sys
 
 import oc_common as oc
@@ -60,10 +61,22 @@ def read_fix(fix):
     return {"what": fix["what"], "why": fix["why"], "how_to_test": fix["how_to_test"], "note": FIX_NOTE}
 
 
-def quoted(text):
-    """The text as markdown quote lines, each line with its hidden characters written as escapes, so a line of the agent's
-    text never starts a heading or a list and a control character never reaches the file."""
-    return "\n".join("> " + mc.shown(line) for line in str(text).replace("\r\n", "\n").split("\n"))
+def fenced(text):
+    """The text as a fenced block, each line with its hidden characters written as escapes. The fence is longer than any run of
+    backticks in the text, so the text of the agent (a summary can hold a link, an image or a heading) is shown as text and never
+    rendered, and a control character never reaches the file."""
+    lines = [mc.shown(line) for line in str(text).replace("\r\n", "\n").split("\n")]
+    fence = "`" * max(3, max((len(run) for line in lines for run in re.findall(r"`+", line)), default=0) + 1)
+    return "\n".join([fence, *lines, fence])
+
+
+def code(text):
+    """The text on one line in a code span, its hidden characters written as escapes. The fence of the span is longer than any run
+    of backticks inside it, so a name with Markdown or HTML in it shows as text."""
+    shown = mc.shown(text) or "(empty)"
+    fence = "`" * (max((len(run) for run in re.findall(r"`+", shown)), default=0) + 1)
+    pad = " " if shown.startswith("`") or shown.endswith("`") else ""
+    return f"{fence}{pad}{shown}{pad}{fence}"
 
 
 def evidence_lines(evidence):
@@ -73,26 +86,26 @@ def evidence_lines(evidence):
     except ValueError:
         entries = None
     if not isinstance(entries, list):
-        return [quoted(evidence)]
+        return [fenced(evidence)]
     lines = []
     for e in entries:
         if isinstance(e, dict):
-            lines.append("- " + mc.shown(f"{e.get('tool')}: {e.get('key_numbers')} ({e.get('basis')})"))
+            lines.append(f"- {code(e.get('tool'))}: {code(e.get('key_numbers'))} ({code(e.get('basis'))})")
         else:
-            lines.append("- " + mc.shown(str(e)))
+            lines.append("- " + code(str(e)))
     return lines
 
 
 def markdown(request_id, report, request, fix):
-    lines = [f"# On-call report {request_id}", "", f"- Verdict: {mc.shown(str(report.get('verdict')))}"]
+    lines = [f"# On-call report {request_id}", "", f"- Verdict: {code(report.get('verdict'))}"]
     for name in REQUEST_FIELDS:
         if name in request:
-            lines.append(f"- {name.replace('_', ' ').capitalize()}: {mc.shown(request[name])}")
-    lines += ["", "## Root cause", "", quoted(report.get("root_cause")), "", "## Summary", "", quoted(report.get("summary")),
+            lines.append(f"- {name.replace('_', ' ').capitalize()}: {code(request[name])}")
+    lines += ["", "## Root cause", "", fenced(report.get("root_cause")), "", "## Summary", "", fenced(report.get("summary")),
               "", "## Evidence", ""] + evidence_lines(report.get("evidence"))
     if fix:
-        lines += ["", f"## Proposed fix ({FIX_NOTE})", "", f"- What: {mc.shown(fix['what'])}", f"- Why: {mc.shown(fix['why'])}",
-                  f"- How to test: {mc.shown(fix['how_to_test'])}"]
+        lines += ["", f"## Proposed fix ({FIX_NOTE})", "", "What:", "", fenced(fix["what"]), "", "Why:", "", fenced(fix["why"]), "",
+                  "How to test:", "", fenced(fix["how_to_test"])]
     return "\n".join(lines) + "\n"
 
 

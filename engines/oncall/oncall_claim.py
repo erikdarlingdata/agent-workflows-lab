@@ -78,9 +78,11 @@ def run(doc, config, call=None, list_tools=None, get_token=None, lite_config=Non
                          [f"Lite answered {word} to the claim of the request, so no run works it"],
                          request_id=request_id, claim=refusal(payload, word, token))
     claim_id = payload.get("claim_id")
-    if payload.get("request_id") != request_id or not isinstance(claim_id, str) or not claim_id:
+    # The claim_id is part of a file name in oncall_write_report and a field of the report, which refuses anything but a GUID one
+    # step later: it is checked here, where the claim is taken.
+    if payload.get("request_id") != request_id or not isinstance(claim_id, str) or not oc.REQUEST_ID.fullmatch(claim_id):
         return oc.result("error", False, "claim_failed", word,
-                         ["Lite answered claimed, but the answer does not name this request and a claim_id"],
+                         ["Lite answered claimed, but the answer does not name this request and a claim_id that is a GUID"],
                          request_id=request_id, claim=None)
     return oc.result("ok", True, None, word, [f"claimed request {request_id} as {arguments['agent_id']}"],
                      request_id=request_id, claim=oc.without_token(payload, token))

@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import types
+import unicodedata
 import unittest
 from unittest import mock
 
@@ -36,7 +37,7 @@ REPORT = os.path.join(HERE, "report.py")
 
 # The fewest cases the folder holds. A wrong path or a lost file would make the
 # case test run nothing and pass, so the count is checked too.
-MIN_CASES = 123
+MIN_CASES = 139
 
 # Lite's submit_investigation_report: the arguments this step sends, the verdicts and the limits
 # (PerformanceMonitor.Common/Investigations/InvestigationToolCore.cs).
@@ -492,6 +493,32 @@ class DollarName:
         return self.match(text)
 
 
+def raw_pair_text(field, value):
+    """pair_text as the first version wrote it: a text value as it is, with no quotes."""
+    return f"{field}={json.dumps(value) if not isinstance(value, str) else value}"
+
+
+def pair_text_with_a_bare_key(field, value):
+    """pair_text as the first version wrote it: the key as it is, with no quotes."""
+    return f"{field}={json.dumps(value, ensure_ascii=False)}"
+
+
+def summary_stray_control_of_category_cc_only(agent):
+    """summary_has_stray_control as the first version read it: a control character of category Cc only."""
+    return any(unicodedata.category(c) == "Cc" and c not in "\n\r\t" for c in agent["summary"])
+
+
+def has_control_character_of_category_cc_only(value):
+    return isinstance(value, str) and any(unicodedata.category(c) == "Cc" for c in value)
+
+
+def list_servers_needs_a_server_name(call, run):
+    """call_is_for_run as the first version read it: a list_servers call counts only with a server_name."""
+    if call["tool"] == "list_servers" and not call.get("input"):
+        return False
+    return REAL["call_is_for_run"](call, run)
+
+
 def called_evidence_with_arguments(tool_data):
     """called_evidence with the input of the first call of each tool."""
     entries = REAL["called_evidence"](tool_data)
@@ -732,6 +759,15 @@ DEFECTS = [
     ("a proposed_fix is added to the summary", "read_result", read_result_with_the_fix),
     ("a step that cannot read its input lets the report through", "failure_document", fail_open),
     ("a nest deeper than the limit is read", "nested_deeper_than", lambda value, limit: False),
+    ("an input that the answer repeats is data for a cited value", "answer_of", lambda call: call.get("result")),
+    ("a GUID may end in a newline", "GUID", DollarName(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")),
+    ("a cited text is written with no quotes", "pair_text", raw_pair_text),
+    ("a cited text may hold a control character", "has_control_character", lambda value: False),
+    ("a list_servers call with no arguments is not data", "call_is_for_run", list_servers_needs_a_server_name),
+    ("a summary may hold any control character", "summary_has_stray_control", lambda agent: False),
+    ("a summary may hold a format or separator character", "summary_has_stray_control", summary_stray_control_of_category_cc_only),
+    ("a cited text may hold a format or separator character", "has_control_character", has_control_character_of_category_cc_only),
+    ("a cited key is written with no quotes", "pair_text", pair_text_with_a_bare_key),
 ]
 
 
@@ -812,8 +848,8 @@ class CaseTests(unittest.TestCase):
 
 
 class PlantedDefectTests(unittest.TestCase):
-    def test_there_are_ninety_eight_planted_defects(self):
-        self.assertEqual(len(DEFECTS), 98)
+    def test_there_are_one_hundred_and_seven_planted_defects(self):
+        self.assertEqual(len(DEFECTS), 107)
 
     def test_the_checks_find_nothing_without_a_defect(self):
         # The control for the next test: checks that always find a problem would catch every defect.
@@ -830,6 +866,46 @@ class PlantedDefectTests(unittest.TestCase):
                 with mock.patch.object(report, target, replacement):
                     found = all_problems()
                 self.assertTrue(found, f"the planted defect '{description}' passed every check")
+
+
+class EchoRuleParityTests(unittest.TestCase):
+    """report.py holds a copy of the echo rule of engines/morning-check/check_input.py, because a component never imports an
+    engine (CONTRIBUTING.md, rule 1). This test imports both and fails when they decide differently, as the test of
+    components/workflow-spec does for REPORT_WORKFLOWS."""
+
+    PAIRS = [
+        (1, 1), (1, 2), (True, 1), (1, True), (False, 0), (True, True), (None, None), (None, 0),
+        (24, "24"), ("24", 24), (24, "24.0"), (24.0, 24), (24, 24.5), ("24", "24.0"), ("37", "37h"), ("37", "37 h"),
+        (37, "37h"), ("37h", 37), ("37", "37  h"), ("37", "h37"), ("1.5", "1.5 hours"), (1.5, "1.5hours"), ("1e3", 1000),
+        ("1e3", "1e3s"), ("+5", 5), ("-5", "5"), (" 7 ", 7), ("7", " 7 "), ("7.", 7), ("", ""), ("", 0), ("abc", "abc"),
+        ("abc", "abd"), (9007199254740993, 9007199254740992), (9007199254740993, "9007199254740993"),
+        ("9007199254740993", "9007199254740992"), (9007199254740993.0, 9007199254740992), (float("inf"), "inf"),
+        (float("nan"), float("nan")), ([1], [1]), ({"a": 1}, {"a": 1}), ([1], 1), ("db1", "DB1"), ("db1", "db1"),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "engines", "morning-check"))
+        import check_input  # noqa: E402
+        cls.engine = check_input
+
+    def test_the_two_read_every_pair_of_values_the_same_way(self):
+        for left, right in self.PAIRS:
+            with self.subTest(left=left, right=right):
+                self.assertEqual(report.same_input_value(left, right), self.engine.same_input_value(left, right))
+
+    def test_the_two_leave_the_same_keys_of_a_result(self):
+        for left, right in self.PAIRS:
+            result = {"echo": right, "other": right, "fixed": "x"}
+            given = {"echo": left, "server_name": "s"}
+            with self.subTest(left=left, right=right):
+                self.assertEqual(report.without_echoed_inputs(result, given), self.engine.without_echoed_inputs(result, given))
+        for result, given in (([1], {"a": 1}), ({"a": 1}, [1]), ("a", {"a": 1}), ({"a": {"b": 1}}, {"a": {"b": 1}}), ({}, {}), (None, None)):
+            with self.subTest(result=result, given=given):
+                self.assertEqual(report.without_echoed_inputs(result, given), self.engine.without_echoed_inputs(result, given))
+
+    def test_the_two_have_the_same_rule_for_a_unit_of_letters(self):
+        self.assertEqual(report.NUMBER_WITH_UNIT.pattern, self.engine.NUMBER_WITH_UNIT.pattern)
 
 
 class CommandLineTests(unittest.TestCase):
