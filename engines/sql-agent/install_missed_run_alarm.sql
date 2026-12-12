@@ -182,8 +182,9 @@ to a job that sa owns, so a schedule that a login with only a role in msdb made,
 is not attached and stops here, whoever owns it. A schedule that is attached still stops when its
 owner is not a member of sysadmin: an older version of this script attached a schedule of that name
 without looking at its owner, so one that a login with only a role in msdb made could be attached
-already. sp_add_schedule gives a new schedule to the login that runs the script, so a rerun by
-another sysadmin passes. There is one schedule of that name, and the job has no schedule of another
+already. A new schedule is made with the owner of the job, not the login that runs the script, so
+a rerun by another sysadmin passes, and so does one by a Windows login that is a member of sysadmin
+only through a group, which IS_SRVROLEMEMBER answers with NULL. There is one schedule of that name, and the job has no schedule of another
 name. A schedule that an earlier run made and did not attach, because it stopped half way, stops
 here too. Both checks come before anything is changed.
 */
@@ -1026,6 +1027,7 @@ BEGIN TRY
             @freq_subday_type = 8,
             @freq_subday_interval = 1,
             @active_start_time = 1000,
+            @owner_login_name = @owner,
             @schedule_id = @schedule_id OUTPUT;
     END;
 

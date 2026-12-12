@@ -1120,7 +1120,8 @@ def case_pythons_for_gives_3_10_to_every_pull_request_event_3_13_to_a_push_and_f
 PLANT_READS = ["engines/morning-check/config.json", "engines/morning-check/mc_common.py", "engines/morning-check/tests/clock_behind.py",
                "engines/morning-check/approval_decide.py", "engines/step-runner/steps.json", "engines/step-runner/agents/claude_cli.py",
                "components/approval-gate/approval_gate.py", "components/approval-gate/sign_approval.py", "components/fix-test/fix_test.py",
-               "components/clean-result-control/clean_result_control.py"]
+               "components/clean-result-control/clean_result_control.py", "workflows/morning-check.json", "workflows/oncall.json",
+               "components/workflow-spec/check_workflow.py", "components/workflow-spec/README.md"]
 
 
 def case_a_pull_request_that_changes_a_path_the_plant_files_read_or_import_selects_them_and_a_near_miss_does_not(m):
@@ -1134,7 +1135,8 @@ def case_a_pull_request_that_changes_a_path_the_plant_files_read_or_import_selec
             code, out = run_plan(m, changed=[path], tests=WITH_PLANTS, **settings)
             problems += is_exactly(f"{what}, {path}: files", sorted(plan_files(out)), sorted(WITH_PLANTS))
         for path in ("engines/morning-check-x/a.py", "engines/step-runner-x/steps.json", "engines/n8n/workflows/other.json",
-                     "engines/n8n/workflows/morning-check.generated.json", "components/approval-gate-x/a.py", "components/number-check/check.py"):
+                     "engines/n8n/workflows/morning-check.generated.json", "components/approval-gate-x/a.py", "components/number-check/check.py", "workflows-x/morning-check.json",
+                     "components/workflow-spec-x/check_workflow.py"):
             code, out = run_plan(m, changed=[path], tests=WITH_PLANTS, **settings)
             problems += is_exactly(f"{what}, {path}: files", sorted(plan_files(out)), others)
     return problems
@@ -1924,10 +1926,13 @@ def jobs_step_problems(text):
     lagging = api_pages([("linux-1 py3.10", "success", 1), ("linux-1 py3.11", None, 1), ("ci-ok", None, 1)])
     full = api_pages([("linux-1 py3.10", "success", 1), ("linux-1 py3.11", "success", 1), ("ci-ok", None, 1)])
     only_ci_ok = api_pages([("linux-1 py3.10", "success", 1), ("ci-ok", None, 2)])
+    only_ci_draft = api_pages([("linux-1 py3.10", "success", 1), ("ci-draft", None, 1)])
     scenarios = (
         # (label, what gh serves in turn, gh calls wanted, sleeps wanted, stdout wanted, the file at the end)
         ("a full first read", [full], 1, [], [], full),
         ("only ci-ok has no result", [only_ci_ok], 1, [], [], only_ci_ok),
+        # A draft pull request's last job is named ci-draft: it never has a result while it reads, and must not be waited for.
+        ("only ci-draft has no result", [only_ci_draft], 1, [], [], only_ci_draft),
         ("lag then full", [lagging, full], 2, ["10"], ["jobs list read 2: 0 jobs with no result yet"], full),
         ("lag twice then full", [lagging, lagging, full], 3, ["10", "10"],
          ["jobs list read 2: 1 jobs with no result yet", "jobs list read 3: 0 jobs with no result yet"], full),
@@ -2287,6 +2292,30 @@ def case_the_windows_job_and_ci_ok_read_the_same_event_test(m):
     return windows_event_problems(workflow_text())
 
 
+def gate_check_name(text, event, draft):
+    """The name the last job of the workflow text reports under for an event and the draft flag of its pull request (None when the
+    job has no name expression). The expression is read from the text and evaluated with `&&` and `||` as and and or, which give
+    the same operand the workflow expression does for these strings and booleans."""
+    found = re.search(r"^  ci-ok:\n    name: \$\{\{ (.*?) \}\}\n", text, re.MULTILINE)
+    if found is None:
+        return None
+    python = found.group(1).replace("github.event_name", "event").replace("github.event.pull_request.draft", "draft")
+    python = python.replace("&&", " and ").replace("||", " or ")
+    if "github." in python:
+        return None  # a context this reader does not know
+    return eval(python, {"__builtins__": {}}, {"event": event, "draft": draft})  # the workflow's own text, checked above
+
+
+def case_a_draft_pull_request_reports_its_gate_as_ci_draft_and_only_a_run_that_can_include_windows_reports_ci_ok(m):
+    """A draft run has no Windows job and its last job is green, so under the name ci-ok it would satisfy a required ci-ok check on a
+    head that Windows has not run on. A draft reports ci-draft. A ready pull request and every other event report ci-ok (the plan of
+    a draft names no Windows job and the plan of a ready pull request does, see the Windows case above)."""
+    text = workflow_text()
+    wanted = [("pull_request", True, "ci-draft"), ("pull_request", False, "ci-ok"), ("push", None, "ci-ok"),
+              ("schedule", None, "ci-ok"), ("workflow_dispatch", None, "ci-ok")]
+    return is_exactly("event, draft flag and the name of the gate", [(e, d, gate_check_name(text, e, d)) for e, d, _ in wanted], wanted)
+
+
 def case_the_pull_request_trigger_names_all_four_events_so_a_draft_marked_ready_runs(m):
     """opened, synchronize, reopened and ready_for_review."""
     return pull_request_problems(workflow_text())
@@ -2423,6 +2452,49 @@ def t_sql_step_script():
             break
         body.append(line[indent:])
     return "\n".join(body) + "\n"
+
+
+def is_sql_test_file(path):
+    """A tracked .sql file that is a test and not an install script or test data: its name is test, starts with test- or test_, or
+    ends with -test or _test, and no folder of its path is test-data."""
+    parts = path.split("/")
+    if not path.endswith(".sql") or "test-data" in parts[:-1]:
+        return False
+    stem = parts[-1][:-len(".sql")]
+    return stem == "test" or stem.startswith(("test-", "test_")) or stem.endswith(("-test", "_test"))
+
+
+def sql_test_file_problems(tracked, script):
+    """The tracked SQL test files that the step does not run, and the files the step runs that are not tracked SQL test files.
+    A component added with a test.sql that nobody added to the step would otherwise pass CI with a test that never ran."""
+    listed = sorted(path for path in tracked if is_sql_test_file(path))
+    run = sorted(re.findall(r"^\s*run_sql_file (\S+) ", script, re.MULTILINE))
+    return [f"{path} is a tracked SQL test file and the step does not run it" for path in listed if path not in run] + [
+        f"the step runs {path}, which is not a tracked SQL test file" for path in run if path not in listed]
+
+
+def case_every_tracked_sql_test_file_is_run_by_the_t_sql_step(m):
+    """Lists the tracked .sql files of the checkout (git ls-files, test-data folders left out) and compares the tests among them
+    with the files the step runs, so a new test.sql that the step does not name fails here and not as a green run that skipped it.
+    The comparison itself is run on small lists as well: a new test file is reported, and an install script, a file under test-data
+    and a file the step runs that is not tracked are each judged the right way."""
+    done = subprocess.run(["git", "ls-files", "-z", "--", "*.sql"], cwd=TREE, capture_output=True, text=True, timeout=60)
+    if done.returncode != 0:
+        return [f"git ls-files failed: {done.stderr[-300:]}"]
+    tracked = [path for path in done.stdout.split("\0") if path]
+    script = t_sql_step_script()
+    problems = sql_test_file_problems(tracked, script)
+    problems += [] if len([p for p in tracked if is_sql_test_file(p)]) >= len(T_SQL_FILES) else ["fewer SQL test files are tracked than the step runs"]
+    small = "run_sql_file a/test.sql '^OK$'\nrun_sql_file b/t/x_test.sql '^OK$' master\n"
+    for what, files, want in (
+        ("every file is run", ["a/test.sql", "b/t/x_test.sql", "a/install.sql", "a/test-data/rows.sql"], []),
+        ("a new test.sql", ["a/test.sql", "b/t/x_test.sql", "c/test.sql"], ["c/test.sql is a tracked SQL test file and the step does not run it"]),
+        ("a new test-restart.sql", ["a/test.sql", "b/t/x_test.sql", "c/test-restart.sql"],
+         ["c/test-restart.sql is a tracked SQL test file and the step does not run it"]),
+        ("a file the step runs is not tracked", ["a/test.sql"], ["the step runs b/t/x_test.sql, which is not a tracked SQL test file"]),
+    ):
+        problems += is_exactly(what, sql_test_file_problems(files, small), want)
+    return problems
 
 
 def run_t_sql_step(outputs, restart="true"):
@@ -3409,7 +3481,8 @@ JOBS_STEP_PLANTS = [
      'reads=$((reads + 1))\n            gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100&filter=all"',
      'reads=$((reads + 1))\n            gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100&filter=latest"'),
     ("the read does not page", 'reads=1\n          gh api --paginate "', 'reads=1\n          gh api "'),
-    ("a job with no result is not counted", 'if name != "ci-ok" and conclusion is None', "if False"),
+    ("a job with no result is not counted", 'if name not in ("ci-ok", "ci-draft") and conclusion is None', "if False"),
+    ("the draft gate is waited for", 'name not in ("ci-ok", "ci-draft")', 'name != "ci-ok"'),
 ]
 
 

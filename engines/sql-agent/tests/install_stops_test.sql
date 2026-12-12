@@ -390,6 +390,7 @@ BEGIN TRY
             @freq_subday_type = 8,
             @freq_subday_interval = 1,
             @active_start_time = 1000,
+            @owner_login_name = @owner,
             @schedule_id = @schedule_id OUTPUT;
     END;
 
@@ -1305,8 +1306,8 @@ BEGIN TRY
         @nl =
             CASE
                 WHEN CHARINDEX(NCHAR(13), @job_batch) > 0
-                THEN NCHAR(13) + NCHAR(10)
-                ELSE NCHAR(10)
+                THEN CONVERT(nvarchar(2), NCHAR(13) + NCHAR(10))
+                ELSE CONVERT(nvarchar(2), NCHAR(10))
             END;
 
     /*

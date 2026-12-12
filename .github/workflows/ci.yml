@@ -13,7 +13,8 @@
 # and none) has files few enough to run in the plan job itself: every code change selects the two server files, so the sql job
 # starts, and no other run is inline. The last job, ci-ok, fails when a job the plan asked for did
 # not succeed or when a change that is not documentation selected no file: it is the one check to read, and the one that can be
-# made required. A train is green when its run on the train branch is green.
+# made required. A draft pull request has no Windows job, so its last job reports as ci-draft and never as ci-ok. A train is green
+# when its run on the train branch is green.
 name: ci
 
 on:
@@ -327,7 +328,12 @@ jobs:
   # The one check to read. It runs after every other job, also when one failed or was skipped, and fails when a job the plan asked
   # for did not succeed (a skipped job counts only when the plan asked for it) or when a change that is not documentation
   # selected no file. Its log names the job or the reason.
+  #
+  # The check is named ci-ok only for a run that can include Windows. A draft pull request has no Windows job, so its gate reports as
+  # ci-draft: the required ci-ok check never turns green on a head that Windows has not run on, and a draft marked ready waits for the
+  # ready run's own ci-ok. The job id stays ci-ok (the alarm needs it). Only the name in the checks list changes.
   ci-ok:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'ci-draft' || 'ci-ok' }}
     needs: [plan, linux, windows, sql]
     if: always()
     runs-on: ubuntu-24.04
@@ -357,7 +363,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           jobs_file="$RUNNER_TEMP/jobs.json"
-          # The count of jobs other than ci-ok with a null conclusion in the latest attempt that lists them. A file this cannot read
+          # The count of jobs other than ci-ok (or ci-draft, its name on a draft pull request) with a null conclusion in the latest attempt that lists them. A file this cannot read
           # counts 0, and ci_select.py then judges it.
           count_pending() {
             python3 - "$jobs_file" <<'PY'
@@ -377,7 +383,7 @@ jobs:
                       attempt = job.get("run_attempt", 1)
                       if job["name"] not in latest or attempt > latest[job["name"]][0]:
                           latest[job["name"]] = (attempt, job["conclusion"])
-              print(sum(1 for name, (attempt, conclusion) in latest.items() if name != "ci-ok" and conclusion is None))
+              print(sum(1 for name, (attempt, conclusion) in latest.items() if name not in ("ci-ok", "ci-draft") and conclusion is None))
           except (OSError, ValueError, KeyError, TypeError):
               print(0)
           PY
