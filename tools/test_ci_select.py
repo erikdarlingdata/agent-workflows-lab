@@ -3438,7 +3438,8 @@ JOBS_STEP_PLANTS = [
      'reads=$((reads + 1))\n            gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100&filter=all"',
      'reads=$((reads + 1))\n            gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100&filter=latest"'),
     ("the read does not page", 'reads=1\n          gh api --paginate "', 'reads=1\n          gh api "'),
-    ("a job with no result is not counted", 'if name != "ci-ok" and conclusion is None', "if False"),
+    ("a job with no result is not counted", 'if name not in ("ci-ok", "ci-draft") and conclusion is None', "if False"),
+    ("the draft gate is waited for", 'name not in ("ci-ok", "ci-draft")', 'name != "ci-ok"'),
 ]
 
 
