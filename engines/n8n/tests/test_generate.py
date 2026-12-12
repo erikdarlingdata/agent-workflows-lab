@@ -992,6 +992,8 @@ class Generated(unittest.TestCase):
         # #376: the refusals of generate() itself (not the checker's) ended in a traceback too, one family at a time. Each is one line,
         # `<file>: refused: <reason>`, with a value of the file shown 60 characters at most (check_workflow.shown), a character that does
         # not print written as its escape, no traceback and no export. The marker sits past the 60th character, so a line that carried the whole value shows it.
+        # The first three families are files the checker takes today. The last three are second guards behind a checker rule (engine-id,
+        # path-effect, file-shape), so the case stands in a checker that lets the file through, as test_add_refuses_a_node_name... does.
         shown, marker, tries_limit = generate.check_workflow.shown, self.MARKER, generate.N8N_MAX_TRIES
         hostile = "\x1b\n" + "X" * 100 + marker
 
@@ -1036,7 +1038,7 @@ class Generated(unittest.TestCase):
              f"the workflow name {shown('morning check' + hostile)} {path_text}"),
             ("tries above the limit", doc_of(tries), None,
              f"{shown('write')}: tries {shown(10 ** 70)} is more than n8n can make, which is {tries_limit} at most when a node retries on fail"),
-            ("effect inside a loop", effect_doc(in_loop), None,
+            ("effect inside a loop", effect_doc(in_loop), checker_lets_every_file_through,
              f"{shown('item_effect')}: an effect inside a loop is not generated (a retried item would claim its key again)"),
             ("node name used twice", doc_of(twice), checker_lets_it_through,
              f"the node name {shown('Schedule')} is used twice: an id of the file is also the name of a node the generator makes"),
