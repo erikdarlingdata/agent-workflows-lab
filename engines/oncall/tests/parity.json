@@ -1320,9 +1320,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
             "heading": null
            }
@@ -1662,9 +1664,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
             "heading": null
            }
@@ -3248,9 +3252,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
             "heading": null
            }
@@ -5042,9 +5048,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
             "heading": null
            }
@@ -6559,9 +6567,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
             "heading": null
            }
@@ -7133,9 +7143,11 @@
            "context": [
             {
              "fields": {
-              "Blocked sessions": null,
-              "Database": null,
-              "Head blocker session": null
+              "Blocked sessions": "3",
+              "Head blocker session": "57",
+              "context_names": [
+               null
+              ]
              },
              "heading": null
             }
@@ -7255,9 +7267,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
             "heading": null
            }
@@ -7482,9 +7496,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              null
+             ]
             },
             "heading": null
            }
@@ -10676,9 +10692,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
             "heading": null
            }
@@ -11242,9 +11260,11 @@
            "context": [
             {
              "fields": {
-              "Blocked sessions": null,
-              "Database": null,
-              "Head blocker session": null
+              "Blocked sessions": "3",
+              "Head blocker session": "57",
+              "context_names": [
+               null
+              ]
              },
              "heading": null
             }
@@ -11364,9 +11384,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
             "heading": null
            }
@@ -11591,9 +11613,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              null
+             ]
             },
             "heading": null
            }
@@ -13501,9 +13525,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
             "heading": null
            }
@@ -14067,9 +14093,11 @@
            "context": [
             {
              "fields": {
-              "Blocked sessions": null,
-              "Database": null,
-              "Head blocker session": null
+              "Blocked sessions": "3",
+              "Head blocker session": "57",
+              "context_names": [
+               null
+              ]
              },
              "heading": null
             }
@@ -14189,9 +14217,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              "StackOverflow2013"
+             ]
             },
             "heading": null
            }
@@ -14405,9 +14435,11 @@
           "context": [
            {
             "fields": {
-             "Blocked sessions": null,
-             "Database": null,
-             "Head blocker session": null
+             "Blocked sessions": "3",
+             "Head blocker session": "57",
+             "context_names": [
+              null
+             ]
             },
             "heading": null
            }
