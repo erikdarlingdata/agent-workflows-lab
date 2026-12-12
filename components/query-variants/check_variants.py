@@ -149,7 +149,7 @@ NAME_MARK = AFTER_LETTER_OR_MARK + MARK
 NAME_CHAR = r"(?:\w|" + NAME_MARK + ")"
 WORD_END = "(?!" + NAME_CHAR + ")"
 # A character of a variable name: SQL Server takes $, # and @ in it, and the name may be the @ alone.
-VARIABLE_CHAR = r"(?:[\w$#@]|" + NAME_MARK + ")"
+VARIABLE_CHAR = r"(?:" + NAME_CHAR + r"|[$#@])"
 LONE_MARK = re.compile("(?!" + AFTER_LETTER_OR_MARK + ")" + MARK)
 # Python reads a number that is no digit (NUMBERS) as a word character, so \w and \b go on over it, and SQL Server 2022 ends a
 # name at U+00B2: SELECT 1 AS a\u00b2DELETE FROM dbo.t1, SELECT 1 AS a \u00b21DELETE FROM dbo.t1 and SELECT 1 AS a;
