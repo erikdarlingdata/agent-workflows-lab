@@ -160,7 +160,7 @@ class FlowRun(Walk):
         if file == "runner_step.py":
             # runner_step.py sends no body over the limit of its module, so that step makes no call of the runner and no row.
             limit = given.get("max_body_bytes")
-            if limit is None or len(json.dumps(decoded(m, given)["body"]).encode("utf-8")) <= limit:
+            if limit is None or len(json.dumps(decoded(m, given)["body"], ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace")) <= limit:
                 self.runner_calls += 1
             given = dict(given, runner_url=self.proxy, runner_key="walk-key")
             return load(FLOW_DIR / file, "runner_step_rows").main(**given)

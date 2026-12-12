@@ -665,7 +665,7 @@ def refused_build_case(d, repo, first, results, port):
     graph ends the run in the ledger as incomplete, not succeeded (#418)."""
     thread, end = REFUSED_NIGHT
     build_body = next(c["body"] for c in first if c["step"] == "morning-check-build-findings")
-    cap = len(json.dumps(build_body).encode("utf-8")) - 1
+    cap = len(json.dumps(build_body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) - 1  # the bytes posted (E3)
     (d / f"lite-{thread}.json").write_text(json.dumps(lite_replay(end)), encoding="utf-8")
     (d / f"request-{thread}.json").write_text(json.dumps({"window_end": end}), encoding="utf-8")
     config = json.loads((repo / "engines" / "step-runner" / "config.json").read_text(encoding="utf-8"))

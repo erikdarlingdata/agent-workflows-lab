@@ -658,7 +658,7 @@ def runner_413_cut(m, raw, d):
     413's `refused` (GW29 of #243). The same cut on a 500 carries no `refused`. Gives (ok, detail, the 413's answer)."""
     runner = m.Runner(f"http://127.0.0.1:{raw.port}", d / "key", d / "steps.json")
     raw.answer = http_answer("413 Payload Too Large", [JSON_TYPE, ("Content-Length", "100")], CUT)
-    sent = len(json.dumps({"execution_id": "t217"}).encode("utf-8"))
+    sent = len(json.dumps({"execution_id": "t217"}, separators=(",", ":")).encode("utf-8"))  # compact, as n8n posts it (E3)
     want = f"runner answered 413 (a body of {sent} bytes is over its max_body_bytes), its body could not be read: IncompleteRead"
     a = runner(WINDOW, {"execution_id": "t217"})
     raw.answer = ANSWERS["refusal-short-body"][0]

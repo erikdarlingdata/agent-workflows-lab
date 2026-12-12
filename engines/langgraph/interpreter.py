@@ -212,7 +212,7 @@ def build_from(doc, sha, max_body_bytes):
         def measured(name, body, tries=1):
             """Every runner call of the graph: a body over max_body_bytes is not sent, and the answer in its place is a runner
             error with outcome body_too_large (the bytes are the ones Runner posts)."""
-            size = len(json.dumps(body).encode("utf-8"))
+            size = len(mc.body_bytes(body))
             if size > max_body_bytes:
                 return {"status": "error", "continue": False, "outcome": TOO_LARGE,
                         "error": f"{name}: a body of {size} bytes is over max_body_bytes ({max_body_bytes}): not sent"}

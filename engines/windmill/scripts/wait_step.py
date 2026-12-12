@@ -116,7 +116,8 @@ def build_again(runner_url, runner_key, body, timeout_seconds, wait_until, max_b
     answer that is not one is an error, and so is a redirect. A call with no answer raises RunnerDidNotAnswer while
     retry_left(wait_until) is true, and RuntimeError after that. A body over max_body_bytes is not sent (#212, as runner_step.py):
     RuntimeError, which the wait does not retry."""
-    data = json.dumps(body).encode("utf-8")
+    # The bytes that runner_step.py posts and n8n posts (compact JSON, the characters as they are): see runner_step.py.
+    data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace")
     if max_body_bytes is not None and len(data) > max_body_bytes:
         raise RuntimeError(f"body_too_large: a body of {len(data)} bytes is over max_body_bytes ({max_body_bytes}): not sent")
     call = urllib.request.Request(

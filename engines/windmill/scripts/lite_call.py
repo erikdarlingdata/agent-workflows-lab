@@ -12,7 +12,8 @@ result: in the message of a refusal and in each string of a result read as data 
 (#696). It uses no proxy and follows no redirect, so the token
 goes to lite_url only (#485). A token that is not printable ASCII with no space, on one line, is refused before any
 request (#525). So is a token of more than 1,024 characters (#547). An answer of more than LITE_ANSWER_MAX_BYTES is a
-failed call, with none of its text (#34). It decides nothing about the morning check.
+failed call, with none of its text (#34). timeout_seconds limits each read of the socket and the whole call: an answer that
+is not whole by then is a failed call. It decides nothing about the morning check.
 
 The script is inline in the flow and uses the standard library only, as every script of the flow does, so it cannot
 import the hide step of engines/morning-check/mc_common.py: the workers have no copy of the repository, and a workspace
@@ -22,6 +23,7 @@ import functools
 import http.client
 import json
 import re
+import time
 import unicodedata
 import urllib.error
 import urllib.request
@@ -518,20 +520,27 @@ def call(tool: str, arguments: dict, lite_url: str, lite_token: str, timeout_sec
                        "params": {"name": tool, "arguments": arguments}}).encode("utf-8")
     headers = {"Authorization": "Bearer " + lite_token, "Content-Type": "application/json",
                "Accept": "application/json, text/event-stream"}
+    # timeout_seconds is also the time of the whole call, from here to the last byte of the answer: it is the limit of each
+    # socket read, which a server that sends a byte now and then never reaches, so the call would have no end.
+    deadline = time.monotonic() + timeout_seconds
     try:
         # The empty ProxyHandler keeps the token off any proxy that the environment of the job names (#485).
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), FollowNoRedirect)
         with opener.open(urllib.request.Request(lite_url, body, headers), timeout=timeout_seconds) as answer:
             # One byte past the cap is read, so an answer over it is told from one that ends at it (#34). The worker is a
             # long-lived process, so the size of the answer is bounded here. The reads are of 64 KiB at most. A single read
-            # of a chunked answer makes a bytes object for each chunk before it joins them.
+            # of a chunked answer makes a bytes object for each chunk before it joins them. read1 makes at most one read of
+            # the socket, where read(n) goes on until it has n bytes, so the deadline is checked after every read that
+            # the socket gives and not once for 64 KiB.
             blocks, got = [], 0
             while got <= LITE_ANSWER_MAX_BYTES:
-                block = answer.read(min(READ_BLOCK_BYTES, LITE_ANSWER_MAX_BYTES + 1 - got))
+                block = answer.read1(min(READ_BLOCK_BYTES, LITE_ANSWER_MAX_BYTES + 1 - got))
                 if not block:
                     break
                 blocks.append(block)
                 got += len(block)
+                if time.monotonic() >= deadline:
+                    return {"error": {"message": f"Lite did not finish its answer to {tool} within {timeout_seconds} seconds"}}
             if got > LITE_ANSWER_MAX_BYTES:
                 return {"error": {"message": f"Lite's answer to {tool} is over {LITE_ANSWER_MAX_BYTES} bytes"}}
             raw = b"".join(blocks)
