@@ -924,36 +924,69 @@ class Generated(unittest.TestCase):
 
     MARKER = "MARKERTEXT"
 
-    def refused_files(self, files):
-        # The same one line as a failed read, no traceback, no export, and none of the file's text in the message (a marker in the
-        # file must not come back).
+    def run_main_on(self, data):
+        """(exit code, the lines of stderr, whether an export was written, the source path) of main on a file with these bytes."""
         here = Path(__file__).resolve().parent
         source, out = here / "not-a-workflow-source.tmp", here / "not-a-workflow-generated.tmp"
-        for name, data in files:
-            err = io.StringIO()
-            try:
-                source.write_bytes(data)
-                with contextlib.redirect_stderr(err):
-                    code = generate.main([str(source), "--out", str(out)])
-                lines = err.getvalue().splitlines()
-                self.assertEqual(code, 1, name)
-                self.assertEqual(len(lines), 1, f"{name}: {lines}")
-                self.assertTrue(lines[0].startswith(f"{source}: not read: ") and len(lines[0]) > len(f"{source}: not read: "), lines)
-                self.assertNotIn(self.MARKER, err.getvalue(), name)
-                self.assertFalse(out.exists(), name)
-            finally:
-                for each in (source, out):
-                    if each.exists():
-                        each.unlink()
+        err = io.StringIO()
+        try:
+            source.write_bytes(data)
+            with contextlib.redirect_stderr(err):
+                code = generate.main([str(source), "--out", str(out)])
+            return code, err.getvalue().splitlines(), out.exists(), source
+        finally:
+            for each in (source, out):
+                if each.exists():
+                    each.unlink()
+
+    def refused_files(self, files):
+        # The whole line of a failed read (the text is fixed here, unlike the strerror of an OSError): the reason and the place, no traceback,
+        # no export, and none of the file's text in the message (a marker in the file must not come back). Each case gives the text after
+        # "<file>: not read: " (#376 L1: a line that said "not JSON" for every file, or dropped the place, passed a check of the prefix).
+        for name, data, expected in files:
+            code, lines, written, source = self.run_main_on(data)
+            self.assertEqual(code, 1, name)
+            self.assertEqual(lines, [f"{source}: not read: {expected}"], name)
+            self.assertNotIn(self.MARKER, "\n".join(lines), name)
+            self.assertFalse(written, name)
 
     def test_the_command_line_names_a_file_that_does_not_decode_or_parse_in_one_line_and_exits_1(self):
         marker = self.MARKER
-        self.refused_files((("empty", b""), ("nul", b"\x00\x00"), ("invalid utf-8", b"\xfd\xfc" + marker.encode()), ("latin-1", b'{"a": "\xe9"}'),
-                            ("utf-16 without a bom", f'{{"a": "{marker}"}}'.encode("utf-16-le")), ("invalid json", f'{{"a": {marker}}}'.encode())))
+        text, json_at = "not UTF-8 or UTF-16 text", "not JSON (line {}, column {})"
+        self.refused_files((("empty", b"", json_at.format(1, 1)), ("nul", b"\x00\x00", json_at.format(1, 1)),
+                            ("invalid utf-8", b"\xfd\xfc" + marker.encode(), text), ("latin-1", b'{"a": "\xe9"}', text),
+                            ("utf-16 with a bom and a lone surrogate", b"\xff\xfe" + "\ud800".encode("utf-16-le", "surrogatepass"), text),
+                            ("utf-16 without a bom", f'{{"a": "{marker}"}}'.encode("utf-16-le"), json_at.format(1, 2)),
+                            ("invalid json", f'{{"a": {marker}}}'.encode(), json_at.format(1, 7)),
+                            ("invalid json on line 3", f'{{\n\n  {marker}}}'.encode(), json_at.format(3, 3))))
 
     def test_the_command_line_names_a_file_with_no_object_at_the_top_in_one_line_and_exits_1(self):
         marker = self.MARKER
-        self.refused_files((("array", f'["{marker}"]'.encode()), ("text", f'"{marker}"'.encode()), ("number", b"5"), ("null", b"null")))
+        top = "the top level of a workflow file is a JSON object, and this one is not"
+        self.refused_files((("array", f'["{marker}"]'.encode(), top), ("text", f'"{marker}"'.encode(), top), ("number", b"5", top), ("null", b"null", top)))
+
+    def test_the_command_line_ends_a_file_the_checker_refuses_in_one_line_for_each_reason_and_exits_1(self):
+        # #376 L2: an object that the checker refuses ended in a traceback, with the keys and some values of the file. Now each reason of the
+        # checker is one line that names the file, with no traceback and no export.
+        doc = copy.deepcopy(DOC)
+        doc["parts"][1]["tool"] = "no_such_tool"
+        doc["BADKEY"] = 1
+        doc["a\nb\x1b[31m"] = 2
+        doc["schema"] = "X" * 200
+        reasons = generate.check_workflow.evaluate(doc, *generate.check_workflow.load_names())
+        self.assertGreater(len(reasons), 3)
+        code, lines, written, source = self.run_main_on(json.dumps(doc).encode("utf-8"))
+        self.assertEqual(code, 1)
+        self.assertFalse(written)
+        self.assertEqual(len(lines), len(reasons), lines)
+        self.assertTrue(all(line.startswith(f"{source}: refused: ") for line in lines), lines)
+        self.assertEqual([line[len(f"{source}: refused: "):] for line in lines if "BADKEY" in line], ["file-shape: BADKEY: is not a key of schema 1"])
+        # a line end and an escape in a key stay inside their own line, written as escapes
+        self.assertEqual([line for line in lines if "a\\nb" in line], [f"{source}: refused: file-shape: a\\nb\\x1b[31m: is not a key of schema 1"])
+        # a long value is shown 60 characters at most, as the checker shows it
+        self.assertNotIn("X" * 100, "\n".join(lines))
+        self.assertIn("must be 1, got " + generate.check_workflow.shown("X" * 200), "\n".join(lines))
+        self.assertNotIn("Traceback", "\n".join(lines))
 
     def test_generate_is_stable(self):
         self.assertEqual(generate.render(generate.generate(copy.deepcopy(DOC))), generate.render(EXPORT))

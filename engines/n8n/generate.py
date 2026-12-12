@@ -892,13 +892,27 @@ def load_config(workflow):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+class Refused(ValueError):
+    """The checker refuses the file: `reasons` are its reasons, the same text that check_workflow.py prints for the file (#376 L2)."""
+
+    def __init__(self, reasons):
+        super().__init__("the workflow file is refused: " + "; ".join(reasons))
+        self.reasons = reasons
+
+
+def one_line(text):
+    """The text with each character that does not print (a newline, a tab, an escape, a lone surrogate) written as its escape, so a key of the
+    file with a line end in it stays inside its own line."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
 def generate(doc, limits=None, max_body_bytes=MAX_BODY_BYTES, config=None):
     """The n8n export of a workflow file. Raises ValueError, with the reasons of the checker, for a file it refuses. `config` is the
     config.json of the workflow (read from engines/<workflow>/ when it is None): see Builder.triggers."""
     steps, tools = check_workflow.load_names()
     reasons = check_workflow.evaluate(doc, steps, tools)
     if reasons:
-        raise ValueError("the workflow file is refused: " + "; ".join(reasons))
+        raise Refused(reasons)
     if doc["workflow"].startswith("="):
         # the name is the webhook path, and n8n reads a parameter that starts with "=" as an expression
         raise ValueError(f"the workflow name {doc['workflow']!r} starts with '=', which n8n reads as an expression in the webhook path")
@@ -941,7 +955,15 @@ def main(argv=None):
         # a list, a text, a number or null at the top: a ValueError later would carry the text of the file into a traceback
         print(f"{args.file}: not read: the top level of a workflow file is a JSON object, and this one is not", file=sys.stderr)
         return 1
-    Path(args.out).write_bytes(render(generate(doc)))
+    try:
+        export = generate(doc)
+    except Refused as e:
+        # The reasons of the checker, one line each. They name the keys, ids and paths of the file and show a value at most 60 characters
+        # long (check_workflow.shown), the same text as `python check_workflow.py <file>`. No traceback, no export.
+        for each in e.reasons:
+            print(f"{args.file}: refused: {one_line(each)}", file=sys.stderr)
+        return 1
+    Path(args.out).write_bytes(render(export))
     return 0
 
 
