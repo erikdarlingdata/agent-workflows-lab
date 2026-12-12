@@ -359,6 +359,30 @@ BEGIN
         END;
 
         /*
+        The proxy is for a Windows account. A name without a domain that is also the name of a SQL
+        login finds that login, and the rights check below would then read the rights of a login
+        that the credential does not name. Only a login of type U (a Windows user) goes on. The
+        stop goes through the CATCH below, which rethrows it.
+        */
+        IF EXISTS
+        (
+            SELECT
+                1/0
+            FROM sys.server_principals AS sp
+            WHERE sp.principal_id = SUSER_ID(@proxy_account)
+            AND   sp.type <> N'U'
+        )
+        BEGIN
+            SELECT
+                @message =
+                    N'The login ' +
+                    QUOTENAME(@proxy_account) +
+                    N' is not a Windows user login (it is a SQL login, a Windows group, or another kind of login). The proxy account must be a Windows account, written as DOMAIN\user. Use another account.';
+
+            THROW 50120, @message, 1;
+        END;
+
+        /*
         The rights are read as the account itself. IS_SRVROLEMEMBER with a login name, and the
         rows of sys.server_role_members and sys.server_permissions, see only what the login holds
         in its own name, so a right that comes through a Windows group would pass. Under
@@ -445,7 +469,7 @@ BEGIN
                             SELECT
                                 COUNT_BIG(*)
                             FROM sys.server_principals AS p
-                            WHERE p.type IN (N''S'', N''U'', N''G'')
+                            WHERE p.type <> N''R''
                             AND   p.principal_id <> SUSER_ID()
                             AND
                             (
@@ -530,7 +554,9 @@ BEGIN
         to it, or take it over with ALTER AUTHORIZATION and then add itself (#54). CONTROL implies both.
         The owner of an empty role counts too, and the script stops, which is the safe direction.
         A right on any other single securable (an endpoint, an availability group, a database) is
-        not checked.
+        not checked. The count reads every login type except a server role (a Windows or SQL login, a
+        group, a login from a certificate or a key, and an external login such as a Microsoft Entra
+        one), so a right on any kind of login counts.
         */
         IF @other_roles > 0
         OR @has_control = 1
@@ -788,6 +814,37 @@ END;
 ELSE
 BEGIN
     /*
+    The stops at the top of the script ran several batches ago. A login with only a role in msdb
+    can make a job of this name in between, and the update below would give that job to sa and
+    leave its other steps and schedules in place. So the test of the job is repeated here, before
+    anything is changed: a job that is not the one this script makes stops the script.
+    */
+    IF EXISTS
+    (
+        SELECT
+            1/0
+        FROM msdb.dbo.sysjobs AS j
+        WHERE j.name = @job_name
+        AND
+        (
+             j.owner_sid <> 0x01
+          OR j.start_step_id <> 1
+          OR j.delete_level <> 0
+          OR EXISTS
+             (
+                 SELECT
+                     1/0
+                 FROM msdb.dbo.sysjobsteps AS js
+                 WHERE js.job_id = j.job_id
+                 AND   js.step_id <> 1
+             )
+        )
+    )
+    BEGIN
+        THROW 50118, N'A job named missed-run-alarm exists that is not the one this script makes: it has a step other than step 1, does not start at step 1, deletes itself, or is not owned by sa. It was made while this script ran, or after its first checks. The script does not take it over and changed nothing in it. Drop or rename that job, then run this script again.', 1;
+    END;
+
+    /*
     An update raises the version number of the job and the modified date, so it runs only
     when a value differs. A rerun with the same values then changes nothing.
     */
@@ -914,6 +971,27 @@ DECLARE
         FROM msdb.dbo.sysschedules AS s
         WHERE s.name = @schedule_name
     );
+
+/*
+The check at the top of the script stopped for a schedule of this name that the job does not hold,
+several batches ago. A login with only a role in msdb can make one in between, and the attach
+below would hand it to sa's job by its id. So an existing schedule of this name must already be
+attached to the job, or the script stops before it attaches anything.
+*/
+IF @schedule_id IS NOT NULL
+AND NOT EXISTS
+(
+    SELECT
+        1/0
+    FROM msdb.dbo.sysjobschedules AS jsc
+    JOIN msdb.dbo.sysjobs AS j
+      ON j.job_id = jsc.job_id
+    WHERE j.name = @job_name
+    AND   jsc.schedule_id = @schedule_id
+)
+BEGIN
+    THROW 50119, N'A schedule named missed-run-alarm hourly exists that is not attached to the job missed-run-alarm. It was made while this script ran, or after its first checks. The script does not attach a schedule it did not attach itself. Drop or rename that schedule, then run this script again.', 1;
+END;
 
 IF @schedule_id IS NULL
 BEGIN

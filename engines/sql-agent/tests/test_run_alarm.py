@@ -2647,6 +2647,7 @@ class PlantedDefectTests(unittest.TestCase):
 
 INSTALL = os.path.join(os.path.dirname(HERE), "install_missed_run_alarm.sql")
 LIVE_TEST = os.path.join(HERE, "proxy_check_test.sql")
+STOPS_TEST = os.path.join(HERE, "install_stops_test.sql")
 # Each answer of the check batch in the proxy part of the install script. The names are
 # never NULL after a good check, except right_names, which is NULL when no right is counted.
 ANSWERS = ("@is_sysadmin", "@has_control", "@other_roles", "@other_rights", "@right_names", "@impersonable", "@alterable_roles")
@@ -3335,12 +3336,57 @@ SCHEDULE_ATTACH_TEST = (
 SCHEDULE_ID_FROM_ADD = r"@schedule_id = @schedule_id OUTPUT; END; " + SCHEDULE_ATTACH_TEST
 
 
+# The two batches of the install script that install_stops_test.sql runs as a copy, each with the text that the copy changes: the batch that holds the
+# job and the schedule (with the names of the test) and the batch that makes the login of the proxy account (with the name of a SQL login).
+STOPS_COPIES = (
+    ("job batch", "@job_batch", "DECLARE\n    @job_name",
+     (("@job_name sysname = N'missed-run-alarm'", "@job_name sysname = N'awl_jtest_alarm'"),
+      ("@schedule_name sysname = N'missed-run-alarm hourly'", "@schedule_name sysname = N'awl_jtest_alarm hourly'"))),
+    ("proxy login batch", "@login_batch", "DECLARE\n    @proxy_account", (("N'$(proxy_account)'", "N'awl_jtest_sqlproxy'"),)),
+)
+
+
+def stops_copy_problems(install, live):
+    """What differs between the batches of the install script and the copies that install_stops_test.sql runs. Both files are read as written,
+    comments and all, and the copy has its quotes doubled, as it sits in a string."""
+    problems = []
+    batches = re.split(r"(?m)^GO[ \t]*$", install)
+    for name, variable, start, changes in STOPS_COPIES:
+        found = [batch for batch in batches if start in batch]
+        if len(found) != 1:
+            problems.append(f"the {name} is not one batch of the install script")
+            continue
+        text = found[0][found[0].index(start):].strip("\n")
+        for old, new in changes:
+            if old not in text:
+                problems.append(f"the {name} of the install script has no {old}")
+            text = text.replace(old, new)
+        copy = re.search(re.escape(variable) + r" nvarchar\(max\) =\nN'((?:[^']|'')*)'[,;]", live)
+        if not copy:
+            problems.append(f"the {name} is not in the live test")
+        elif copy.group(1) != text.replace("'", "''"):
+            problems.append(f"the {name} of the live test is not the one of the install script")
+    return problems
+
+
 class InstallScriptTests(unittest.TestCase):
     """No case runs the install script, so these pin the wiring of the proxy rights check (#54). The decisions themselves
     are run by proxy_check_test.sql on a test instance, and the sql job of CI runs it."""
 
     def test_every_answer_of_the_rights_check_comes_back_and_is_used(self):
         self.assertEqual(install_problems(single_spaced(INSTALL), single_spaced(LIVE_TEST)), [])
+
+    def test_the_copies_in_the_live_stops_test_are_the_batches_of_the_install_script(self):
+        # install_stops_test.sql runs the job batch and the proxy login batch from a copy: a change to one side only must fail here.
+        install, live = raw_text(INSTALL), raw_text(STOPS_TEST)
+        self.assertEqual(stops_copy_problems(install, live), [])
+        for what, planted_install, planted_live in (
+                ("the stop of a job that the script did not make", install, live.replace("THROW 50118,", "THROW 50999,", 1)),
+                ("the stop of a schedule that the job does not hold", install.replace("THROW 50119,", "THROW 50999,", 1), live),
+                ("the stop of a login that is not a Windows user", install.replace("sp.type <> N'U'", "sp.type <> N'S'", 1), live)):
+            with self.subTest(defect=what):
+                self.assertNotEqual((planted_install, planted_live), (install, live))
+                self.assertTrue(stops_copy_problems(planted_install, planted_live), f"the planted defect '{what}' passed")
 
     def test_a_comment_does_not_hold_the_password_variable(self):
         # sqlcmd puts the value in a comment too, so the raw text, comments and all, holds the variable in the two credential statements only.
