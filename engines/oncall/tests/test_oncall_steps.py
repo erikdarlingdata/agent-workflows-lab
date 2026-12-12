@@ -472,7 +472,7 @@ class TheReport(unittest.TestCase):
         self.assertEqual(saved["report"], submit_args())  # what Lite gets, and nothing of the fix in it
         self.assertEqual(saved["proposed_fix"]["note"], "for a person, not sent")
         text = self.md.read_text(encoding="utf-8")
-        for part in (REQUEST_ID, "Verdict: real", "Session 57 held a row lock", "lab-f", "Shorten the transaction", "for a person, not sent"):
+        for part in (REQUEST_ID, "Verdict: `real`", "Session 57 held a row lock", "lab-f", "Shorten the transaction", "for a person, not sent"):
             self.assertIn(part, text)
 
     def test_the_final_files_are_never_touched_and_never_made(self):

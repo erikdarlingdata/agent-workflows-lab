@@ -98,7 +98,7 @@
     "evidence": [
       [
         "get_blocked_process_reports",
-        "state=SUCCESS, truncated=false",
+        "state=\"SUCCESS\", truncated=false",
         "verified"
       ]
     ],

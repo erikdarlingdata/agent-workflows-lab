@@ -113,7 +113,7 @@
     "status": "ok",
     "continue": true,
     "summary_contains": [
-      "a value of hours_back from get_blocking_stats is not in its answers: 1"
+      "a value of a field not in the answer from get_blocking_stats is not in its answers: 1"
     ]
   }
 }
