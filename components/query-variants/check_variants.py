@@ -1225,6 +1225,12 @@ def word_problems(sql, original_sql):
     if VARIABLE_PROC.search(expanded(sql, True)):
         problems.append("the text runs a procedure that is named by a variable (EXEC @name), and the check cannot read which "
                         "procedure runs, so it refuses it also when the original holds the same call")
+    # Refused always, also when the original holds one. An ODBC escape ({fn ...}, {d '...'}, a call escape) is no shape that any
+    # rule reads or that the check models, so a brace in the cleaned text, which holds no comment, no quoted text and no name, is
+    # refused. The quoted parts under EXEC are read the same way, as the cleaned text holds them.
+    if BRACE.search(text):
+        problems.append("the text holds a brace outside quoted text and names, the start of an ODBC escape such as a call escape, "
+                        "which no rule reads, so the check refuses it also when the original holds it")
     if starts_with_a_name(sql, original_sql, has_go_line(sql)):
         problems.append("the text starts with a name that is not a statement, so it may call a procedure with no EXEC")
     if part_starts_with_a_name(sql, original_sql):
@@ -1444,12 +1450,6 @@ def variant_problems(variant, original_sql, max_chars, earlier_names, parameters
         problems.append("the text opens a transaction (BEGIN TRAN, BEGIN TRANSACTION, BEGIN DISTRIBUTED TRANSACTION, SET "
                         "IMPLICIT_TRANSACTIONS ON or SET ANSI_DEFAULTS ON, also in a list of SET options), which keeps the locks of the batch on the copy until the session ends, so "
                         "the check refuses it also when the original holds it")
-    # Refused always, also when the original holds one. An ODBC escape ({fn ...}, {d '...'}, a call escape) is no shape that any
-    # rule reads or that the check models, so a brace in the cleaned text, which holds no comment, no quoted text and no name, is
-    # refused. The quoted parts under EXEC are read the same way.
-    if not too_long and BRACE.search(expanded(sql)):
-        problems.append("the text holds a brace outside quoted text and names, the start of an ODBC escape such as a call escape, "
-                        "which no rule reads, so the check refuses it also when the original holds it")
     # Refused always, also when the original holds the same call. A query with a parameter list is run with compiled values that
     # come from the monitoring data and that no word rule reads, so a call that is given a variable (a parameter) can run one as SQL.
     if parameters is not None and not too_long and calls_with_a_variable(sql):

@@ -4079,8 +4079,8 @@ PLANTS = [
     ("the length limit is not checked", "too_long = len(sql) > max_chars", "too_long = False", "a-text-one-over-the-length-limit"),
     ("the length is counted in bytes", "too_long = len(sql) > max_chars", 'too_long = len(sql.encode("utf-8")) > max_chars',
      "the-limit-counts-characters-not-bytes"),
-    ("the length limit is ignored for the real file", 'limits["max_variant_chars"], seen)',
-     "10 ** 9, seen)", "a-text-over-the-limit-with-the-real-limits-file"),
+    ("the length limit is ignored for the real file", 'limits["max_variant_chars"], seen, step_input.get("parameters"))',
+     '10 ** 9, seen, step_input.get("parameters"))', "a-text-over-the-limit-with-the-real-limits-file"),
     # Names
     ("duplicate names are not refused", '    if name_key(variant["variant_name"]) in earlier_names:', "    if False:",
      "two-variants-with-the-same-name"),
