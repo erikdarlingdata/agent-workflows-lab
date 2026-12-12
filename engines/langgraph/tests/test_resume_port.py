@@ -451,11 +451,12 @@ def main():
     gate = Graph(default, end_in(3), key="gate")
     code, lines, bases = run_main(["--listen"], gate, Held, after="gate")
     stop = lines[0].get("stopped") if len(lines) == 1 and isinstance(lines[0], dict) else ""
-    ok = (code == 1 and Held.tried == [want] and "no wait_until" not in stop and "cannot listen on" in stop)
+    tried = list(Held.tried)
+    ok = (code == 1 and tried == [want] and "no wait_until" not in stop and "cannot listen on" in stop)
     kept = run_main(["--listen"], Graph(default, end_in(3), key="gate"), Held)
     stop_kept = kept[1][0].get("stopped") if len(kept[1]) == 1 and isinstance(kept[1][0], dict) else ""
     ok = ok and kept[0] == 1 and "no wait_until" in stop_kept
-    flag(results, "listen-after", ok, f"named: code={code} tried={Held.tried} line={stop!r} | default key: {stop_kept!r}"[:400])
+    flag(results, "listen-after", ok, f"named: code={code} tried={tried} line={stop!r} | default key: {stop_kept!r}"[:400])
 
     # free-port (control)
     lport = free_port()

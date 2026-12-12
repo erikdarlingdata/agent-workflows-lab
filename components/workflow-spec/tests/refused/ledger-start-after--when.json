@@ -4,7 +4,7 @@
  "trigger": {"poll_minutes": 1},
  "ledger": {"step": "morning-check-run-ledger", "start_after": "claim", "run_key": "$run_key"},
  "parts": [
-  {"id": "requests", "tool": "list_investigation_requests"},
+  {"id": "requests", "step": "number-check"},
   {"id": "claim", "step": "number-check", "in": "requests", "when": "requests"}
  ],
  "report": []
