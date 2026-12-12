@@ -187,7 +187,8 @@ def boundary(module, context, text, label):
     if posted[0]["length"] != size:
         return False, f"Content-Length {posted[0]['length']} and {size} bytes read"
     # What n8n counts (E3): the UTF-8 bytes of JSON.stringify(body), compact JSON with the characters as they are.
-    measure = len(json.dumps(posted[0]["body"], ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    # A lone surrogate is the 6 bytes of its escape, as JSON.stringify writes it (L2 of PR 377: a plain encode raises for it).
+    measure = len(json.dumps(posted[0]["body"], ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace"))
     problems = []
     if size != measure:
         problems.append(f"the posted bytes ({size}) are not the bytes that n8n counts ({measure})")
@@ -201,7 +202,7 @@ def boundary(module, context, text, label):
         problems.append(f"a body of the limit plus one ({size} bytes, limit {size - 1}) was sent")
     elif stop_of_run(calls) != TOO_LARGE:
         problems.append(f"the limit plus one stopped as {stop_of_run(calls)}")
-    return not problems, f"posted {size} bytes (n8n measure {measure}, text {len(text.encode('utf-8'))} UTF-8 bytes): " + (
+    return not problems, f"posted {size} bytes (n8n measure {measure}, text {len(text.encode('utf-8', 'backslashreplace'))} bytes): " + (
         "; ".join(problems) or f"limit {size} sent, limit {size - 1} not sent and stopped {TOO_LARGE}")
 
 
@@ -210,7 +211,8 @@ def boundary_ascii(module, context):
 
 
 def boundary_multibyte(module, context):
-    return boundary(module, context, MIXED * 100 + "x", "mixed")
+    # The lone surrogate counts as the 6 bytes of its escape, as n8n counts it (L2 of PR 377).
+    return boundary(module, context, MIXED * 100 + chr(0xD800) + "x", "mixed")
 
 
 def go_on(module, context):
