@@ -91,6 +91,11 @@ STATUS_WORDS = ("ok", "empty", "unavailable", "not_collected", "precondition", "
 STOP_STATUS = "(" + json.dumps(list(STATUS_WORDS)).replace('"', "'") + ".includes($json.status) ? $json.status : 'error')"
 # the refusal answered to the approver reads the status of the step's output first, then the runner's own top-level status
 REFUSED_STATUS = "$json.output?.status ?? $json.status ?? 'error'"
+# The error text of a call that threw, and never n8n's whole error object: the answer to an approver is read outside the flow, and an
+# error object of a failed call can hold the request that was made. A text in `error` is the text, an object gives its `message`.
+# `x.length` of a list or a text is nothing for the interpreter, which reads a field of an object only, so a path reads `length` through this
+LENGTH_OF_OBJECT = "((v) => v !== null && typeof v === 'object' && !Array.isArray(v) ? v.length : undefined)"
+ERROR_TEXT = "(typeof $json.error === 'string' ? $json.error : typeof $json.error?.message === 'string' ? $json.error.message : null)"
 # GW29 (#243): a check answer refused for its size before the check ran. The runner's 413 has `refused` body_too_large, and the
 # `body too large` Set of a call has the outcome body_too_large in its output. Any other answer, with or without an output, is a check.
 CHECKED = f"$json.refused !== {json.dumps(BODY_TOO_LARGE)} && $json.output?.outcome !== {json.dumps(BODY_TOO_LARGE)}"
@@ -266,23 +271,29 @@ class Builder:
             return {"engine": "'n8n'", "execution_id": "String($execution.id)", "run_key": "'n8n:' + String($execution.id)",
                     "run_at": "$('Run clock').first().json.run_at", "now": NOW, "resume_url": "$execution.resumeUrl"}[name]
         head, *fields = text.split(".")
-        tail = "".join("?." + field for field in fields)
         if head == scope.as_name:
-            return f"$('{scope.loop}, loop').item.json.{ITEM_FIELD}{tail}"
+            return self.walk(f"$('{scope.loop}, loop').item.json.{ITEM_FIELD}", fields)
         if head in self.not_run:
-            return "null" + tail  # an id after the stop of a copy of report (GW37): null, even for a loop that would read `?.<id>` of it
+            return self.walk("null", fields)  # an id after the stop of a copy of report (GW37): null, even for a loop that would read `?.<id>` of it
         node = self.node_of(head)
         base = self.read(head, scope)
         if self.kinds.get(node) == "tool":
             base = self.parsed(base, self.tool_names[node])
         if self.kinds.get(node) == "for_each":
             base = f"{base}?.{node}"
-            if not tail:
+            if not fields:
                 # a bare read of a loop that did not run (a clean stop before it) is null, as the interpreter's state has it, and not
                 # undefined, which JSON.stringify leaves out of a body and which is no body at all as a whole body (#123 C106.1). A loop
                 # that a `when` skipped did run to its "none" Set, so it reads [] on both engines and never reaches this null
                 base = f"({base} ?? null)"
-        return base + tail
+        return self.walk(base, fields)
+
+    def walk(self, base, fields):
+        """`base` read through the fields of a path. A field is a key of an object, as the interpreter reads it: a list or a text has no
+        field, so `x.length` of a list is nothing there, and `?.length` of one would be its size. The `length` field reads only an object."""
+        for field in fields:
+            base = f"{LENGTH_OF_OBJECT}({base})" if field == "length" else f"{base}?.{field}"
+        return base
 
     def body(self, entry, scope):
         """The expression of the body: one path for the whole body, or an object of paths and constants."""
@@ -294,7 +305,12 @@ class Builder:
             # gets {} after a to_gate stop, as the interpreter sends), since JSON.stringify(undefined) is no body at all
             if given.split(".")[0] in self.go_on:
                 return self.path(given, scope) + " ?? {}"
-            return self.path(given, scope)
+            whole = self.path(given, scope)
+            # a path that reads nothing is {} as a whole body, as the interpreter sends it, and never undefined, which JSON.stringify
+            # leaves out and which is no body at all. A null stays null. The item of a loop and a $ value other than $run.<key> always read.
+            if given == scope.as_name or given.startswith("$") and not given.startswith("$run."):
+                return whole
+            return f"((v) => v === undefined ? {{}} : v)({whole})"
         rows = []
         for key, value in given.items():
             if isinstance(value, dict) and "path" in value:
@@ -599,7 +615,16 @@ class Builder:
             call = self.tool_call(name, entry["tool"], None if "in" not in entry else self.body(entry, scope))
             self.kinds[name] = "tool"
             self.tool_names[name] = entry["tool"]
-        self.wire(frontier, call)
+        if "tool" in entry:
+            # The MCP Client node continues on error. A read that fails to connect may hand on the items it was given, and those would
+            # be the answer of the read before it, whose `content` a later step reads as this read's data (an `empty` answer for a
+            # family that was never read). The Set before the read leaves only a null `content` in its output, so what the read hands on
+            # is never an answer, whether or not n8n passes a failed node's input on: the read gives the refusal for content that is no list.
+            clear = self.set_node(f"{name}, clear", [("content", expression("null"), "object")])
+            self.wire(frontier, clear)
+            self.wire([(clear, 0)], call)
+        else:
+            self.wire(frontier, call)
         scope.local.add(name)
         if "step" in entry and entry.get("on_false", "stop") in ("stop", "end"):
             ok = self.if_node(f"{name}, continued?", "$json.output?.continue === true")
@@ -655,7 +680,10 @@ class Builder:
             # a key that starts at the `as` name reads the element of the record, which is under `.value`. A key that starts at another name
             # (an earlier step, a tool or a $ value, which check_workflow.py accepts) is no field of the record, which holds only the `as`
             # name and the ids of `do`: it is read as any path is, from the node that holds it, as the interpreter reads it (#257)
-            key = ("r." + key_head + f"?.{ITEM_FIELD}" + "".join("?." + f for f in key_fields)) if key_head == as_name else self.path(entry["key"], scope)
+            key = self.walk("r." + key_head + f"?.{ITEM_FIELD}", key_fields) if key_head == as_name else self.path(entry["key"], scope)
+            # a key that is no text is its JSON text and a key that reads nothing is "null", as the interpreter makes the key of the
+            # record (JavaScript would write "undefined", "[object Object]" or a list of its elements)
+            key = f"((k) => typeof k === 'string' ? k : JSON.stringify(k ?? null))({key})"
             pairs = f"($json.records ?? []).map((r) => [{key}, r.{entry['collect']}])" if "collect" in entry else f"($json.records ?? []).map((r) => [{key}, ({whole})(r)])"
             value, kind = f"Object.fromEntries({pairs})", "object"
         else:
@@ -761,7 +789,7 @@ class Builder:
         accepted = self.add("Answer the approver, accepted", "n8n-nodes-base.respondToWebhook", 1.1,
                             {"respondWith": "json", "responseBody": expression("JSON.stringify({ status: 'ok', accepted: true })"), "options": {"responseCode": 200}})
         refused = self.add("Answer the approver, refused", "n8n-nodes-base.respondToWebhook", 1.1,
-                           {"respondWith": "json", "responseBody": expression("JSON.stringify({ status: " + REFUSED_STATUS + ", reasons: $json.output?.reasons ?? [$json.error ?? 'the check gave no answer'] })"),
+                           {"respondWith": "json", "responseBody": expression("JSON.stringify({ status: " + REFUSED_STATUS + ", reasons: $json.output?.reasons ?? [" + ERROR_TEXT + " ?? 'the check gave no answer'] })"),
                             "options": {"responseCode": 403}})
         self.wire([(resume, 0)], accepted)
         self.wire([(resume, 1)], refused)
