@@ -648,13 +648,17 @@ def cited_evidence(agent, tool_data, claim):
             continue
         held = {}
         for field, value in pairs[tool]:
-            if has_control_character(value) or has_control_character(field):
+            if has_control_character(value):
                 missing.append(f"a value of {field_label(field, calls)} from {tool_label(tool, known)} has a control or format character, "
                                "so it is not cited")
                 continue
             index = next((i for i, call in enumerate(calls) if pair_in_calls(field, value, [call])), None)
             if index is None:
                 missing.append(f"a value of {field_label(field, calls)} from {tool_label(tool, known)} is not in its answers: {value_label(value)}")
+            elif has_control_character(field):
+                # The key is in the answer, so it would be written as a name in the evidence that goes to Lite.
+                missing.append(f"a value of {field_label(field, calls)} from {tool_label(tool, known)} has a control or format character, "
+                               "so it is not cited")
             else:
                 held.setdefault(index, []).append((field, value))
         for index, chosen in held.items():
