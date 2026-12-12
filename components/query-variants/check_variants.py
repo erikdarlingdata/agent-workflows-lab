@@ -61,6 +61,12 @@ MAX_COST_USD = 0.25
 MAX_MINUTES = 5
 MAX_TURNS = 2
 MAX_VARIANT_CHARS = 50000
+# The most characters that the original may hold. Every rule reads the original before the length of a variant is looked at, and a
+# long text that is dense in + signs and quoted text took the read past the time that a step may run, so one such original
+# lost the requests of the whole night. The originals of the cases and tests are short texts of a few lines and a real query is
+# a few thousand characters, so 100000 is a wide margin, and twice the highest limit that a variant may be given. An original over it is
+# refused before it is read, in check_input and in original_problems.
+MAX_ORIGINAL_CHARS = 100000
 # The fix test refuses a variant_name that is not 1 to 100 characters, because its #variants column is nvarchar(100)
 # (components/fix-test/fix_test.py), so a longer name that passed this check would pass the approval and be refused by the fix
 # test every time (#490). The names are ASCII apart from white space at their ends (rule 15), and each character that strip()
@@ -142,6 +148,8 @@ AFTER_LETTER_OR_MARK = r"(?:(?<=[^\W\d_])(?<![" + NUMBERS + "])|(?<=" + MARK + "
 NAME_MARK = AFTER_LETTER_OR_MARK + MARK
 NAME_CHAR = r"(?:\w|" + NAME_MARK + ")"
 WORD_END = "(?!" + NAME_CHAR + ")"
+# A character of a variable name: SQL Server takes $, # and @ in it, and the name may be the @ alone.
+VARIABLE_CHAR = r"(?:" + NAME_CHAR + r"|[$#@])"
 LONE_MARK = re.compile("(?!" + AFTER_LETTER_OR_MARK + ")" + MARK)
 # Python reads a number that is no digit (NUMBERS) as a word character, so \w and \b go on over it, and SQL Server 2022 ends a
 # name at U+00B2: SELECT 1 AS a\u00b2DELETE FROM dbo.t1, SELECT 1 AS a \u00b21DELETE FROM dbo.t1 and SELECT 1 AS a;
@@ -317,12 +325,56 @@ EXEC_WORD = re.compile(r"\b(?:exec|execute|sp_executesql)\b", re.IGNORECASE)
 # REVERSE or +=, so the word rules, which read each quoted part alone, see no word that it runs. A variant that runs
 # SQL from a variable is refused always, also when the original holds the same call (#43, field-1 review of PR 44,
 # round 4).
-VARIABLE_SQL = re.compile(r"\b(?:exec(?:ute)?\s*\([^)]*@|sp_executesql\s+@)", re.IGNORECASE)
+# It is read in the plain text (expanded(sql, True)), where a bracketed or double-quoted name has no marks, so [sp_executesql] is the
+# procedure. In that text a name that is bracketed joins the word before it, so EXEC[sp_executesql] @s reads EXECsp_executesql @s:
+# the name starts at a word edge or right after EXEC or EXECUTE. White space before the variable is optional, as [sp_executesql]@s
+# has none, and so is a procedure number (sp_executesql;1 @s), in front of which a bracketed name stood where the cleaned text holds [].
+VARIABLE_SQL = re.compile(r"(?:\b|(?<=exec)|(?<=execute))sp_executesql\s*(?:;\s*[0-9]+\s*)?@", re.IGNORECASE)
+# EXEC ( with a variable before its closing bracket is read in the cleaned text (expanded(sql)), where a bracketed or double-quoted
+# name is [] or "". The plain text above drops the marks of a name, so a name right before EXEC joins it into one word there, and
+# a ) inside a name ends the read of the bracket early (round 2 of PR 361). A ) inside quoted text is cut out of the cleaned text too.
+VARIABLE_EXEC = re.compile(r"\bexec(?:ute)?\s*\([^)]*@", re.IGNORECASE)
+# Other procedures that run the text of an argument: sp_sqlexec, sp_prepexec (and sp_prepexecrpc), sp_prepare and the sp_cursor
+# procedures, whose statement text is the third or second argument, so any variable in the call counts, as in the call rule below.
+# The undocumented loop procedures of the master database (sp_MSforeachdb, sp_MSforeachtable and the worker that both call,
+# sp_MSforeach_worker) run the commands of their arguments for each database or table, and sp_execute_external_script reads
+# its @input_data_1 as a query, so a variable in a call of any of them can run built text.
+TEXT_PROCEDURE = re.compile(r"(?:\b|(?<=exec)|(?<=execute))sp_(?:sqlexec|prepexec\w*|prepare|cursor\w*|msforeach\w*|execute_external_script)(?![\w$#@])",
+                            re.IGNORECASE)
+# A brace is the start or end of an ODBC escape ({fn ...}, {d '...'}, {call ...}), which no rule reads and which the check does not
+# model, so a brace in the cleaned text is refused (quoted text, names and comments are already cut out of it).
+BRACE = re.compile(r"[{}]")
+# A call that is given a variable, in a query that has a parameter list. The compiled values of the list are text that comes from the
+# monitoring data, and no word rule reads them, so a procedure that is handed one can run it as SQL (EXEC dbo.p @p1, EXEC
+# sys.sp_executesql @p1, sys.sp_executesql;1 @p1, EXEC p @a = @p1). The read is wide on purpose: a call runs from its EXEC to the next
+# ; that is no procedure number (;1 stays in the call, as p;1 @p1 is one call), or to the end of the text, and any variable in it that
+# is not the name of a named argument (a name followed by =) counts, so a following statement with no ; is refused too. A call with
+# no EXEC is the first statement of the batch with a name that starts no statement. The names text keeps a bracketed name between
+# \x01 and \x02, and a ; inside one is no end.
+# No statement starts with a digit, so a ; with a digit after it is a procedure number even when a variable stands right behind the
+# digits (p;1@p1). A variable name is @ and the name characters that follow it, which may be none (@) and may be $, # or @ (@$, @#).
+STATEMENT_END = re.compile(r";(?!\s*[0-9])")
+# The name is read as one whole run and the = after it is tested in Python: a pattern that asked for no = after the run tried
+# each start inside a long run of @ and took time in step with the square of the run (round 2 of PR 361). No lookbehind for
+# word characters: the digits of a procedure number can stand right before the variable.
+VARIABLE_NAME = re.compile(r"@[\w$#@]*")
+# For the scan (_scan), which takes a variable name that holds a $, # or @ whole, and the @ alone for any other name.
+VARIABLE_RUN = re.compile(r"@(?:\w*[$#@][\w$#@]*)?")
+NAMED_ARGUMENT = re.compile(r"\s*=")
+NAME_MARKS = re.compile(r"\x01[^\x02]*\x02")
+
+
+def holds_variable(text, start, stop):
+    """True when text[start:stop] holds a variable that no = follows, a named argument being the name before its =."""
+    return any(NAMED_ARGUMENT.match(text, m.end(), stop) is None for m in VARIABLE_NAME.finditer(text, start, stop))
+
+
+
 # A procedure that is named by a variable: EXEC @name, EXECUTE @name @i = 1, EXEC @code = @name. The variable can be built
 # with REPLACE to name any procedure, such as master.sys.xp_dirtree, so no word rule reads which procedure runs. A variant
 # that runs one is refused always, also when the original holds the same call. EXEC @code = dbo.p names its procedure after
 # the code, so it is not this call (the \b and the lookahead keep @code from matching as the name).
-VARIABLE_PROC = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*@|@\w+\b(?!\s*=))", re.IGNORECASE)
+VARIABLE_PROC = re.compile(r"\bexec(?:ute)?\s+(?:@[\w$#@]*\s*=\s*@|@[\w$#@]*(?![\w$#@])(?!\s*=))", re.IGNORECASE)
 # The first statement of a batch can call a procedure with no EXEC, which no word rule sees (#43). So the first name of the
 # variant must be a word that starts a statement, a word of the write rule (which has its own rules and the #temp table
 # exception) or the same name as the first name of the original. A first character that is not a word is its own token.
@@ -362,7 +414,7 @@ EXEC_CALL = re.compile(r"\bexec(?:ute)?\b", re.IGNORECASE)
 # White space around a dot of the name is part of it, as in CALL_START, so EXEC dbo . RunText is the call EXEC dbo.RunText and
 # a variant that only changes the spaces around a dot is the same call (#187). A dot with a digit after it starts a number
 # (EXEC dbo.RunText .5 passes the argument .5), so it ends the name.
-EXEC_NAME = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*)?([^\s;,()]+(?:(?<=\.)\s+[^\s;,()]+|\s+(?=\.(?!\d))[^\s;,()]+)*)", re.IGNORECASE)
+EXEC_NAME = re.compile(r"\bexec(?:ute)?\s+(?:@[\w$#@]*\s*=\s*)?([^\s;,()]+(?:(?<=\.)\s+[^\s;,()]+|\s+(?=\.(?!\d))[^\s;,()]+)*)", re.IGNORECASE)
 EXEC_NAME_SPACE = re.compile(r"\s*\.\s*")
 # NEXT VALUE FOR and the sequence that it names, read in the names text, where a bracketed name is one token (#71). A
 # NEXT VALUE FOR with no name after it matches with an empty name. SQL Server takes $, # and @ inside a name, so a piece of
@@ -391,7 +443,7 @@ SEQUENCE_NAME = re.compile(r"\bnext\s+value\s+for\b\s*(" + SEQUENCE_PIECE + r"(?
 # after the name reads as part of the name here and as an argument in the arguments, and both leave the answers the same.
 # EXEC_NAME leaves a dot with a digit after it out of the name, because the name is compared with the original's.
 CALL_NAME_JOIN = r"(?:(?<=\.)\s+[^\s;,()=]+|\s+(?=\.)[^\s;,()=]+)"
-CALL_START = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*)?[^\s;,()=@][^\s;,()=]*" + CALL_NAME_JOIN + r"*|\bsp_executesql\b",
+CALL_START = re.compile(r"\bexec(?:ute)?\s+(?:@[\w$#@]*\s*=\s*)?[^\s;,()=@][^\s;,()=]*" + CALL_NAME_JOIN + r"*|\bsp_executesql\b",
                         re.IGNORECASE)
 # The end of the name after EXEC in CALL_START: the name goes on over these characters, so a name that ran to the end of the
 # text is read on from where it ended, not from its start (#170). The joins are in it so that it reads what CALL_START reads, but
@@ -400,7 +452,7 @@ CALL_START = re.compile(r"\bexec(?:ute)?\s+(?:@\w+\s*=\s*)?[^\s;,()=@][^\s;,()=]
 CALL_START_TAIL = re.compile(r"[^\s;,()=]*" + CALL_NAME_JOIN + "*")
 MONEY_VALUE = r"[$\u00a2-\u00a5\u09f2\u09f3\u0e3f\u17db\u20a0-\u20b1\ufdfc\ufe69\uff04\uffe0\uffe1\uffe5\uffe6]"
 MONEY_SYMBOL = re.compile(MONEY_VALUE)
-CALL_ARGUMENTS = re.compile(r"(?:\s|,|=|@\w" + NAME_CHAR + "*" + WORD_END
+CALL_ARGUMENTS = re.compile(r"(?:\s|,|=|@" + VARIABLE_CHAR + "*(?!" + VARIABLE_CHAR + ")"
                             + r"|N?''|\"\"|\[\]|\.?\d[\w.]*(?![\w.])|[-+]|" + MONEY_VALUE
                             + r"|\b(?:out|output|default|null)\b)*", re.IGNORECASE)
 # The first name of a text with no EXEC takes the white space and comments around a dot as the name after EXEC does, so
@@ -446,7 +498,18 @@ NUMBER = re.compile(r"(?<![\w$#@])(?:0x[0-9a-f]*|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:
 # with the value 1, so the server reads the money $1, a word e and a number 1, and SELECT $1e--1 AS a SELECT 2 AS b, and the same with
 # U+00A3, return one row and no second statement, so the two minus signs after the e are a comment. The text has read an exponent after a
 # symbol other than $ before this rule: the digits after it were read as a number alone, with an exponent.
-MONEY_NUMBER = re.compile(MONEY_VALUE + r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)")
+#
+# Spaces (U+0020 only) may stand between the symbol and its sign or its digits: on SQL Server 2025, SELECT 1 AS a WHERE 1 = $ --1
+# SELECT 2 AS b runs both statements, also with U+00A3 or U+FF04 in place of the $, so the two minus signs are a sign and a minus and
+# no comment. A tab, a line feed, U+00A0, U+3000, U+2000, U+200B or a comment between the two ends the constant, and the two minus
+# signs after it are a comment, so only U+0020 counts here. A lone symbol, spaces and a sign are a sign for the scanner, as a lone
+# symbol and a sign are.
+MONEY_NUMBER = re.compile(MONEY_VALUE + r" *[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)")
+MONEY_SIGN = re.compile(r" *-")
+# A currency symbol that stands right after a character outside ASCII that is no letter, no mark and no currency symbol. SQL Server
+# keeps characters such as U+203F, U+FF3F and U+30FB inside a bare name, and the scan reads the symbol after one as the start of a money
+# constant, where the server reads it as part of the name, so the two minus signs after it are a comment on the server and a sign for
+# the scan. The text is refused whole (see symbol_after_name_character).
 # A character that a name goes on over, for the test of a $ that is part of a name: a word character, $, # or @, or a combining
 # mark that follows a letter or another mark, as the server reads it in a name (#209, #226). Python's \w does not match a mark.
 NAME_BEFORE = re.compile(r"[\w$#@]|" + NAME_MARK)
@@ -517,7 +580,9 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
                 if at is not None:
                     at.append(_length(out))
             if plain_names and close != "'":
-                out.append(sql[i + 1:j].replace(close * 2, close))
+                # A ; inside a name ends no statement, so the plain text holds a space for it, and a read of where a call ends
+                # (variable_sql_calls) is not cut short by it.
+                out.append(sql[i + 1:j].replace(close * 2, close).replace(";", " "))
             elif names and close != "'":
                 out.append("\x01" + re.sub(r"\s", "\x00", sql[i + 1:j].replace(close * 2, close)) + "\x02")
             elif close != "]":
@@ -541,6 +606,13 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
             out.append(word.group(0))
             shape += "''"
             i = word.end()
+        elif sql[i] == "@":
+            # A variable name that holds a $, # or @ is read whole, so the part of it after one is no word that the read of a call is
+            # asked about (@a$b: b is no argument). Any other name is read as before, one character at a time.
+            name = VARIABLE_RUN.match(sql, i)
+            out.append(name.group(0))
+            shape += name.group(0)
+            i = name.end()
         else:
             # A currency symbol starts a money constant wherever it stands, except a $ that is part of a name: the character before
             # it goes on a name (NAME_BEFORE), and it did not end a number. On SQL Server 2025, SELECT TOP 1$--1 AS a SELECT 2 AS b
@@ -564,20 +636,27 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
                 shape += number.group(0) + tail
                 i = number.end()
                 number_end = i
-            elif symbol and sql.startswith("-", i + 1):
+            elif symbol and (sign := MONEY_SIGN.match(sql, i + 1)):
                 # A currency symbol takes a minus sign after it, with no digit needed, as the exponent of a number does, so the two
                 # hyphens of $--1 are a sign and a minus, not a comment: on SQL Server 2025, SELECT $--1 AS a SELECT 2 AS b runs
-                # both statements, with $ and with a pound sign. A plus sign is no case here: $+ takes its sign too, but the two
-                # hyphens after it are a comment whether or not the symbol takes it, so no text reads differently. A $ inside a
-                # name (a$--1) is part of the name, so the hyphens there still start a comment.
-                out.append(sql[i:i + 2])
-                shape += sql[i:i + 2]
-                i += 2
+                # both statements, with $ and with a pound sign. Spaces (U+0020) between the symbol and the sign do not change that
+                # ($ --1). A plus sign is no case here: $+ takes its sign too, but the two hyphens after it are a comment whether or
+                # not the symbol takes it, so no text reads differently. A $ inside a name (a$--1) is part of the name, so the
+                # hyphens there still start a comment.
+                out.append(sql[i:sign.end()])
+                shape += sql[i:sign.end()]
+                i = sign.end()
             else:
                 # SQL Server reads U+200B as white space, so the cleaned text and the shape text hold a space for it (#209).
                 char = " " if sql[i] in SERVER_SPACES else sql[i]
                 out.append(char)
                 shape += char
+                if symbol:
+                    # A lone currency symbol ends a constant as a number does, so a $ right after it is the start of the next
+                    # constant and not part of a name: on SQL Server 2025, SELECT $$--1 AS a SELECT 2 AS b fails near $-, so the
+                    # server reads $ and then $- and the two hyphens are no comment. Read as a name ($$), the hyphens were a comment
+                    # here and the rest of the line was code that no rule read.
+                    number_end = i + 1
                 i += 1
     return "".join(out)
 
@@ -848,6 +927,62 @@ def joins_under_exec(sql):
                          if text[:m.start()].rstrip().endswith(("'", '"'))
                          or re.match(r"\s*N?(?:''|\"\")", text[m.end():], re.IGNORECASE))
     return count
+
+
+def calls_with_a_variable(sql):
+    """True when a call in the text, or in a quoted part under EXEC, is given a variable: an EXEC with a variable in it up to the
+    end of its statement, or the first statement of the batch with a name that starts no statement and a variable after it. A
+    procedure number (p;1 @v) stays in the call, a variable that a = follows is the name of a named argument and counts for
+    nothing, and a bracketed name is one token, so a ; inside it ends nothing."""
+    for _, names in exec_levels(sql):
+        names = NAME_MARKS.sub(lambda m: m.group(0).replace(";", "\x00"), names)
+        pos = 0
+        while (call := EXEC_CALL.search(names, pos)):
+            end = STATEMENT_END.search(names, call.end())
+            stop = end.start() if end else len(names)
+            if holds_variable(names, call.end(), stop):
+                return True
+            pos = stop
+        first = FIRST_NAME.match(names)
+        if first and re.match(r"[\w\x01]", first.group(1)):
+            token = first.group(1)
+            if (("\x01" in token or not token.isascii() or token.upper() not in FIRST_WORDS + ("EXEC", "EXECUTE"))
+                    and not _phrase_start(names)):
+                end = STATEMENT_END.search(names, first.end())
+                if holds_variable(names, first.end(), end.start() if end else len(names)):
+                    return True
+    return False
+
+
+def runs_variable_text(plain, text):
+    """True when the text runs SQL that is built in a variable: EXEC (...@, read in the cleaned text (expanded(sql), where a name is
+    [] or ""), sp_executesql with a variable for its text, with or without a procedure number, white space or brackets around the
+    name, or a variable anywhere in the call of a procedure that runs the text of an argument (TEXT_PROCEDURE) up to the end of its
+    statement, a procedure number staying in the call, both read in the plain text (expanded(sql, True)). The plain text holds a
+    space for a ; inside a name, so that ; ends no call."""
+    if VARIABLE_EXEC.search(text) or VARIABLE_SQL.search(plain):
+        return True
+    pos = 0
+    while (call := TEXT_PROCEDURE.search(plain, pos)):
+        end = STATEMENT_END.search(plain, call.end())
+        stop = end.start() if end else len(plain)
+        if holds_variable(plain, call.end(), stop):
+            return True
+        pos = stop
+    return False
+
+
+def symbol_after_name_character(sql):
+    """True when a currency symbol of the money rule stands right after a character outside ASCII that is no letter, no mark and no
+    currency symbol. SQL Server keeps U+203F, U+FF3F, U+30FB and others like them inside a bare name, and the scan reads the symbol
+    after one as money, so a pair of minus signs after it could be a comment on the server and a sign for the scan. The read is of
+    the raw text, as the cut of the comments is what is in doubt, and it refuses a symbol in quoted text and comments too."""
+    for m in MONEY_SYMBOL.finditer(sql):
+        if m.start() and not sql[m.start() - 1].isascii():
+            kind = unicodedata.category(sql[m.start() - 1])
+            if kind[0] not in "LM" and kind != "Sc":
+                return True
+    return False
 
 
 def name_text(token):
@@ -1164,12 +1299,21 @@ def word_problems(sql, original_sql):
     if INTO_NAME.search(text) and not any(held_word(m, original) for m in INTO_NAME.finditer(original)):
         problems.append("the text holds INTO followed by a name that does not start with #, which creates a table, and "
                         "the original does not hold it")
-    if VARIABLE_SQL.search(expanded(sql, True)):
+    # One plain text for the rules that read the names of a call, so [sp_executesql] is the procedure that it names.
+    plain = expanded(sql, True)
+    if runs_variable_text(plain, text):
         problems.append("the text runs SQL that is built in a variable (EXEC (@name or sp_executesql @name), and the "
                         "check cannot read the text that runs, so it refuses it also when the original holds the same call")
-    if VARIABLE_PROC.search(expanded(sql, True)):
+    # Read in the cleaned text too: a name right before EXEC joins it into one word in the plain text.
+    if VARIABLE_PROC.search(plain) or VARIABLE_PROC.search(text):
         problems.append("the text runs a procedure that is named by a variable (EXEC @name), and the check cannot read which "
                         "procedure runs, so it refuses it also when the original holds the same call")
+    # Refused always, also when the original holds one. An ODBC escape ({fn ...}, {d '...'}, a call escape) is no shape that any
+    # rule reads or that the check models, so a brace in the cleaned text, which holds no comment, no quoted text and no name, is
+    # refused. The quoted parts under EXEC are read the same way, as the cleaned text holds them.
+    if BRACE.search(text):
+        problems.append("the text holds a brace outside quoted text and names, the start of an ODBC escape such as a call escape, "
+                        "which no rule reads, so the check refuses it also when the original holds it")
     if starts_with_a_name(sql, original_sql, has_go_line(sql)):
         problems.append("the text starts with a name that is not a statement, so it may call a procedure with no EXEC")
     if part_starts_with_a_name(sql, original_sql):
@@ -1274,6 +1418,10 @@ def check_input(doc):
         value = doc.get(key)
         if not isinstance(value, str) or not value.strip():
             problems.append(f"{key} is missing or not text")
+    original = doc.get("original_sql")
+    if isinstance(original, str) and len(original) > MAX_ORIGINAL_CHARS:
+        # Refused before any rule reads it: the reads take time in step with the text, and one long original lost the whole night.
+        problems.append(f"original_sql has {len(original)} characters, the limit is {MAX_ORIGINAL_CHARS}")
     if "parameters" in doc and (not isinstance(doc["parameters"], str) or not doc["parameters"].strip()):
         # The parameter list of a parameterized query, optional (#347). A query with no list has no key.
         problems.append("parameters is not text, or blank (leave the key out for a query with no parameter list)")
@@ -1343,9 +1491,15 @@ def check_output(value, schema, path="$"):
     return problems
 
 
-def variant_problems(variant, original_sql, max_chars, earlier_names):
+CALL_WITH_VARIABLE = ("the text calls a procedure and gives it a variable, and the query has a parameter list whose values the "
+                      "check cannot read, so a procedure could run one as SQL, and the check refuses it also when the original "
+                      "holds the same call")
+
+
+def variant_problems(variant, original_sql, max_chars, earlier_names, parameters=None):
     """The reasons that one variant is refused, in a fixed order. Empty when it passes. earlier_names holds the
-    name_key of every earlier variant that passed, so the names of the variants that pass are unique."""
+    name_key of every earlier variant that passed, so the names of the variants that pass are unique. parameters is the parameter
+    list of the input, or None for a query with no list."""
     sql = variant["variant_sql"]
     problems = []
     if not sql.translate(SPACE_TABLE).strip():
@@ -1384,6 +1538,15 @@ def variant_problems(variant, original_sql, max_chars, earlier_names):
         problems.append("the text opens a transaction (BEGIN TRAN, BEGIN TRANSACTION, BEGIN DISTRIBUTED TRANSACTION, SET "
                         "IMPLICIT_TRANSACTIONS ON or SET ANSI_DEFAULTS ON, also in a list of SET options), which keeps the locks of the batch on the copy until the session ends, so "
                         "the check refuses it also when the original holds it")
+    # Refused always, also when the original holds the same call. A query with a parameter list is run with compiled values that
+    # come from the monitoring data and that no word rule reads, so a call that is given a variable (a parameter) can run one as SQL.
+    if parameters is not None and not too_long and calls_with_a_variable(sql):
+        problems.append(CALL_WITH_VARIABLE)
+    # Refused always, also when the original holds it, and on a text over the limit too (the read is of the raw text).
+    if symbol_after_name_character(sql):
+        problems.append("the text holds a currency symbol right after a character outside ASCII that is no letter, no mark and no "
+                        "currency symbol, which SQL Server can read as part of a name, so the check cannot know where a constant "
+                        "or a comment starts there, and it refuses it also when the original holds it")
     # Refused always, also when the original holds one, and on a text over the limit too: only U+200B and a mark after a letter
     # were tried (#209), and the server reads a number such as U+00B2 next to a word character in another way (#226).
     if holds_format_character(sql):
@@ -1458,16 +1621,25 @@ def _result(status, passed=(), reasons=(), messages=()):
             "reasons": list(reasons), "messages": list(messages)}
 
 
-def original_problems(sql):
+def original_problems(sql, parameters=None, body=None):
     """The reasons that the original query text meets a rule that a variant is refused for whatever the original holds. The
     original runs first, as variant 1, in the same session as the variants, and its text comes from the copied database, so it
     is read by the same rules as a variant is, from the same function, and the two lists cannot drift apart. The text stands in
     for the original and for the limit here, so every rule that compares a variant with the original passes, and the rules that
     read the text alone are the ones that can answer. Only "the text is the original" is left out: it is true of this text by
-    construction."""
+    construction. A query with a parameter list is run with its compiled values, so a call in it that is given a variable is refused
+    like a variant's: parameters is the text of the list and body is what stands after it (sql holds both). The call rule reads the
+    body, which is what a variant is, and not sql: a text that starts with ( has no first name, so every quoted part of it would be
+    read as a batch of its own and a name in a quoted text would be a call."""
+    if len(sql) > MAX_ORIGINAL_CHARS:
+        # Before any read: the rules below take time in step with the text, and a text this long is refused whole.
+        return [f"the original text has {len(sql)} characters, the limit is {MAX_ORIGINAL_CHARS}"]
     variant = {"variant_name": "name", "variant_sql": sql}
-    return [p for p in variant_problems(variant, sql, max(len(sql), 1), set())
-            if not p.startswith("the text is the original after")]
+    found = [p for p in variant_problems(variant, sql, max(len(sql), 1), set())
+             if not p.startswith("the text is the original after")]
+    if parameters is not None and body is not None and calls_with_a_variable(body):
+        found.append(CALL_WITH_VARIABLE)
+    return found
 
 
 def _load(name, problems, folder=None):
@@ -1509,7 +1681,7 @@ def evaluate(step_input, step_output, limits=None, schema=None):
     reasons = []
     seen = set()
     for variant in result["variants"]:
-        found = variant_problems(variant, step_input["original_sql"], limits["max_variant_chars"], seen)
+        found = variant_problems(variant, step_input["original_sql"], limits["max_variant_chars"], seen, step_input.get("parameters"))
         reasons.extend(f"variant {variant['variant_name']!r}: {p}" for p in found)
         if not found:
             passed.append(dict(variant))

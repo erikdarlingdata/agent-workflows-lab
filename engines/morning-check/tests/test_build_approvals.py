@@ -341,6 +341,23 @@ def case_an_original_that_meets_a_rule_that_is_always_applied_gets_no_request(mo
         assert out["variants_inputs"] == [] and out["continue"] is False, (label, out)
 
 
+def case_an_original_that_gives_a_call_a_parameter_gets_no_request_and_a_quoted_name_does_not(mod, env):
+    # The original runs with the compiled values of the list, as a variant does, so a call that is given a parameter is refused for it
+    # with the reason of the variants check. The text of the list stands in front of the body, and the call rule reads the body: a
+    # name in quoted text is no call, though a text that starts with ( reads each quoted part as a batch of its own.
+    prefix = "the original query text meets a rule that the variants check always applies: "
+    values = {"@p1": "(5)"}
+    for label, body in (("a call with a parameter", "EXEC dbo.GetPosts @p1"), ("a call with a procedure number", "EXEC dbo.GetPosts;1@p1"),
+                        ("a call with no EXEC", "dbo.GetPosts @p1")):
+        skipped, out = reasons_of(mod, env, findings=[finding(rows=[row(query_text="(@p1 int)" + body, compiled_parameters=values)])])
+        assert [s["finding_id"] for s in skipped] == [FID], (label, skipped)
+        assert skipped[0]["reason"].startswith(prefix) and "gives it a variable" in skipped[0]["reason"], (label, skipped)
+        assert out["variants_inputs"] == [], (label, out)
+    quoted = "(@p1 int)SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = 'Foo @p1' AND p.OwnerUserId = @p1"
+    out = mod.prepare(prepare_input([finding(rows=[row(query_text=quoted, compiled_parameters=values)])]), env.config)
+    assert out["no_request"] == [] and len(out["variants_inputs"]) == 1, out
+
+
 def case_build_makes_no_request_for_an_original_that_meets_a_rule_that_is_always_applied(mod, env):
     # PR 32, round 1: `build` reads the findings of its input through the same function as `prepare`, so an input of `build` that
     # holds a refused original, with a check output that passed, makes no request. The check output is not read for it.
@@ -2538,10 +2555,16 @@ PLANTS = [
     ("a preview of the text passes", 'if row.get("query_text_truncated") is not False:', 'if row.get("query_text_truncated") is True:',
      "a_query_text_preview_gets_no_request"),
     ("a preview is not checked", 'if row.get("query_text_truncated") is not False:', "if False:", "a_query_text_preview_gets_no_request"),
-    ("the original is not read by the rules that always apply", "    held = check_variants.original_problems(sql)\n", "    held = []\n",
+    ("the original is not read by the rules that always apply", "    held = check_variants.original_problems(sql, split[1], split[2]) if split else check_variants.original_problems(sql)\n", "    held = []\n",
      "an_original_that_meets_a_rule_that_is_always_applied_gets_no_request"),
-    ("build does not read the original by the rules that always apply", "    held = check_variants.original_problems(sql)\n",
+    ("build does not read the original by the rules that always apply", "    held = check_variants.original_problems(sql, split[1], split[2]) if split else check_variants.original_problems(sql)\n",
      "    held = []\n", "build_makes_no_request_for_an_original_that_meets_a_rule_that_is_always_applied"),
+    ("the original is read with no parameter list", "    held = check_variants.original_problems(sql, split[1], split[2]) if split else check_variants.original_problems(sql)\n",
+     "    held = check_variants.original_problems(sql)\n",
+     "an_original_that_gives_a_call_a_parameter_gets_no_request_and_a_quoted_name_does_not"),
+    ("the original is read with its list in front for the call rule", "    held = check_variants.original_problems(sql, split[1], split[2]) if split else check_variants.original_problems(sql)\n",
+     "    held = check_variants.original_problems(sql, split[1], sql) if split else check_variants.original_problems(sql)\n",
+     "an_original_that_gives_a_call_a_parameter_gets_no_request_and_a_quoted_name_does_not"),
     ("any database gets a request", 'if row.get("database_name") != settings["copy_of"]:', "if False:",
      "another_database_gets_no_request"),
     ("the database is compared in any case", 'row.get("database_name") != settings["copy_of"]',
