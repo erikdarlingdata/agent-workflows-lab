@@ -11,7 +11,7 @@ Turns the answers of the three change reads of one server into the sets of chang
 | Changes | Nothing. |
 | Permissions | None. It reads its input and writes standard output. It opens the input file when you name one, and no database or network connection. |
 | Time limit | None of its own. It does no database or network I/O, so the engine's step limit applies. The engine must treat a timeout, a crash or any exit code other than `0` as a stop. |
-| Test | `python components/change-candidates/test_change_candidates.py`. It runs the 54 cases in `cases/`, the keys that the cases name against each other, the depth limit and the command line rules. Then it plants 76 known defects one at a time, such as "a trace flag set is placed", "a gap of 2 hours cannot be placed", "the rows are not sorted for the key" and "an answer that says window_truncated is believed". It fails if any case gives the wrong result, if the checks find a problem in the unchanged step, or if a planted defect passes every check. |
+| Test | `python components/change-candidates/test_change_candidates.py`. It runs the 66 cases in `cases/`, the keys that the cases name against each other, the depth limit and the command line rules. Then it plants 86 known defects one at a time, such as "a trace flag set is placed", "a gap of 2 hours cannot be placed", "the rows are not sorted for the key" and "an answer that says window_truncated is believed". It fails if any case gives the wrong result, if the checks find a problem in the unchanged step, or if a planted defect passes every check. |
 
 ## Lesson
 
@@ -62,8 +62,10 @@ A set is the rows of one source with one `change_time` (the same instant, howeve
 |---|---|---|
 | `too_recent` | T plus 12 hours 15 minutes is after `as_of`. | It waits. A later run takes it. |
 | `too_old` | T is before `as_of` minus 24 hours. | It goes on, and the flow notes that it could not check. |
-| `cannot_place` | The set has no `previous_capture_time`, or T minus it is over 2 hours (exactly 2 hours is placed), or the source is `trace_flags`. | The same. |
+| `cannot_place` | The set has no `previous_capture_time`, or T minus it is over 2 hours (exactly 2 hours is placed), or the source is `trace_flags`, or another change of the same server has a change time from T minus 24 hours to T plus 12 hours (both ends included). The `reason` names the other change (up to 3, with the source and the time of each). | The same. |
 | `ready` | None of the above: T is from `as_of` minus 24 hours to `as_of` minus 12 hours 15 minutes. | It is reviewed. |
+
+A set that is otherwise `ready` is also `cannot_place` when another set of the run has a different change time inside its span, from the start of its baseline to the end of its confirm window. The windows of a set know only its own T, so the after-window of the first change holds the second one, and the baseline of the second holds the first. Neither could be judged on its own, and `change-verdict` answers `could not check` with the reason of this step, which names the other change. Two sets at the very same instant, such as a server and a database change made together, count as one change event and do not mark each other. Only changes the run read count: a set that is `too_recent` still marks a set it falls inside the span of, and a row skipped as unchanged marks nothing. A change older than the run window is not read, so its effect on a set near the start of the window is not seen.
 
 The time of a set decides before its placement: a trace flag set from 6 hours ago is `too_recent` and waits, and one from 40 hours ago is `too_old`. The design lists `ready` as T from `as_of` minus 24 hours to `as_of` minus 12 hours, and `too_recent` as T plus 12 hours 15 minutes after `as_of`. The two overlap for T from 12 hours 15 minutes to 12 hours before `as_of`, and the step gives that range to `too_recent`, because a set never passes before its settle time.
 

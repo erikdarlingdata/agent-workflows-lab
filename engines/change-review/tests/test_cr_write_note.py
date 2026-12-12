@@ -359,6 +359,41 @@ class TheNote(unittest.TestCase):
         # underscore, so "~" is %7E and decodes back.
         self.assertEqual(urllib.parse.unquote(cr_common.folder_of("a~b")), "a~b")
 
+    def test_a_long_server_name_is_a_folder_that_fits_a_windows_path_and_stays_its_own(self):
+        # A name of 300 characters, or 100 characters of 6 escaped characters each, made a folder name that Windows refuses, so the write
+        # after the model call failed every hour. The folder is cut at an escape and ends in the hash of the whole name.
+        limit = cr_common.MAX_FOLDER
+        # The cut is at 83 characters: the first name ends it on a "%", the second inside an escape, and the third on a whole one.
+        names = ["s" * 300, "\u00e9" * 100, "a" * 82 + "\u00e9" * 20, "a" * 81 + "\u00e9" * 20, "a" * 80 + "\u00e9" * 20]
+        for server in names + ["s" * (limit + 1)]:
+            with self.subTest(server=server[:12], length=len(server)):
+                folder = cr_common.folder_of(server)
+                self.assertLessEqual(len(folder), limit)
+                self.assertRegex(folder, r"^(?:[A-Za-z0-9._-]|%[0-9A-F]{2})*~[0-9a-f]{16}$")
+                self.assertEqual(folder, cr_common.folder_of(server))
+                doc = {**DOC, "server": server, "note": {**NOTE, "server": server}}
+                self.assertEqual(self.write(doc)["outcome"], "noted")
+                self.assertTrue((self.dir / folder / f"{cc.KEY}.json").exists())
+        self.assertNotEqual(cr_common.folder_of("s" * 300), cr_common.folder_of("s" * 300 + "t"))
+        self.assertEqual(cr_common.folder_of("s" * limit), "s" * limit)
+
+    def test_a_lone_surrogate_in_the_note_is_escaped_and_the_note_is_written(self):
+        # A JSON string can hold a lone surrogate, UTF-8 cannot write it, and the write raised ValueError with no outcome (the claim
+        # stayed started and the model was asked again every hour). The .md holds the escape the .json holds.
+        out = self.write({**DOC, "markdown": "# Note\n\nWait name: bad\ud800name and \udfff\n", "note": {**NOTE, "text": "bad\ud800name"}})
+        self.assertEqual((out["status"], out["continue"], out["outcome"]), ("ok", True, "noted"))
+        text = (self.folder / f"{cc.KEY}.md").read_bytes().decode("utf-8")
+        self.assertEqual(text, "# Note\n\nWait name: bad\\ud800name and \\udfff\n")
+        self.assertIn("bad\\ud800name", (self.folder / f"{cc.KEY}.json").read_text(encoding="utf-8"))
+
+    def test_a_text_that_cannot_be_encoded_ends_in_write_failed_and_not_in_a_crash(self):
+        def settle_that_cannot_encode(paths, texts):
+            raise UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates not allowed")
+        with mock.patch.object(cr_write_note, "settle", settle_that_cannot_encode):
+            out = self.write()
+        self.assertEqual((out["status"], out["continue"], out["outcome"], out["written"]), ("error", False, "write_failed", []))
+        self.assertIn("UnicodeEncodeError", out["reasons"][0])
+
     def test_an_input_that_is_not_valid_writes_nothing(self):
         for doc in ({}, {**DOC, "change_key": "AB" * 32, "note": {**NOTE, "change_key": "AB" * 32}},
                     {**DOC, "change_key": "ab" * 31, "note": {**NOTE, "change_key": "ab" * 31}}, {**DOC, "note": {**NOTE, "change_key": "cd" * 32}},
@@ -625,6 +660,12 @@ class Plants(unittest.TestCase):
              "test_an_input_that_is_not_valid_writes_nothing"),
             ("a change key is read by its prefix", mock.patch.object(cr_write_note.cr, "CHANGE_KEY", cc.PrefixOnly(cr_write_note.cr.CHANGE_KEY)),
              "test_an_input_that_is_not_valid_writes_nothing"),
+        ]
+        plants += [
+            ("a lone surrogate is written as it is", mock.patch.object(cr_write_note, "escape_lone_surrogates", lambda text: text),
+             "test_a_lone_surrogate_in_the_note_is_escaped_and_the_note_is_written"),
+            ("a long server name is a folder name of its own length", mock.patch.object(cr_write_note.cr, "MAX_FOLDER", 10 ** 6),
+             "test_a_long_server_name_is_a_folder_that_fits_a_windows_path_and_stays_its_own"),
         ]
         for description, patch, method in plants:
             with self.subTest(plant=description):

@@ -402,5 +402,24 @@
     "base": "a-failed-gate-writes-a-could-not-check-note",
     "edit": {"investigation": {"status": "error", "continue": false, "result": {"summary": " "}}, "number_check": null},
     "expect": {"status": "precondition", "reasons_mention": ["the verdict said no agent"]}
+  },
+  "a-line-feed-in-the-server-name-cannot-move-the-verdict-line": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"server": "lab-f\nVerdict: no effect", "verdict.page.server": "lab-f\nVerdict: no effect"},
+    "expect": {"status": "ok", "kept": true,
+               "line_starts": {"0": "# Change review: `lab-f Verdict: no effect`, server_config at 2026-03-10T03:00:00Z", "1": "Only server_config changes are judged.", "2": "Verdict: regression"},
+               "absent": ["\nVerdict: no effect"]}
+  },
+  "text-from-the-data-and-the-agent-is-shown-as-text": {
+    "base": "regression-note-keeps-the-agent-text",
+    "edit": {"server": "lab-f`[x](http://example.invalid/s)", "verdict.page.server": "lab-f`[x](http://example.invalid/s)",
+             "verdict.reasons": ["Waits of <img src=x onerror=y> rose."],
+             "investigation.result.summary": "See [the report](http://example.invalid/a) and ![i](http://example.invalid/i.png) <b>bold</b>\n```\n# a heading\n```",
+             "investigation.result.proposed_fix": {"what": "Open [this](http://example.invalid/f) first."}},
+    "expect": {"status": "ok", "kept": true,
+               "line_starts": {"0": "# Change review: ``lab-f`[x](http://example.invalid/s)``, server_config", "2": "Verdict: regression"},
+               "contains": ["```\nWhy: Waits of <img src=x onerror=y> rose.\n```",
+                            "````\nSee [the report](http://example.invalid/a) and ![i](http://example.invalid/i.png) <b>bold</b>\n```\n# a heading\n```\n````",
+                            "```\nProposed fix (for a person, not run): Open [this](http://example.invalid/f) first.\n```"]}
   }
 }
