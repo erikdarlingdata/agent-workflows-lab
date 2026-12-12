@@ -450,7 +450,7 @@ def with_a_set_between_servers_without_a_change(night_dir):
 
 def with_trace_flag(change_time):
     """A trace flag set at `change_time`, beside the set of the change. At the time of the change it cannot be placed, because a trace
-    flag row has no earlier capture. Later than 12 hours 15 minutes before the end of the window it is too recent."""
+    flag row has no earlier capture. Later than 12 hours 15 minutes before the end of the window it is too recent (and more than 12 hours after the change, so the two do not mark each other)."""
     def mutate(night_dir):
         def change(doc):
             doc["lab-f"] = {"server": "lab-f", "hours_back": 48, "effective_start": "2026-03-08T12:00:00.0000000Z",
@@ -606,7 +606,7 @@ CASES = [
     Case("too-recent", mutate=with_change_at("2026-03-10T02:00:00.0000000Z", "2026-03-10T01:00:00.0000000Z")),
     Case("too-old", mutate=with_change_at("2026-03-09T08:00:00.0000000Z", "2026-03-09T07:00:00.0000000Z")),
     Case("cannot-place", mutate=with_trace_flag("2026-03-09T20:00:00.0000000Z")),
-    Case("ready-beside-too-recent", mutate=with_trace_flag("2026-03-10T02:00:00.0000000Z")),
+    Case("ready-beside-too-recent", mutate=with_trace_flag("2026-03-10T09:00:00.0000000Z")),
     Case("current-gate-fails", mutate=with_log_gap("wait_stats", "2026-03-09T22:00:00", "2026-03-10T03:00:00")),
     # The three paths to changes_not_watched that CR2b on #147 names, beside the two above (a failed read and a failed gate): a window
     # that was cut (the candidates answer), a client of Lite that cannot start (the read-changes answer), a missing gate_input.

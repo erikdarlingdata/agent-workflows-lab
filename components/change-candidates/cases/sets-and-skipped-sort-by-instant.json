@@ -1,5 +1,5 @@
 {
-  "description": "Two sets and two skipped rows, at 20:00:00 and 20:00:00.5. The text of the later time sorts before the text of the earlier one ('.5Z' before 'Z'), so a sort on text puts the later one first. Sets and skipped rows are ordered by the instant: the whole second first. The half second is read as 500000 microseconds and written with its fraction, and each skipped row keeps its value_in_use.",
+  "description": "Two sets and two skipped rows, at 20:00:00 and 20:00:00.5. The text of the later time sorts before the text of the earlier one ('.5Z' before 'Z'), so a sort on text puts the later one first. Sets and skipped rows are ordered by the instant: the whole second first. The half second is read as 500000 microseconds and written with its fraction, and each skipped row keeps its value_in_use. The two changes are half a second apart, so each is cannot_place and names the other.",
   "input": {
     "server": "lab-f", "as_of": "2026-03-10T12:00:00Z", "window_hours": 48, "gate": {"status": "ok", "continue": true},
     "answers": {
@@ -16,8 +16,8 @@
   },
   "expect": {"status": "ok", "continue": true, "outcome": "candidates",
     "sets": [
-      {"source": "server_config", "change_time": "2026-03-09T20:00:00Z", "state": "ready", "rows": 1},
-      {"source": "server_config", "change_time": "2026-03-09T20:00:00.500000Z", "state": "ready", "rows": 1}
+      {"source": "server_config", "change_time": "2026-03-09T20:00:00Z", "state": "cannot_place", "rows": 1},
+      {"source": "server_config", "change_time": "2026-03-09T20:00:00.500000Z", "state": "cannot_place", "rows": 1}
     ],
-    "skipped": ["gamma setting", "delta setting"], "skipped_values": [7, 9], "reason_count": 0}
+    "skipped": ["gamma setting", "delta setting"], "skipped_values": [7, 9], "reason_count": 2}
 }

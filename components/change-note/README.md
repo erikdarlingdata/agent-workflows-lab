@@ -34,7 +34,7 @@ A note is read by a person who wants one word and the numbers behind it. Two thi
 
 ## What a note says
 
-The note is Markdown. The lines come in this order. Each rule has a case and a plant.
+The note is Markdown. The lines come in this order. Each rule has a case and a plant. Text that the collected data or the agent wrote never renders as Markdown: the server name is in a code span (one line, so a line feed in a name cannot move the verdict line off the third line), and the reasons of the verdict, the change block (key, times, windows and rows), the metric lines, the names of what was not judged, the agent's text and the proposed fix are each in a fenced block whose fence is longer than any run of backticks inside it. The `.json` data holds the text as it came.
 
 1. **Scope** (CR1), the second line, on every note: only `server_config` changes are judged, until PerformanceMonitor adds `previous_capture_time` to trace flag rows and captures database settings on a schedule.
 2. **The verdict line**, `Verdict: <verdict>`, the third line, from `change-verdict` only. Then `Why:` with the reasons of the verdict. For a restart they say "The server restarted in the window."

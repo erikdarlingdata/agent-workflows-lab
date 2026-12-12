@@ -71,6 +71,26 @@ def shown(value):
     return text if len(text) <= 60 else text[:57] + "..."
 
 
+def code(text):
+    """The text on one line in a code span whose fence is longer than any run of backticks inside it, so that a name or a value from
+    the collected data shows as text and never renders as a link, an image or HTML. A span cannot hold a line break: every run of white
+    space, a line feed included, becomes one space first, so the text cannot move a line of the note. The same rule as the code() of
+    the morning report, which a step of this folder does not import."""
+    one = " ".join(str(text).split()) or "(empty)"
+    longest = max((len(run) for run in re.findall(r"`+", one)), default=0)
+    fence = "`" * (longest + 1)
+    pad = " " if one.startswith("`") or one.endswith("`") else ""
+    return f"{fence}{pad}{one}{pad}{fence}"
+
+
+def fenced(lines):
+    """The lines in a fenced block that is longer than any run of backticks inside them, so that text from the collected data or the agent
+    is shown as text. The same rule as the fenced() of the morning report."""
+    longest = max((len(run) for line in lines for run in re.findall(r"`+", line)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return [fence, *lines, fence]
+
+
 def is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -347,7 +367,7 @@ def listed_lines(verdict):
 
 
 def fix_lines(fix):
-    return ["Proposed fix (for a person, not run): " + fix] if fix else []
+    return fenced(["Proposed fix (for a person, not run): " + fix]) if fix else []
 
 
 def gate_lines(gates):
@@ -357,7 +377,8 @@ def gate_lines(gates):
 
 
 def not_judged_lines(verdict):
-    return [CPU_NOT_JUDGED] + [f"Not judged: {name}." for name in verdict["listed"]["not_judged"]]
+    names = [f"Not judged: {name}." for name in verdict["listed"]["not_judged"]]
+    return [CPU_NOT_JUDGED] + (fenced(names) if names else [])
 
 
 def restart_lines(change, verdict):
@@ -397,17 +418,20 @@ def explanation(agent, verdict):
 
 
 def build(server, as_of, change, gates, verdict, agent):
+    """The note as text. Whatever the collected data or the agent wrote (the server name, the names of waits, the rows, the summary and the
+    fix) is in a code span or a fenced block, and a name that reaches the heading cannot add a line before the verdict line."""
     text, fix = explanation(agent, verdict)
-    lines = [f"# Change review: {server}, {change['source']} at {change['change_time']}", scope_line(), verdict_line(verdict, agent), ""]
-    lines.append("Why: " + " ".join(verdict["reasons"]))
+    lines = [f"# Change review: {code(server)}, {change['source']} at {change['change_time']}", scope_line(), verdict_line(verdict, agent), ""]
+    lines += fenced(["Why: " + " ".join(verdict["reasons"])])
     captures = previous_captures(change)
-    lines += ["", "## Change", f"Key: {change['change_key']}", f"Run time: {as_of}", f"Changed at (T): {change['change_time']}",
-              "Previous capture (P): " + (", ".join(captures) if captures else "none, so the change cannot be placed.")]
-    lines += [f"Window {name}: {change['windows'][name]['start']} to {change['windows'][name]['end']}" for name in WINDOW_NAMES if isinstance(change["windows"].get(name), dict)]
-    lines += [f"Row: {json.dumps(row, sort_keys=True)}" for row in change["rows"]]
-    lines += ["", "## Metrics"] + ([metric_line(one) for one in verdict["per_metric"]] or ["No metric was read."]) + listed_lines(verdict)
+    details = [f"Key: {change['change_key']}", f"Run time: {as_of}", f"Changed at (T): {change['change_time']}",
+               "Previous capture (P): " + (", ".join(captures) if captures else "none, so the change cannot be placed.")]
+    details += [f"Window {name}: {change['windows'][name]['start']} to {change['windows'][name]['end']}" for name in WINDOW_NAMES if isinstance(change["windows"].get(name), dict)]
+    details += [f"Row: {json.dumps(row, sort_keys=True)}" for row in change["rows"]]
+    lines += ["", "## Change"] + fenced(details)
+    lines += ["", "## Metrics"] + fenced(([metric_line(one) for one in verdict["per_metric"]] or ["No metric was read."]) + listed_lines(verdict))
     lines += ["", "## Gates and what was not judged"] + gate_lines(gates) + not_judged_lines(verdict) + restart_lines(change, verdict)
-    lines += ["", "## Explanation"] + text + fix_lines(fix)
+    lines += ["", "## Explanation"] + (fenced(text) if explanation_kept(agent) else text) + fix_lines(fix)
     note = {"server": server, "as_of": as_of, "change_key": change["change_key"], "source": change["source"], "change_time": change["change_time"],
             "previous_capture_times": captures, "windows": change["windows"], "rows": change["rows"], "verdict": verdict["verdict"], "rule": verdict["rule"],
             "reasons": verdict["reasons"], "per_metric": verdict["per_metric"], "restart": verdict["restart"], "gates": gates,
