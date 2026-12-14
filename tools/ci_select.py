@@ -195,7 +195,7 @@ NOT_SHARDED = {
 
 # Files that need more than a server. They print a SKIP line and the reason, and are not an error.
 SKIPPED = {
-    "engines/langgraph/tests/test_live.py": "needs the course harness dbo.CompareQueryVariants on a copy of StackOverflow2013, "
+    "engines/langgraph/tests/test_live.py": "needs sp_CompareQueryVariants of DarlingData in master and a copy of StackOverflow2013, "
                                             "a signing key for the test approver and a runner config",
 }
 

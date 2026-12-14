@@ -8,7 +8,7 @@ Three kinds of test:
 2. Planted defects, one at a time. Each one removes or breaks one rule of fix_test.py. The
    test fails if a planted defect passes every offline check, because checks that pass a
    broken step prove nothing.
-3. Live, on a copy that holds dbo.CompareQueryVariants and the login fix_test (see README.md,
+3. Live, on a copy and an instance that hold sp_CompareQueryVariants (in master) and the login fix_test (see README.md,
    "Live cases"). They are skipped, with a message, when they are not switched on. The live
    settings file is `~/.step-runner/fix-test-live.json` or the file that FIX_TEST_SETTINGS
    names, and it has the keys of the settings file of the step, with the harness hash that
@@ -65,6 +65,8 @@ REAL_OPENSSL = shutil_which("openssl")
 S = "\x1f"
 PASSWORD = "Pw-for-tests-1"
 HARNESS_HASH = "ab" * 32
+HASH_ADVICE = ("Run install.sql again, check HARNESS_REFUSALS, COLUMNS and the harness temp table names of query-variants against the new text, "
+               "and then set harness_sha256")
 STATUSES = set()  # every status any offline case saw: never empty
 # The end of every error whose claim stays (#63, N2).
 LOGIN_TIMEOUT_LINE = "Sqlcmd: Error: Microsoft ODBC Driver 17 for SQL Server : Login timeout expired."
@@ -74,6 +76,12 @@ GO_CANNOT = "mssql: login error: Cannot open database \"x\" requested by the log
 REFUSED_REASON = ("the login could not sign in to the copy. The sqlcmd must read the password from SQLCMDPASSWORD, "
                   "which the sqlcmd of the ODBC tools does and the Go sqlcmd does not")
 RETRY = "The claim stays, so a retry needs a new run_key and a new approval."
+TEMP_SYNONYM_REASON = ("the database has a synonym whose base object is a temp table, which a variant could read from the session of the harness "
+                       "(the temp tables of the harness hold the rows of the original)")
+OTHER_DENY_REASON = ("the database has a DENY for the login, for public or for a role of the login other than the database-level DENY EXECUTE of the login, "
+                     "which can hide a synonym or another object from the checks of this step")
+ODD_TEMP_NAME_REASON = ("action.payload.variants[2] variant_sql has a # name with a character outside ASCII, which the copy's collation can read as a letter of a temp "
+                        "table of the harness (#cqv_), so a variant must not hold one")
 
 
 def original_hex_texts():
@@ -112,7 +120,8 @@ GOOD_CHECKS = {
     "schemas_with_changing_rights": "0", "impersonable_principals": "0", "other_databases": "0", "linked_servers": "0",
     "instance_settings_on": "0", "instance_settings_on_names": "NULL", "is_trustworthy": "0", "is_db_chaining": "0",
     "harness_exists": "1", "harness_executable": "1", "harness_definition_visible": "1", "harness_sha256": HARNESS_HASH.upper(),
-    "harness_unchanged": "1", "harness_executes_as": "0", "harness_signatures": "0"}
+    "harness_unchanged": "1", "harness_executes_as": "0", "harness_signatures": "0", "local_object_absent": "1", "deny_execute_in_copy": "1",
+    "master_changing_rights": "0", "no_temp_synonym": "1", "no_other_deny": "1"}
 
 
 def check_row(**changes):
@@ -122,13 +131,27 @@ def check_row(**changes):
     return S.join(values.values()) + "\r\n"
 
 
-def harness_row(vid, name, match, rows="5", missing="0", extra="0", error="NULL"):
-    cells = [str(vid), name, match, rows, missing, extra, "2", "2", "1", "1", ".50", error]
+def harness_row(vid, name, match, rows="5", missing="0", extra="0", error="NULL", types="yes", control="yes", counts="0", differences="NULL", order="not checked"):
+    """One row of the 21 columns of sp_CompareQueryVariants, in its order (the cpu and duration cells are decimals, as sqlcmd prints them).
+    order_matches is `not checked` for every variant, as the procedure gives it with @check_order 0."""
+    cells = [str(vid), name, match, types, differences, control, rows, missing, extra, counts, order, "2.00", "2", "2.00", "2", "1.00", ".000", "1.00", "1", ".50", error]
     if match == "original":
-        cells[4:6] = ["NULL", "NULL"]
+        cells[3] = "original"
+        cells[7:10] = ["NULL", "NULL", "NULL"]
+        cells[10] = "original"
     if match == "error":
-        cells[3:11] = ["NULL"] * 8
+        cells[3] = "not checked"
+        cells[6:20] = ["NULL"] * 14
+        cells[10] = "not checked"
     return S.join(cells) + "\r\n"
+
+
+def harness_row_set(row, **cells):
+    """The row of harness_row with the cells named by column changed, for a value that the harness does not give."""
+    parts = row.rstrip("\r\n").split(S)
+    for name, value in cells.items():
+        parts[fix_test.COLUMNS.index(name)] = value
+    return S.join(parts) + "\r\n"
 
 
 GOOD_RUN = (harness_row(1, "original", "original") + harness_row(2, "rewrite caf?? 'quoted'", "yes")
@@ -394,7 +417,7 @@ def problems_ok_run_and_batch():
                 problems.append(f"the gate before the INSERT does not stop on {column}")
         if "RETURN;" not in gate:
             problems.append("the gate does not return before the INSERT")
-        before_run, _, after_run = tail.partition("EXECUTE dbo.CompareQueryVariants")
+        before_run, _, after_run = tail.partition("EXECUTE dbo.sp_CompareQueryVariants")
         if "FROM #variants AS v" not in before_run or "FROM #variants AS v" not in after_run or "FIXTEST_TAMPER" not in after_run:
             problems.append("the batch does not hash #variants before the harness and compare it after")
         for text in ("0x" + fix_test.hex_of("CopyDb"), "0x" + fix_test.hex_of("prod"), "0x" + HARNESS_HASH.upper()):
@@ -463,12 +486,50 @@ def problems_row_counts():
          False, [], ["variant 2 has results_match yes but missing_rows None and extra_rows 0, so it is not counted as matching"]),
         ("a yes row with a NULL extra_rows", harness_row(1, "original", "original") + harness_row(2, "a", "yes", extra="NULL") + harness_row(3, "b", "NO"),
          False, [], ["variant 2 has results_match yes but missing_rows 0 and extra_rows None, so it is not counted as matching"]),
+        # #384 D5: a variant is matching only with results_match yes, types_match yes, control_caught yes, no missing, extra or recounted row and the
+        # original's row count. A types differ row and an untrusted row are reasons and are never matching.
+        ("a yes row with types_match not checked", harness_row(1, "original", "original") + harness_row(2, "a", "yes", types="not checked") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match yes but types_match not checked, so it is not counted as matching"]),
+        ("a yes row with types_match NO", harness_row(1, "original", "original") + harness_row(2, "a", "yes", types="NO") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match yes but types_match NO, so it is not counted as matching"]),
+        ("a yes row with control_caught could not run", harness_row(1, "original", "original") + harness_row(2, "a", "yes", control="could not run") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match yes but control_caught could not run, so it is not counted as matching"]),
+        ("a yes row with control_caught NO", harness_row(1, "original", "original") + harness_row(2, "a", "yes", control="NO") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match yes but control_caught NO, so it is not counted as matching"]),
+        ("a yes row with counts_differ 2", harness_row(1, "original", "original") + harness_row(2, "a", "yes", counts="2") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match yes but counts_differ 2, so it is not counted as matching"]),
+        ("a types differ row beside a matching row", harness_row(1, "original", "original") + harness_row(2, "a", "yes")
+         + harness_row(3, "b", "types differ", types="NO", differences="b is bigint, the original is int"),
+         True, [2], ["variant 3 has results_match types differ (b is bigint, the original is int), so it is not counted as matching"]),
+        ("a types differ row alone", harness_row(1, "original", "original") + harness_row(2, "a", "types differ", types="NO", differences="a is bigint, the original is int")
+         + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match types differ (a is bigint, the original is int), so it is not counted as matching"]),
+        # #384 round 2, F1: the procedure returns order_matches whatever @check_order is, and gives results_match `order differs` for the same rows in
+        # another order. The step does not pass @check_order, and such a row is never matching.
+        ("an order differs row beside a matching row", harness_row(1, "original", "original") + harness_row(2, "a", "yes")
+         + harness_row(3, "b", "order differs", order="NO"),
+         True, [2], ["variant 3 has results_match order differs: its rows are the original's in another order, so it is not counted as matching"]),
+        ("an order differs row alone", harness_row(1, "original", "original") + harness_row(2, "a", "order differs", order="NO") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match order differs: its rows are the original's in another order, so it is not counted as matching"]),
+        ("a yes row with order_matches yes", harness_row(1, "original", "original") + harness_row(2, "a", "yes", order="yes") + harness_row(3, "b", "NO"),
+         True, [2], []),
+        ("an untrusted row beside a matching row", harness_row(1, "original", "original") + harness_row(2, "a", "yes") + harness_row(3, "b", "untrusted", control="NO"),
+         True, [2], ["variant 3 has results_match untrusted: the check on the comparison failed, so it is not counted as matching"]),
+        ("an untrusted row alone", harness_row(1, "original", "original") + harness_row(2, "a", "untrusted", control="NO") + harness_row(3, "b", "NO"),
+         False, [], ["variant 2 has results_match untrusted: the check on the comparison failed, so it is not counted as matching"]),
+        ("an original with no rows and a types differ row", harness_row(1, "original", "original", rows="0")
+         + harness_row(2, "a", "types differ", types="NO", differences="a is bigint, the original is int", rows="0") + harness_row(3, "b", "NO", rows="0"),
+         False, [], ["the original returned no rows, so no variant can be shown to match it",
+                     "variant 2 has results_match types differ (a is bigint, the original is int), so it is not counted as matching"]),
+        ("an original that holds only NULL, which the check cannot test", harness_row(1, "original", "original", rows="1", control="could not run")
+         + harness_row(2, "a", "yes", rows="1", control="could not run") + harness_row(3, "b", "NO", rows="1", control="could not run"),
+         False, [], ["variant 2 has results_match yes but control_caught could not run, so it is not counted as matching"]),
     ]
     for name, stdout, cont, matching, reasons in cases:
         fake, out, doc = run_with(ok_scenario(stdout))
         try:
-            if (out["status"], out["continue"], out["matching"], out["reasons"]) != ("ok", cont, matching, reasons):
-                problems.append(f"{name}: gave {out['status']} {out['continue']} {out['matching']} {out['reasons']}")
+            if (out["status"], out["continue"], out.get("matching"), out["reasons"]) != ("ok", cont, matching, reasons):
+                problems.append(f"{name}: gave {out['status']} {out['continue']} {out.get('matching')} {out['reasons']}")
             if fake.claim_files() != [fake.claim_name()]:
                 problems.append(f"{name}: the claim was not kept")
         finally:
@@ -601,15 +662,30 @@ RIGHTS_CASES = [
     ("trustworthy", {"is_trustworthy": "1"}, ["the copy has TRUSTWORTHY on (the value is 1)"]),
     ("db chaining", {"is_db_chaining": "1"}, ["the copy has DB_CHAINING on (the value is 1)"]),
     ("harness missing", {"harness_exists": "0", "harness_executable": "NULL", "harness_definition_visible": "NULL", "harness_sha256": "NULL",
-                         "harness_unchanged": "0"}, ["dbo.CompareQueryVariants is not in the database"]),
-    ("harness not executable", {"harness_executable": "0"}, ["the login cannot execute dbo.CompareQueryVariants"]),
+                         "harness_unchanged": "0"}, ["master.dbo.sp_CompareQueryVariants is not in the database"]),
+    ("harness not executable", {"harness_executable": "0"}, ["the login cannot execute master.dbo.sp_CompareQueryVariants"]),
     ("harness not visible", {"harness_definition_visible": "0", "harness_sha256": "NULL", "harness_unchanged": "0"},
-     ["the login cannot view the definition of dbo.CompareQueryVariants, so the step cannot check it",
-      "dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is NULL, and settings.harness_sha256 is " + HARNESS_HASH.upper()]),
+     ["the login cannot view the definition of master.dbo.sp_CompareQueryVariants, so the step cannot check it",
+      "master.dbo.sp_CompareQueryVariants is not the harness that was installed: its SHA-256 is NULL, and settings.harness_sha256 is " + HARNESS_HASH.upper() + ". " + HASH_ADVICE]),
     ("harness changed", {"harness_unchanged": "0", "harness_sha256": "CD" * 32},
-     ["dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is " + "CD" * 32 + ", and settings.harness_sha256 is " + HARNESS_HASH.upper()]),
-    ("harness EXECUTE AS", {"harness_executes_as": "1"}, ["dbo.CompareQueryVariants runs with EXECUTE AS, so its variants would not run as this login"]),
-    ("harness signed", {"harness_signatures": "1"}, ["dbo.CompareQueryVariants is signed, so its variants could run with the rights of the signature"]),
+     ["master.dbo.sp_CompareQueryVariants is not the harness that was installed: its SHA-256 is " + "CD" * 32 + ", and settings.harness_sha256 is " + HARNESS_HASH.upper() + ". " + HASH_ADVICE]),
+    ("harness EXECUTE AS", {"harness_executes_as": "1"}, ["master.dbo.sp_CompareQueryVariants runs with EXECUTE AS, so its variants would not run as this login"]),
+    ("harness signed", {"harness_signatures": "1"}, ["master.dbo.sp_CompareQueryVariants is signed, so its variants could run with the rights of the signature"]),
+    ("local object", {"local_object_absent": "0"},
+     ["the database has an object named dbo.sp_CompareQueryVariants, which the call would find before the procedure of master"]),
+    ("no DENY in the copy", {"deny_execute_in_copy": "0"},
+     ["the login has no database-level DENY EXECUTE in the database, so a local object named dbo.sp_CompareQueryVariants that it may execute "
+      "would run in place of the procedure of master"]),
+    ("changing rights in master", {"master_changing_rights": "2"},
+     ["the login holds 2 rights in master that change something (ALTER, CONTROL or TAKE OWNERSHIP on master.dbo.sp_CompareQueryVariants, "
+      "or ALTER, INSERT, UPDATE, DELETE or CONTROL on master)"]),
+    ("no answer for the rights in master", {"master_changing_rights": "NULL"},
+     ["the login holds NULL rights in master that change something (ALTER, CONTROL or TAKE OWNERSHIP on master.dbo.sp_CompareQueryVariants, "
+      "or ALTER, INSERT, UPDATE, DELETE or CONTROL on master)"]),
+    ("temp synonym", {"no_temp_synonym": "0"}, [TEMP_SYNONYM_REASON]),
+    ("no answer for the temp synonym", {"no_temp_synonym": "NULL"}, [TEMP_SYNONYM_REASON]),
+    ("other DENY", {"no_other_deny": "0"}, [OTHER_DENY_REASON]),
+    ("no answer for the other DENY", {"no_other_deny": "NULL"}, [OTHER_DENY_REASON]),
     ("no answer", {"is_db_owner": "NULL"}, ["the login is a member of db_owner (IS_MEMBER gave NULL)"]),
     ("no answer to a count", {"linked_servers": "NULL"}, ["the instance has NULL linked servers"]),
     ("several", {"database_name": "Prod", "database_is_copy": "0", "marker_present": "0", "marker_matches": "0", "is_db_datawriter": "1",
@@ -709,14 +785,29 @@ def problems_parse():
     problems = Problems()
     cases = [
         ("a short row", harness_row(1, "original", "original") + S.join(["2", "x", "yes", "5"]) + "\r\n" + harness_row(3, "r", "NO"),
-         ["the harness output could not be read: row 2 has 4 values, not 12"]),
+         ["the harness output could not be read: row 2 has 4 values, not 21"]),
         ("no rows", "", ["the harness output could not be read: the harness returned no rows"]),
+        ("an order_matches the harness does not give", harness_row(1, "original", "original") + harness_row(2, "a", "yes", order="maybe") + harness_row(3, "b", "NO"),
+         ["the harness output could not be read: row 2 has a order_matches that the harness does not give"]),
         ("a result the harness does not give", harness_row(1, "original", "original") + harness_row(2, "a", "maybe") + harness_row(3, "b", "NO"),
          ["the harness output could not be read: row 2 has a results_match that the harness does not give"]),
         ("a missing variant", harness_row(1, "original", "original") + harness_row(2, "a", "yes"),
          ["the harness output could not be read: the harness returned rows for other variants than the ones it was given"]),
         ("a text count", harness_row(1, "original", "original") + harness_row(2, "a", "yes", rows="five") + harness_row(3, "b", "NO"),
          ["the harness output could not be read: row 2 has a result_rows that is not a whole number"]),
+        # #384 D6: the cpu and duration columns are decimals, the four counts are whole numbers, and each of the three sets takes only the values of the procedure
+        ("a cpu column that is text", harness_row(1, "original", "original") + harness_row_set(harness_row(2, "a", "yes"), cpu_ms_avg="fast") + harness_row(3, "b", "NO"),
+         ["the harness output could not be read: row 2 has a cpu_ms_avg that is not a number"]),
+        ("a duration_vs_original that is text", harness_row(1, "original", "original") + harness_row_set(harness_row(2, "a", "yes"), duration_vs_original="x.5")
+         + harness_row(3, "b", "NO"), ["the harness output could not be read: row 2 has a duration_vs_original that is not a number"]),
+        ("a decimal in missing_rows", harness_row(1, "original", "original") + harness_row_set(harness_row(2, "a", "yes"), missing_rows="1.5") + harness_row(3, "b", "NO"),
+         ["the harness output could not be read: row 2 has a missing_rows that is not a whole number"]),
+        ("a decimal in counts_differ", harness_row(1, "original", "original") + harness_row_set(harness_row(2, "a", "yes"), counts_differ=".50") + harness_row(3, "b", "NO"),
+         ["the harness output could not be read: row 2 has a counts_differ that is not a whole number"]),
+        ("a types_match the harness does not give", harness_row(1, "original", "original") + harness_row(2, "a", "yes", types="maybe") + harness_row(3, "b", "NO"),
+         ["the harness output could not be read: row 2 has a types_match that the harness does not give"]),
+        ("a control_caught the harness does not give", harness_row(1, "original", "original") + harness_row(2, "a", "yes", control="maybe") + harness_row(3, "b", "NO"),
+         ["the harness output could not be read: row 2 has a control_caught that the harness does not give"]),
         ("no original", harness_row(1, "x", "yes") + harness_row(2, "a", "yes") + harness_row(3, "b", "NO"),
          ["the harness output could not be read: the harness did not mark the lowest variant_id as the original"]),
         # #104 finding 5, plant 10: a variant_id that comes twice, for example from a second result set, is not the set of variants given
@@ -748,7 +839,7 @@ def problems_harness_errors():
         fake.close()
     fake, out, doc = run_with(ok_scenario(refusal))
     try:
-        want = ["dbo.CompareQueryVariants refused its input: @runs has to be between 1 and 20."]
+        want = ["master.dbo.sp_CompareQueryVariants refused its input: @runs has to be between 1 and 20."]
         if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.claim_files():
             problems.append(f"a harness refusal gave {out['status']} {out['reasons']} and left {fake.claim_files()}")
     finally:
@@ -760,6 +851,45 @@ def problems_harness_errors():
             problems.append(f"an error 4321 at severity 11 gave {out['status']} {out['reasons']} and left {fake.claim_files()}")
     finally:
         fake.close()
+    # D7: the failing original is 50000 and 11 too. Only the fixed texts of the procedure's refusals are refusals; any other text is the original failing.
+    shape = "Couldn't work out the result shape of the original: Invalid column name 'Nope'. Pass the columns in @result_columns instead."
+    fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}50000{S}11{S}{shape}\r\n"))
+    try:
+        want = [f"the original variant failed (error 50000, severity 11): {shape} {RETRY}"]
+        if (out["status"], out["continue"], out["reasons"]) != ("error", False, want) or len(fake.claim_files()) != 1:
+            problems.append(f"d7 a failing original (50000, 11, the text of its shape) gave {out['status']} {out['reasons']} and left {fake.claim_files()}")
+    finally:
+        fake.close()
+    for refusal_text in fix_test.HARNESS_REFUSALS:
+        fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}50000{S}11{S}{refusal_text}\r\n"))
+        try:
+            want = [f"master.dbo.sp_CompareQueryVariants refused its input: {refusal_text}"]
+            if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.claim_files():
+                problems.append(f"d7 the refusal '{refusal_text[:30]}' gave {out['status']} {out['reasons']} and left {fake.claim_files()}")
+        finally:
+            fake.close()
+    # #384 round 2, F2: the two refusals for @result_columns. The second has the name of a column in its text and is matched whole.
+    capture = ("Couldn't build the capture tables from the result columns. Check @result_columns: it has to be a column list for a table definition, "
+               "e.g. N'user_id integer NULL, display_name nvarchar(40) NULL'.")
+    not_null = "Column user_id in @result_columns is NOT NULL. Every column has to allow NULL, because the check on the comparison sets a value to NULL."
+    for label, refusal_text in (("the capture tables", capture), ("a NOT NULL column", not_null)):
+        fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}50000{S}11{S}{refusal_text}\r\n"))
+        try:
+            want = [f"master.dbo.sp_CompareQueryVariants refused its input: {refusal_text}"]
+            if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.claim_files():
+                problems.append(f"f2 the refusal of {label} gave {out['status']} {out['reasons']} and left {fake.claim_files()}")
+        finally:
+            fake.close()
+    for label, other in (("a text that goes on after the NOT NULL refusal", not_null + " And more."),
+                         ("a text that starts before the NOT NULL refusal", "The original says: " + not_null),
+                         ("a NOT NULL refusal with no column name", "Column in @result_columns is NOT NULL. Every column has to allow NULL, because the check on the comparison sets a value to NULL.")):
+        fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}50000{S}11{S}{other}\r\n"))
+        try:
+            want = [f"the original variant failed (error 50000, severity 11): {other} {RETRY}"]
+            if (out["status"], out["continue"], out["reasons"]) != ("error", False, want) or len(fake.claim_files()) != 1:
+                problems.append(f"f2 {label} gave {out['status']} {out['reasons']} and left {fake.claim_files()}")
+        finally:
+            fake.close()
     fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}50000{S}16{S}Some THROW of the original.\r\n"))
     try:
         want = [f"the original variant failed (error 50000, severity 16): Some THROW of the original. {RETRY}"]
@@ -774,6 +904,65 @@ def problems_harness_errors():
             problems.append(f"a failing original gave {out['status']} {out['reasons']}")
     finally:
         fake.close()
+    # #384 review, Low 2: the 229 of the call itself (the DENY stopped a local object of the name, which fix_test cannot see: no VIEW DEFINITION) is a
+    # precondition with the reason of local_object_absent and no claim; a 229 on another object is the original failing.
+    denied = "The EXECUTE permission was denied on the object 'sp_CompareQueryVariants', database 'CopyDb', schema 'dbo'."
+    fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}229{S}14{S}{denied}\r\n"))
+    try:
+        want = ["the database has an object named dbo.sp_CompareQueryVariants, which the call would find before the procedure of master"]
+        if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.claim_files():
+            problems.append(f"a 229 on the call gave {out['status']} {out['reasons']} and left {fake.claim_files()}")
+    finally:
+        fake.close()
+    other = "The SELECT permission was denied on the object 'Posts', database 'CopyDb', schema 'dbo'."
+    fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}229{S}14{S}{other}\r\n"))
+    try:
+        want = [f"the original variant failed (error 229, severity 14): {other} {RETRY}"]
+        if (out["status"], out["continue"], out["reasons"]) != ("error", False, want) or len(fake.claim_files()) != 1:
+            problems.append(f"a 229 on another object gave {out['status']} {out['reasons']} and left {fake.claim_files()}")
+    finally:
+        fake.close()
+    # #384 review, High 1: a variant that names a temp table of the procedure is refused before any call, in any case
+    for label, text in (("a read", "SELECT o.c1, o.c2 FROM #cqv_original_results AS o;"), ("upper case", "SELECT 1 FROM [#CQV_Variant_Results];"),
+                        ("a write", "INSERT #Cqv_Timings DEFAULT VALUES;")):
+        action = make_action()
+        action["payload"]["variants"][1]["variant_sql"] = text
+        fake = FakeSqlcmd([{}])
+        try:
+            out = fake.run(fake.document(action))
+            STATUSES.add(out["status"])
+            want = ["action.payload.variants[2] variant_sql names a temp table of the harness (#cqv_), which a variant must not read or write"]
+            if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.calls() or fake.claim_files():
+                problems.append(f"{label} of a temp table of the harness gave {out['status']} {out['reasons']} after {len(fake.calls())} calls")
+        finally:
+            fake.close()
+    # #384 round 2, finding 6: a # name that holds a character outside ASCII is refused before any call, with a reason of its own. The default collation of
+    # the copy reads a fullwidth c (U+FF43) as c, and a combining mark after #cqv can be dropped by an accent-insensitive one, so no fold is made.
+    for label, text in (("a fullwidth c", "SELECT o.c1, o.c2 FROM #\uff43qv_original_results AS o;"),
+                        ("a combining mark after #cqv", "SELECT o.c1, o.c2 FROM #cqv\u0301_original_results AS o;"),
+                        ("a bracketed name", "SELECT 1 FROM [#\uff43qv_variant_results];"),
+                        ("a letter with a mark in another name", "SELECT 1 FROM #t\u00e9mp AS t;")):
+        action = make_action()
+        action["payload"]["variants"][1]["variant_sql"] = text
+        fake = FakeSqlcmd([{}])
+        try:
+            out = fake.run(fake.document(action))
+            STATUSES.add(out["status"])
+            if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, [ODD_TEMP_NAME_REASON]) or fake.calls() or fake.claim_files():
+                problems.append(f"{label} in a # name gave {out['status']} {out['reasons']} after {len(fake.calls())} calls")
+        finally:
+            fake.close()
+    for label, text in (("an ASCII name", "SELECT t.a FROM #tmp_1 AS t;"), ("a character outside ASCII that is not in a name", "SELECT N'\u00e9' AS x FROM #t1 AS t;"),
+                        ("a name with a space before a character outside ASCII", "SELECT 1 FROM #t1 AS t -- \u00e9\n;"), ("a ## name", "SELECT 1 FROM ##g1 AS g;")):
+        action = make_action()
+        action["payload"]["variants"][1]["variant_sql"] = text
+        fake = FakeSqlcmd([{}])
+        try:
+            reasons = fix_test.check_input(fake.document(action))[0]
+            if ODD_TEMP_NAME_REASON in reasons or fix_test.names_odd_temp_table(text):
+                problems.append(f"{label} is refused as a # name with a character outside ASCII: {reasons}")
+        finally:
+            fake.close()
     return problems
 
 
@@ -967,7 +1156,7 @@ def problems_statuses():
         ("exit 0 and no output", [{"stdout": ""}],
          "error", ["the batch returned no check row, so the variants may have run"], None, True),
         ("exit 0 and a short check row", [{"stdout": "a" + S + "b\n"}],
-         "error", ["the check row has 2 values, not 31, so the variants may have run"], None, True),
+         "error", ["the check row has 2 values, not 36, so the variants may have run"], None, True),
         ("sqlcmd missing", [{}], "precondition", ["sqlcmd was not found"], {"sqlcmd": "no-such-sqlcmd-here"}, False),
         ("password file missing", [{}], "precondition", ["the password file could not be read"], {"password_file": os.path.join(tempfile.gettempdir(), "no-such-fix-test-password")}, False),
     ]
@@ -1642,9 +1831,23 @@ CHECK_FRAGMENTS = {
     "objects_with_changing_rights_names": ["FROM #fix_test_objects AS m"],
     "schemas_with_changing_rights": [f"HAS_PERMS_BY_NAME(QUOTENAME(s.name), N'SCHEMA', N'{right}') = 1"
                                      for right in ("EXECUTE", "INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL", "TAKE OWNERSHIP")],
-    "harness_unchanged": ["HASHBYTES('SHA2_256', OBJECT_DEFINITION(OBJECT_ID(N'dbo.CompareQueryVariants'))) = 0x"],
-    "harness_executes_as": ["sm.execute_as_principal_id IS NOT NULL"],
-    "harness_signatures": ["cp.class = 1"],
+    "harness_exists": ["OBJECT_ID(N'master.dbo.sp_CompareQueryVariants', N'P')"],
+    "harness_executable": ["HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'EXECUTE')"],
+    "harness_definition_visible": ["HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'VIEW DEFINITION')"],
+    "harness_sha256": ["FROM master.sys.sql_modules AS sm", "HASHBYTES('SHA2_256', sm.definition)", "OBJECT_ID(N'master.dbo.sp_CompareQueryVariants')"],
+    "harness_unchanged": ["FROM master.sys.sql_modules AS sm", "HASHBYTES('SHA2_256', sm.definition) = 0x", "OBJECT_ID(N'master.dbo.sp_CompareQueryVariants')"],
+    "harness_executes_as": ["FROM master.sys.sql_modules AS sm", "sm.execute_as_principal_id IS NOT NULL"],
+    "harness_signatures": ["FROM master.sys.crypt_properties AS cp", "cp.class = 1", "cp.major_id = OBJECT_ID(N'master.dbo.sp_CompareQueryVariants')"],
+    "local_object_absent": ["OBJECT_ID(N'dbo.sp_CompareQueryVariants') IS NULL"],
+    "deny_execute_in_copy": ["FROM sys.database_permissions AS dp", "dp.class = 0", "dp.permission_name = N'EXECUTE'", "dp.state = 'D'",
+                             "dp.grantee_principal_id = DATABASE_PRINCIPAL_ID()"],
+    "master_changing_rights": ([f"ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'{right}'), 1)"
+                                for right in ("ALTER", "CONTROL", "TAKE OWNERSHIP")]
+                               + [f"ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'{right}'), 1)" for right in ("ALTER", "INSERT", "UPDATE", "DELETE", "CONTROL")]),
+    "no_temp_synonym": ["FROM sys.synonyms AS s", "PARSENAME(s.base_object_name, 1) LIKE N'#%'", "THEN 0\n        ELSE 1"],
+    "no_other_deny": ["FROM sys.database_permissions AS dp", "dp.state = 'D'", "dp.class = 0", "dp.permission_name = N'EXECUTE'",
+                      "dp.grantee_principal_id = DATABASE_PRINCIPAL_ID()", "dp.grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public')",
+                      "USER_NAME(dp.grantee_principal_id) IS NULL", "IS_MEMBER(USER_NAME(dp.grantee_principal_id)) = 1", "THEN 0\n        ELSE 1"],
 }
 OBJECT_FRAGMENTS = ([f"HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'{right}') = 1" for right in ("EXECUTE", "INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL", "TAKE OWNERSHIP")]
                     + ["HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'UPDATE', c.name, N'COLUMN') = 1", "FROM sys.columns AS c", "o.parent_object_id = 0"])
@@ -1699,7 +1902,7 @@ def problems_gate_text():
         problems.append("the gate is not between the check row and the variants table")
     declare = f"DECLARE\n    @variants_hash varbinary(32) = {fix_test.VARIANTS_HASH};"
     compare = f"IF ISNULL({fix_test.VARIANTS_HASH}, 0x) <> ISNULL(@variants_hash, 0x)"
-    harness = batch.find("EXECUTE dbo.CompareQueryVariants")
+    harness = batch.find("EXECUTE dbo.sp_CompareQueryVariants")
     if not 0 <= batch.find(declare) < harness < batch.find(compare):
         problems.append("the hash of #variants is not kept before the harness and compared with the hash after it")
     if batch.count("FIXTEST_TAMPER") != 2:
@@ -1712,20 +1915,23 @@ def squeezed(text):
 
 
 def problems_object_text():
-    """e1 and e2 of field-2's second review of #42 (#63 L4, plants C3 to C8). The T-SQL runs only in the live cases, so these read what the
-    batch holds about the objects with a changing right: which test leaves the harness out, how the column test is tied to its object, and
-    that the count and the names read every row of the temp table."""
+    """e1 and e2 of field-2's second review of #42 (#63 L4, plants C3 to C8), and #384 (D3). The T-SQL runs only in the live cases, so these read what
+    the batch holds about the objects with a changing right: the copy holds no procedure of the harness (it is in master), so no test leaves an
+    object out and the EXECUTE test is the first right of the list, how the column test is tied to its object, and that the count and the names read
+    every row of the temp table."""
     problems = Problems()
     batch = run_batch_of_ok_run()
     objects = batch.partition("INTO #fix_test_checks")[0]
-    leaves_out_harness = "o.object_id <> ISNULL(OBJECT_ID(N'dbo.CompareQueryVariants'), 0)"
-    execute_test = f"(\n        {leaves_out_harness}\n        AND HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'EXECUTE') = 1\n    )"
+    region = objects.partition("INTO #fix_test_objects")[2].partition(");\n\nSELECT\n")[0]
+    execute_test = "AND\n(\n    HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'EXECUTE') = 1\n        OR HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'INSERT') = 1"
     column_test = ("FROM sys.columns AS c\n           WHERE c.object_id = o.object_id\n"
                    "           AND   HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'UPDATE', c.name, N'COLUMN') = 1")
-    if execute_test not in objects:
-        problems.append("e1: the EXECUTE test is not the one that leaves the harness out")
-    if objects.count(leaves_out_harness) != 1:
-        problems.append(f"e1: the harness is left out {objects.count(leaves_out_harness)} times, and the EXECUTE test is the only one that does it")
+    if not region:
+        problems.append("e1: the objects with a changing right are not found into #fix_test_objects")
+    if execute_test not in region:
+        problems.append("e1: the EXECUTE test is not the first right of the test of the objects, with nothing before it")
+    if "OBJECT_ID(" in region or "o.object_id <>" in region:
+        problems.append("e1: the test of the objects leaves an object out by its id, and the harness is in master, not in the copy")
     if column_test not in objects:
         problems.append("e1: the column test is not every column of its own object and nothing else")
     for name, following, want in [
@@ -1828,8 +2034,8 @@ def without_comments(text):
 def hidden_check_where():
     """The whole WHERE text of the check of the hidden objects, as install.sql has it, built from the step's own list of rights."""
     rights = "".join(f"    OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'{right}') = 1\n" for right in fix_test.CHANGING_RIGHTS)
-    return ("WHERE NOT EXISTS\n(\n    SELECT\n        1/0\n    FROM sys.objects AS v\n    WHERE v.object_id = a.object_id\n)\nAND\n(\n    (\n"
-            "        a.object_id <> OBJECT_ID(N'dbo.CompareQueryVariants')\n        AND HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n    )\n"
+    return ("WHERE NOT EXISTS\n(\n    SELECT\n        1/0\n    FROM sys.objects AS v\n    WHERE v.object_id = a.object_id\n)\nAND\n(\n"
+            "    HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n"
             + rights
             + "    OR EXISTS\n       (\n           SELECT\n               1/0\n           FROM #columns AS c\n           WHERE c.object_id = a.object_id\n"
               "           AND   HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'UPDATE', c.column_name, N'COLUMN') = 1\n       )\n);\n")
@@ -1837,7 +2043,7 @@ def hidden_check_where():
 
 def problems_install_hidden_check_rights():
     """t2: with the comments taken out, the whole WHERE text of the check of the hidden objects is there once between
-    EXECUTE AS USER and REVERT: EXECUTE (not on the harness), each right of fix_test.CHANGING_RIGHTS on the whole object, and the column
+    EXECUTE AS USER and REVERT: EXECUTE, each right of fix_test.CHANGING_RIGHTS on the whole object, and the column
     test for UPDATE, and nothing else in it. Both INSERTs that fill #objects and #columns come before EXECUTE AS USER, so that the
     list is made as the login that runs the script. Built from the step's own list of rights."""
     problems = Problems()
@@ -1877,8 +2083,8 @@ def problems_install_stops_at_an_error():
     if re.search(r"(?i)\bGRANT\s+OPTION\b", text):
         problems.append("install.sql has a GRANT OPTION outside its comments, so fix_test could grant EXECUTE on the harness to another user")
     batches = [batch.strip() for batch in re.split(r"(?im)^GO[ \t\r]*$", text) if batch.strip()]
-    if not batches or batches[-1] != "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];":
-        problems.append("the last batch of install.sql is not GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];")
+    if not batches or batches[-1] != "EXECUTE [master].sys.sp_executesql\n    N'GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';":
+        problems.append("the last batch of install.sql is not GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test]; run in master")
     if not re.search(r"(?im)^GO[ \t\r]*\s*\Z", text):
         problems.append("install.sql does not end with a GO after its last GRANT")
     # #154 item 2 (field-1, plant 19 of PR 147): sqlcmd takes the last :on error setting, so a later :on error ignore undoes the one :on error exit
@@ -1889,15 +2095,75 @@ def problems_install_stops_at_an_error():
     # so the DENY runs for a new user and an old one alike and is the last statement of that batch, before the batch that adds the role. A stop at the
     # 50007 refusal then leaves the new user denied. The grants are exactly VIEW DEFINITION and then EXECUTE (a GRANT ALL on a procedure gives EXECUTE, and
     # a GRANT in dynamic SQL is found too), and a REVOKE could lift the DENY, so it is refused.
-    user_batch = ("IF USER_ID(N'fix_test') IS NULL BEGIN CREATE USER [fix_test] FOR LOGIN [fix_test]; END; "
-                  "ELSE BEGIN ALTER USER [fix_test] WITH LOGIN = [fix_test]; END; DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;")
-    if [" ".join(batch.split()) for batch in batches if "CREATE USER" in batch] != [user_batch]:
-        problems.append("the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER and then DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;")
+    # #384 (D2, D4): fix_test has a user in the copy and one in master. Each user batch is the IF of CREATE USER or ALTER USER and then its DENY: in the
+    # copy a database-level DENY EXECUTE (the guarantee against a local object of the name of the procedure), in master the DENY of EXECUTE and ALTER on
+    # the procedure with the grant of VIEW DEFINITION, run through the sp_executesql of master.
+    user_if = "IF USER_ID(N'fix_test') IS NULL BEGIN CREATE USER [fix_test] FOR LOGIN [fix_test]; END; ELSE BEGIN ALTER USER [fix_test] WITH LOGIN = [fix_test]; END; "
+    user_batches = [user_if + "DENY EXECUTE TO [fix_test] CASCADE;",
+                    "EXECUTE [master].sys.sp_executesql N' " + user_if.replace("N'fix_test'", "N''fix_test''")
+                    + "DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE; GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test]; "
+                      "DENY ALTER ON dbo.sp_CompareQueryVariants TO [fix_test]; ';"]
     grants = [" ".join(m.group(0).split()) for m in re.finditer(r"(?i)\bGRANT\b[^;']*", text)]
-    if grants != ["GRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test]", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test]"]:
-        problems.append(f"install.sql grants something other than VIEW DEFINITION and then EXECUTE on dbo.CompareQueryVariants to [fix_test]: {grants}")
+    if grants != ["GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test]", "GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test]"]:
+        problems.append(f"install.sql grants something other than VIEW DEFINITION and then EXECUTE on dbo.sp_CompareQueryVariants to [fix_test]: {grants}")
+    if [" ".join(batch.split()) for batch in batches if "CREATE USER [fix_test]" in batch] != user_batches:
+        problems.append("the batches that make the users of install.sql are not, in the copy, the IF of CREATE USER or ALTER USER and then DENY EXECUTE TO [fix_test] CASCADE;, and "
+                        "in master the same IF and then DENY EXECUTE and DENY ALTER ON dbo.sp_CompareQueryVariants and the GRANT of VIEW DEFINITION")
     if re.search(r"(?i)\bREVOKE\b", text):
         problems.append("install.sql has a REVOKE outside its comments, which can lift the DENY before the last batch")
+    return problems
+
+
+def problems_install_master_rights():
+    """t6 (#384 D2, D4): what install.sql does for the procedure in master, read from its text with the comments taken out. The refusal 50010 of a copy
+    that holds an object named dbo.sp_CompareQueryVariants comes before the first login statement. Each login that maps to the agents' principal gets a
+    DENY of ALTER, CONTROL and TAKE OWNERSHIP on the procedure, and one batch proves it as that login (EXECUTE AS LOGIN, HAS_PERMS_BY_NAME with an
+    answer of NULL counted as 1) and stops with error 50011 on any right, after the DENY batch and before the last batch. It also reads CREATE SYNONYM in the
+    copy, which a DENY of it to the agents' principal (one batch, before the login statement and every GRANT) lowers to 0 (#384 round 3, F8)."""
+    problems = Problems()
+    text = without_comments(INSTALL_TEXT)
+    batches = [batch for batch in re.split(r"(?im)^GO[ \t\r]*$", text) if batch.strip()]
+    refusal = "IF OBJECT_ID(N'[$(copy_db)].dbo.sp_CompareQueryVariants') IS NOT NULL\nBEGIN\n    THROW 50010,"
+    at, login = text.find(refusal), text.find("CREATE LOGIN")
+    if at < 0:
+        problems.append("install.sql has no refusal 50010 of a copy that holds an object named dbo.sp_CompareQueryVariants")
+    elif 0 <= login < at:
+        problems.append("the refusal 50010 of install.sql comes after its login statement")
+    for right in ("ALTER", "CONTROL", "TAKE OWNERSHIP"):
+        if f"N'DENY {right} ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';'" not in text:
+            problems.append(f"install.sql does not DENY {right} ON dbo.sp_CompareQueryVariants to the user in master of each login of the agents")
+    # #384 round 3 (F8): CREATE SYNONYM is denied to the agents' principal in the copy, in a batch of its own that comes before the login statement and
+    # before every GRANT, so that a stop later leaves it in place. The principal is quoted with QUOTENAME and the DENY runs in the copy.
+    synonym_deny = [batch for batch in batches if "DENY CREATE SYNONYM TO" in batch]
+    if len(synonym_deny) != 1:
+        problems.append(f"install.sql has {len(synonym_deny)} batches with a DENY CREATE SYNONYM TO, and one is expected")
+    elif " ".join(synonym_deny[0].split()) != ("DECLARE @deny_synonym nvarchar(max) = N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';'; "
+                                               "EXECUTE [$(copy_db)].sys.sp_executesql @deny_synonym;"):
+        problems.append("the batch with the DENY of CREATE SYNONYM is not the DENY to QUOTENAME(agents_principal) run through sys.sp_executesql of the copy")
+    else:
+        at_deny, first_grant = text.find("DENY CREATE SYNONYM TO"), re.search(r"(?i)\bGRANT\b", text)
+        if not 0 <= at_deny < login or first_grant is None or at_deny > first_grant.start():
+            problems.append("the DENY of CREATE SYNONYM of install.sql does not come before the login statement and before every GRANT")
+    proof = [i for i, batch in enumerate(batches) if "THROW 50011" in batch]
+    deny = [i for i, batch in enumerate(batches) if "DENY TAKE OWNERSHIP ON" in batch]
+    if len(proof) != 1 or len(deny) != 1:
+        problems.append(f"install.sql has {len(proof)} batches with a THROW 50011 and {len(deny)} with the DENY of the agents' users, and one of each is expected")
+        return problems
+    batch = batches[proof[0]]
+    if not deny[0] < proof[0] < len(batches) - 1:
+        problems.append("the proof of install.sql is not after the DENY of the agents' users and before its last batch")
+    start, revert, throw = batch.find("EXECUTE AS LOGIN = @login;"), batch.find("REVERT;"), batch.find("THROW 50011")
+    if not 0 <= start < revert < throw:
+        problems.append("the proof of install.sql does not run EXECUTE AS LOGIN = @login; and REVERT; before its THROW 50011")
+    for variable, right in (("@alter", "ALTER"), ("@control", "CONTROL"), ("@take", "TAKE OWNERSHIP")):
+        if f"{variable} = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'{right}'), 1)" not in batch:
+            problems.append(f"the proof of install.sql does not read {right} with ISNULL(HAS_PERMS_BY_NAME(...), 1) on master.dbo.sp_CompareQueryVariants")
+    if "@master_control = ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL'), 1)" not in batch:
+        problems.append("the proof of install.sql does not read CONTROL on master with ISNULL(HAS_PERMS_BY_NAME(...), 1): a DENY on the procedure lowers the three rights on it for a member of db_owner")
+    if "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)" not in batch:
+        problems.append("the proof of install.sql does not read CREATE SYNONYM in the copy with ISNULL(HAS_PERMS_BY_NAME(NULL, ...), 1): the batches since the USE of the copy run in it")
+    if "IF @alter + @control + @take + @master_control + @synonym > 0\n    BEGIN\n        SELECT\n            @message" not in batch:
+        problems.append("the THROW 50011 of the proof is not under IF @alter + @control + @take + @master_control + @synonym > 0")
     return problems
 
 
@@ -2017,7 +2283,7 @@ def problems_restore_sets_both_options():
 def problems_harness_options_reasons():
     """#221: the reason of the check of the installed harness's settings. Both on is no problem, and each other output gives one exact reason."""
     problems = Problems()
-    head = "dbo.CompareQueryVariants was made with "
+    head = "dbo.sp_CompareQueryVariants was made with "
     cases = [
         (0, "harness_options 1 1\nharness_leftovers no no\n", None),
         # #256 item 1: the fix sentence of each tail is written out once as a text, not through its constant, so a tail that loses its fix fails this row
@@ -2026,13 +2292,13 @@ def problems_harness_options_reasons():
             "with the ODBC sqlcmd -I or in SSMS, run install.sql again, and run the live cases again."),
         (0, "harness_options 1 0\nharness_leftovers no no\n", f"{head}ANSI_NULLS off (sys.sql_modules: uses_quoted_identifier 1, uses_ansi_nulls 0), {HARNESS_OPTIONS_TAIL}"),
         (0, "harness_options 0 0\nharness_leftovers no no\n", f"{head}QUOTED_IDENTIFIER and ANSI_NULLS off (sys.sql_modules: uses_quoted_identifier 0, uses_ansi_nulls 0), {HARNESS_OPTIONS_TAIL}"),
-        (0, "harness_options none none\nharness_leftovers no no\n", "dbo.CompareQueryVariants is not in the copy, so the harness cases cannot run: install the harness (course 1 module 06a) and run install.sql"),
-        (1, "Msg 911, Level 16, State 1\n", "the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.CompareQueryVariants did not run (exit code 1): Msg 911, Level 16, State 1"),
+        (0, "harness_options none none\nharness_leftovers no no\n", "dbo.sp_CompareQueryVariants is not in master, so the harness cases cannot run: install it from DarlingData in master with sqlcmd -I and run install.sql"),
+        (1, "Msg 911, Level 16, State 1\n", "the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.sp_CompareQueryVariants did not run (exit code 1): Msg 911, Level 16, State 1"),
         # #233 item 2 (field-2): the row is there and both are on, but the exit code is not 0, so the check did not run to its end
-        (1, "harness_options 1 1\nharness_leftovers no no\n", "the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.CompareQueryVariants did not run (exit code 1): harness_options 1 1\nharness_leftovers no no"),
-        (0, "", "the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.CompareQueryVariants did not run (exit code 0): "),
+        (1, "harness_options 1 1\nharness_leftovers no no\n", "the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.sp_CompareQueryVariants did not run (exit code 1): harness_options 1 1\nharness_leftovers no no"),
+        (0, "", "the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.sp_CompareQueryVariants did not run (exit code 0): "),
         # #237 finding 2 (field-2): a saved table of an earlier run is in the copy. The settings reasons come first, then the one reason that names the table or tables.
-        (0, "harness_options 1 1\nharness_leftovers yes no\n", "dbo.awl_harness_backup is already in the copy (a run of these cases that stopped halfway leaves such a table), "
+        (0, "harness_options 1 1\nharness_leftovers yes no\n", "dbo.awl_harness_backup is already in master (a run of these cases that stopped halfway leaves such a table), "
             "so the first restore would drop the harness and stop before it gives any grant back, and every harness case would fail in a chain. Put the harness back, "
             "drop both dbo.awl_harness_backup and dbo.awl_harness_permissions, run install.sql for each agents' user, and run the live cases again."),
         (0, "harness_options 1 1\nharness_leftovers no yes\n", f"dbo.awl_harness_permissions is{HARNESS_LEFTOVERS_TAIL}"),
@@ -2413,7 +2679,7 @@ CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, pro
           problems_check_text, problems_gate_text, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
           problems_input_limits, problems_home_in_settings, problems_install_plants_match_the_text, problems_install_hidden_check_rights,
-          problems_install_stops_at_an_error, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
+          problems_install_stops_at_an_error, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
           problems_long_check_values, problems_long_check_value_at_the_limit,
           problems_result_dir_characters, problems_key_reader_minimum_size,
           problems_key_reader_one_block, problems_key_reader_number_sizes]
@@ -2522,7 +2788,7 @@ WANTED = {name: want for name, _, want in fix_test.CHECKS}
 def quoting_batch(payload, config):
     """The defect: the variants go into the batch as quoted text, so a quote or a GO in one can change the batch."""
     rows = ",\n".join(f"({v['variant_id']}, N'{v['variant_name']}', N'{v['variant_sql']}')" for v in payload["variants"])
-    return REAL_BATCH(payload, config).split("INSERT")[0] + f"INSERT #variants VALUES\n{rows};\n" + "BEGIN TRY\n    EXECUTE dbo.CompareQueryVariants @runs = 3, @result_columns = NULL;\nEND TRY\nBEGIN CATCH\n    SELECT 'FIXTEST_ERROR', ERROR_NUMBER(), ERROR_SEVERITY(), ERROR_MESSAGE();\nEND CATCH;\n"
+    return REAL_BATCH(payload, config).split("INSERT")[0] + f"INSERT #variants VALUES\n{rows};\n" + "BEGIN TRY\n    EXECUTE dbo.sp_CompareQueryVariants @runs = 3, @result_columns = NULL;\nEND TRY\nBEGIN CATCH\n    SELECT 'FIXTEST_ERROR', ERROR_NUMBER(), ERROR_SEVERITY(), ERROR_MESSAGE();\nEND CATCH;\n"
 
 
 def run_sqlcmd_without_timeout(command, env, timeout):
@@ -2599,6 +2865,33 @@ def checks_replacing(names, old, new):
     return tuple((c, sql.replace(old, new), w) if c in names else (c, sql, w) for c, sql, w in fix_test.CHECKS)
 
 
+def counts_as_match_without(skipped):
+    """The defect: the rule for a matching variant leaves one of its parts out (#384 D5)."""
+    def counts(variant, original):
+        parts = {"results_match": variant["results_match"] == "yes", "types_match": variant["types_match"] == "yes",
+                 "control_caught": variant["control_caught"] == "yes", "counts_differ": variant["counts_differ"] == 0,
+                 "row_count": fix_test.row_count_matches(variant, original), "difference": fix_test.has_no_difference(variant)}
+        return all(value for name, value in parts.items() if name != skipped)
+    return counts
+
+
+def counts_order_differs_as_match(variant, original):
+    """The defect: an order differs row counts as matching when its rows are the same (#384 round 2, F1)."""
+    return (variant["results_match"] in ("yes", "order differs") and variant["types_match"] == "yes" and variant["control_caught"] == "yes"
+            and fix_test.row_count_matches(variant, original) and fix_test.has_no_difference(variant) and variant["counts_differ"] == 0)
+
+
+def counts_types_differ_as_match(variant, original):
+    """The defect: a types differ row counts as matching when its rows are the same (#384 D5)."""
+    return (variant["results_match"] in ("yes", "types differ") and variant["control_caught"] == "yes"
+            and fix_test.row_count_matches(variant, original) and fix_test.has_no_difference(variant) and variant["counts_differ"] == 0)
+
+
+def row_reasons_without(piece):
+    """The defect: the reasons of the real function, less the ones that hold `piece` (#384 D5)."""
+    return lambda variants: [reason for reason in REAL_ROW_REASONS(variants) if piece not in reason]
+
+
 def parse_variants_keeping_the_end(stdout, names):
     """P15: an error_message is cut to its last 300 characters, not its first 300."""
     with mock.patch.object(fix_test, "ERROR_MESSAGE_LIMIT", 10 ** 6):
@@ -2639,7 +2932,7 @@ def objects_replacing(old, new):
     return fix_test.OBJECT_MATCHES.replace(old, new)
 
 
-HARNESS_EXCLUSION = "o.object_id <> ISNULL(OBJECT_ID(N'dbo.CompareQueryVariants'), 0)"
+HARNESS_EXCLUSION = "o.object_id <> ISNULL(OBJECT_ID(N'master.dbo.sp_CompareQueryVariants'), 0)"
 COLUMN_TEST = "AND   HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'UPDATE', c.name, N'COLUMN') = 1"
 
 
@@ -2668,7 +2961,7 @@ DEFECTS = [
      planted_reader("    if bits < RSA_MIN_BITS:\n", "    if 8 * (len(modulus) - 1) < RSA_MIN_BITS:\n"), "problems_key_reader_number_sizes"),
     ("the batch does not hash #variants", "VARIANTS_HASH", "0x"),
     ("no gate before the INSERT: the variants run whatever the checks say", "build_gate", lambda: ""),
-    ("the gate leaves out the last check", "build_gate", lambda: REAL_GATE().replace("\n    AND   c.harness_signatures = 0", "")),
+    ("the gate leaves out the last check", "build_gate", lambda: REAL_GATE().replace("\n    AND   c.master_changing_rights = 0", "")),
     ("no check that payload_hash is the hash of the action", "check_hash", lambda action, digest: []),
     ("a copy of the hash that escapes non-ASCII text", "payload_hash", lambda action: __import__("hashlib").sha256(
         json.dumps(action, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")).hexdigest()),
@@ -2682,8 +2975,8 @@ DEFECTS = [
     ("the child keeps the SQLCMD variables of the account", "child_environment", lambda password: dict(os.environ, SQLCMDPASSWORD=password)),
     ("the password is not scrubbed from sqlcmd text", "scrub", lambda text, password: text),
     ("continue is true for any ok run", "has_match", lambda variants: True),
-    ("a harness refusal is never a refusal", "is_harness_refusal", lambda number, severity: False),
-    ("a failing original counts as a refusal", "is_harness_refusal", lambda number, severity: True),
+    ("a harness refusal is never a refusal", "is_harness_refusal", lambda number, severity, text: False),
+    ("a failing original counts as a refusal", "is_harness_refusal", lambda number, severity, text: True),
     ("a short row is accepted", "check_row_width", lambda number, row: None),
     ("rows for other variants are accepted", "check_ids", lambda variants, expected: None),
     ("a login timeout line is not recognised", "LOGIN_TIMEOUT", re.compile("a^")),
@@ -2714,7 +3007,7 @@ DEFECTS = [
     ("sqlcmd without -b", "sqlcmd_arguments", without_flag("-b")),
     ("sqlcmd without -t", "sqlcmd_arguments", without_flag("-t", True)),
     ("result_columns goes in as quoted text", "build_run_batch", quoting_columns_batch, "problems_result_columns"),
-    ("any severity 11 error is a refusal", "is_harness_refusal", lambda number, severity: severity == "11", "problems_harness_errors"),
+    ("any severity 11 error is a refusal", "is_harness_refusal", lambda number, severity, text: severity == "11", "problems_harness_errors"),
     ("a call that failed after the checks passed is read as having no check row", "check_reasons", lambda out, config: None, "problems_statuses"),
     ("a call that failed after a failed check is read as having passed it", "check_reasons", lambda out, config: [], "problems_statuses"),
     ("the -t limit on stderr, with exit 0, is not recognised", "QUERY_TIMEOUT", re.compile("a^"), "problems_statuses"),
@@ -2783,6 +3076,52 @@ DEFECTS = [
     ("a call that may have run the variants releases the claim", "may_have_run", lambda reason: (fix_test.fail("error", [reason]), False), "problems_statuses"),
     ("the check row is not sent to the client before the gate", "build_checks", lambda payload, config: REAL_CHECKS(payload, config).replace(FLUSH, ""),
      "problems_ok_run_and_batch"),
+    # #384 D1 to D6: the procedure is in master and is called from the copy, the copy has a DENY of EXECUTE in the database, the matching rule needs every
+    # column of the procedure to agree, and each column is read by its own kind
+    ("D1 the call names master, so the variants would run in master", "HARNESS_CALL", "master.dbo.sp_CompareQueryVariants", "problems_gate_text"),
+    ("D1 the hash is read from the copy, where the definition of a procedure of master is NULL", "CHECKS",
+     checks_replacing("harness_unchanged", "master.sys.sql_modules", "sys.sql_modules"), "problems_check_text"),
+    ("D1 the hash that is shown is read from the copy", "CHECKS", checks_replacing("harness_sha256", "master.sys.sql_modules", "sys.sql_modules"), "problems_check_text"),
+    ("D1 the existence of the procedure is read in the copy", "CHECKS",
+     checks_replacing("harness_exists", "N'master.dbo.sp_CompareQueryVariants'", "N'dbo.sp_CompareQueryVariants'"), "problems_check_text"),
+    ("D1 the signatures are read in the copy", "CHECKS", checks_replacing("harness_signatures", "master.sys.crypt_properties", "sys.crypt_properties"), "problems_check_text"),
+    ("D2 the check of the local object is true for an object", "CHECKS",
+     checks_replacing("local_object_absent", "IS NULL THEN 1 ELSE 0", "IS NOT NULL THEN 1 ELSE 0"), "problems_check_text"),
+    ("D2 the DENY in the copy is any state", "CHECKS", checks_replacing("deny_execute_in_copy", "dp.state = 'D'", "dp.state = 'G'"), "problems_check_text"),
+    ("D2 the DENY in the copy is any user's", "CHECKS",
+     checks_replacing("deny_execute_in_copy", "dp.grantee_principal_id = DATABASE_PRINCIPAL_ID()", "dp.grantee_principal_id >= 0"), "problems_check_text"),
+    ("D4 the rights on master leave out UPDATE", "CHECKS",
+     checks_replacing("master_changing_rights", "ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'UPDATE'), 1)", "0"), "problems_check_text"),
+    ("D4 a right that cannot be read counts as not held", "CHECKS",
+     checks_replacing("master_changing_rights", "ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'TAKE OWNERSHIP'), 1)",
+                      "HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'TAKE OWNERSHIP')"), "problems_check_text"),
+    ("D5 a variant is matching whatever its types_match", "counts_as_match", counts_as_match_without("types_match"), "problems_row_counts"),
+    ("D5 a variant is matching whatever its control_caught", "counts_as_match", counts_as_match_without("control_caught"), "problems_row_counts"),
+    ("D5 a variant is matching whatever its counts_differ", "counts_as_match", counts_as_match_without("counts_differ"), "problems_row_counts"),
+    ("D5 a types differ row is matching", "counts_as_match", counts_types_differ_as_match, "problems_row_counts"),
+    ("D5 a types differ row gives no reason", "row_reasons", row_reasons_without("types differ ("), "problems_row_counts"),
+    ("D5 an untrusted row gives no reason", "row_reasons", row_reasons_without("results_match untrusted"), "problems_row_counts"),
+    ("D5 a yes row with counts_differ gives no reason", "row_reasons", row_reasons_without("counts_differ"), "problems_row_counts"),
+    ("D5 a yes row with another types_match gives no reason", "row_reasons", row_reasons_without("types_match"), "problems_row_counts"),
+    ("D5 a yes row with another control_caught gives no reason", "row_reasons", row_reasons_without("control_caught"), "problems_row_counts"),
+    ("D6 missing_rows is read as a decimal", "INTEGER_COLUMNS", ("result_rows", "extra_rows", "counts_differ"), "problems_parse"),
+    ("D6 counts_differ is read as a decimal", "INTEGER_COLUMNS", ("result_rows", "missing_rows", "extra_rows"), "problems_parse"),
+    ("D6 the cpu and duration columns are not read as numbers", "DECIMAL_COLUMNS", (), "problems_parse"),
+    ("D6 duration_vs_original is not read as a number", "DECIMAL_COLUMNS",
+     tuple(name for name in fix_test.DECIMAL_COLUMNS if name != "duration_vs_original"), "problems_parse"),
+    ("D6 types_match takes any value", "TYPES_MATCH", fix_test.TYPES_MATCH + ("maybe",), "problems_parse"),
+    ("D6 control_caught takes any value", "CONTROL_CAUGHT", fix_test.CONTROL_CAUGHT + ("maybe",), "problems_parse"),
+    ("D6 types differ is not a result of the harness", "RESULTS_MATCH", tuple(v for v in fix_test.RESULTS_MATCH if v != "types differ"), "problems_row_counts"),
+    ("D6 untrusted is not a result of the harness", "RESULTS_MATCH", tuple(v for v in fix_test.RESULTS_MATCH if v != "untrusted"), "problems_row_counts"),
+    ("D6 not checked is not a types_match of the harness", "TYPES_MATCH", tuple(v for v in fix_test.TYPES_MATCH if v != "not checked"), "problems_row_counts"),
+    ("D6 could not run is not a control_caught of the harness", "CONTROL_CAUGHT", tuple(v for v in fix_test.CONTROL_CAUGHT if v != "could not run"), "problems_row_counts"),
+    ("D7 any error 50000 at severity 11 is a refusal, so a failing original releases the claim", "is_harness_refusal",
+     lambda number, severity, text: number == "50000" and severity == "11", "problems_harness_errors"),
+    ("a variant that names #cqv_ is not refused", "names_harness_temp_table", lambda sql: False, "problems_harness_errors"),
+    ("the test for #cqv_ is case sensitive", "names_harness_temp_table", lambda sql: "#cqv_" in sql, "problems_harness_errors"),
+    ("an error 229 on the call is the original failing, so the claim stays", "is_execute_denied", lambda number, text: False, "problems_harness_errors"),
+    ("an error 229 on any object is read as the denied call", "is_execute_denied", lambda number, text: number == "229", "problems_harness_errors"),
+    ("the reason of a changed harness hash has no advice", "HASH_ADVICE", "", "problems_rights"),
     ("a variant with another row count is counted as matching", "row_count_matches", lambda variant, original: True, "problems_row_counts"),
     ("an original with no rows gives no reason", "row_reasons", lambda variants: [], "problems_row_counts"),
     ("error_message is not cut", "ERROR_MESSAGE_LIMIT", 10 ** 6, "problems_error_message_cap"),
@@ -2844,7 +3183,7 @@ DEFECTS = [
     ("P8 the step stops sqlcmd at the -t value", "run_sqlcmd",
      lambda command, env, timeout: REAL_RUN_SQLCMD(command, env, int(command[command.index("-t") + 1])), "problems_time_limits"),
     ("the -t value leaves the login's seconds out of the margin", "query_timeout", lambda config: fix_test.timeout_of(config) - 5, "problems_time_limits"),
-    ("P22 a refusal is error 50000 at any severity", "is_harness_refusal", lambda number, severity: number == "50000", "problems_harness_errors"),
+    ("P22 a refusal is error 50000 at any severity", "is_harness_refusal", lambda number, severity, text: number == "50000", "problems_harness_errors"),
     ("T1 an openssl that cannot start or runs out of time passes the signature", "verify_signature", verify_passing_a_dead_openssl,
      "problems_openssl_that_cannot_run"),
     ("Q3 the -t text is also looked for on stdout", "stopped_at_time_limit",
@@ -2945,14 +3284,46 @@ DEFECTS = [
     ("C5 the names read no row", "CHECKS", checks_replacing("objects_with_changing_rights_names", "SELECT TOP (5)", "SELECT TOP (0)"), "problems_object_text"),
     ("e2 the names keep more than 5 objects", "CHECKS", checks_replacing("objects_with_changing_rights_names", "SELECT TOP (5)", "SELECT TOP (500)"),
      "problems_object_text"),
-    ("C6 the harness is not left out of the EXECUTE test", "OBJECT_MATCHES", objects_replacing(HARNESS_EXCLUSION + "\n        AND ", ""),
-     "problems_object_text"),
+    ("C6 the harness is left out of the EXECUTE test (#384 D3)", "OBJECT_MATCHES",
+     objects_replacing("HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'EXECUTE') = 1",
+                       "(\n        " + HARNESS_EXCLUSION + "\n        AND HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'EXECUTE') = 1\n    )"), "problems_object_text"),
     ("C7 the harness is left out of every right, not only EXECUTE", "OBJECT_MATCHES",
      objects_replacing("WHERE o.is_ms_shipped = 0\n", "WHERE o.is_ms_shipped = 0\nAND   " + HARNESS_EXCLUSION + "\n"), "problems_object_text"),
     ("C8 the column test is not tied to its object", "OBJECT_MATCHES", objects_replacing("WHERE c.object_id = o.object_id", "WHERE 1 = 1"),
      "problems_object_text"),
     ("a NULL at a check passes", "check_rights", lambda cells, config: REAL_CHECK_RIGHTS(
         {k: (WANTED.get(k) or v) if v == "NULL" else v for k, v in cells.items()}, config), "problems_nulls"),
+    # #384 round 2, findings 5 and 6: the checks of a synonym of a temp table and of a DENY, and the refusal of a # name with a character outside ASCII
+    # #384 round 2, F1: order_matches and the order differs result; F2: the two refusals for @result_columns
+    ("F1-1 the harness columns are those before order_matches", "COLUMNS", [c for c in fix_test.COLUMNS if c != "order_matches"], "problems_parse"),
+    ("F1-2 order differs is not a result of the harness", "RESULTS_MATCH", tuple(v for v in fix_test.RESULTS_MATCH if v != "order differs"), "problems_row_counts"),
+    ("F1-3 an order differs row is matching", "counts_as_match", counts_order_differs_as_match, "problems_row_counts"),
+    ("F1-4 an order differs row gives no reason", "row_reasons", row_reasons_without("order differs"), "problems_row_counts"),
+    ("F1-5 order_matches takes any value", "ORDER_MATCHES", fix_test.ORDER_MATCHES + ("maybe",), "problems_parse"),
+    ("F2-1 the refusal of the capture tables is the original failing", "HARNESS_REFUSALS",
+     tuple(t for t in fix_test.HARNESS_REFUSALS if not t.startswith("Couldn't build the capture")), "problems_harness_errors"),
+    ("F2-2 the refusal of a NOT NULL column is the original failing", "HARNESS_REFUSAL_PATTERNS", (), "problems_harness_errors"),
+    ("F2-3 the refusal of a NOT NULL column is matched by its start", "HARNESS_REFUSAL_PATTERNS",
+     (re.compile(r"Column .+ in @result_columns is NOT NULL.*"),), "problems_harness_errors"),
+    ("F2-4 the refusal of a NOT NULL column is matched anywhere in the text", "HARNESS_REFUSAL_PATTERNS",
+     (re.compile(r".*Column .+ in @result_columns is NOT NULL.*"),), "problems_harness_errors"),
+    ("N5-1 the synonym check reads the name of the synonym, not its base object", "CHECKS",
+     checks_replacing("no_temp_synonym", "PARSENAME(s.base_object_name, 1)", "PARSENAME(s.name, 1)"), "problems_check_text"),
+    ("N5-2 the synonym check reads another part of the base name than the last", "CHECKS",
+     checks_replacing("no_temp_synonym", "PARSENAME(s.base_object_name, 1)", "PARSENAME(s.base_object_name, 2)"), "problems_check_text"),
+    ("N5-3 the DENY check reads the rows that are granted, not the DENY rows", "CHECKS",
+     checks_replacing("no_other_deny", "dp.state = 'D'", "dp.state = 'G'"), "problems_check_text"),
+    ("N5-4 the DENY check lets a DENY EXECUTE of any class through", "CHECKS",
+     checks_replacing("no_other_deny", "dp.class = 0", "dp.class >= 0"), "problems_check_text"),
+    ("N5-5 the DENY check does not read the roles of the login", "CHECKS",
+     checks_replacing("no_other_deny", "OR IS_MEMBER(USER_NAME(dp.grantee_principal_id)) = 1", "OR 1 = 0"), "problems_check_text"),
+    ("N5-6 the DENY check does not read the DENY rows of public", "CHECKS",
+     checks_replacing("no_other_deny", "OR dp.grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public')", "OR 1 = 0"), "problems_check_text"),
+    ("N5-7 the DENY check does not count a DENY to a principal that the login cannot name", "CHECKS",
+     checks_replacing("no_other_deny", "OR USER_NAME(dp.grantee_principal_id) IS NULL", "OR 1 = 0"), "problems_check_text"),
+    ("N6-1 a # name with a fullwidth c is not refused", "names_odd_temp_table", lambda sql: False, "problems_harness_errors"),
+    ("N6-2 only a fullwidth c in a # name is refused", "names_odd_temp_table", lambda sql: "\uff43" in sql, "problems_harness_errors"),
+    ("N6-3 a character outside ASCII counts only right after the #", "ODD_TEMP_NAME", re.compile(r"#[^\x00-\x7f]"), "problems_harness_errors"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -2962,10 +3333,27 @@ RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marke
                  ("other databases", "other databases"), ("linked servers", "linked servers"), ("instance settings", "instance settings"),
                  ("TRUSTWORTHY", "trustworthy"), ("DB_CHAINING", "db chaining"), ("harness exists", "harness missing"),
                  ("harness execute", "harness not executable"), ("harness definition visible", "harness not visible"),
-                 ("harness hash", "harness changed"), ("harness EXECUTE AS", "harness EXECUTE AS"), ("harness signature", "harness signed")]
+                 ("harness hash", "harness changed"), ("harness EXECUTE AS", "harness EXECUTE AS"), ("harness signature", "harness signed"),
+                 ("local object", "local object"), ("DENY in the copy", "no DENY in the copy"), ("rights in master", "changing rights in master"),
+                 ("temp synonym", "temp synonym"), ("other DENY", "other DENY")]
 # Planted defects of install.sql and of the restore of the harness, each with the live case that must fail on it (#76). Each is
 # (description, text in install.sql, its replacement, case). The case "restore" has no install.sql text: it runs the restore without its SET lines.
 INSTALL_PLANTS = [
+    ("the user batch does not deny EXECUTE to fix_test in the copy, so a local procedure of the name that fix_test may execute runs (#384)",
+     "DENY EXECUTE TO [fix_test] CASCADE;\nGO\n", "REVOKE EXECUTE FROM [fix_test];\nGO\n", "local"),
+    ("install.sql does not refuse a copy that holds an object named dbo.sp_CompareQueryVariants (#384)",
+     "IF OBJECT_ID(N'[$(copy_db)].dbo.sp_CompareQueryVariants') IS NOT NULL\n", "IF 1 = 0\n", "named"),
+    ("install.sql makes no DENY of ALTER, CONTROL and TAKE OWNERSHIP for the agents' logins in master (#384)",
+     "        @sql = N'DENY ALTER ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';'\n"
+     "             + N'DENY CONTROL ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';'\n"
+     "             + N'DENY TAKE OWNERSHIP ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';';\n", "        @sql = N'SELECT 1;';\n", "agents"),
+    ("the proof of the DENY for the agents' logins does not stop the install (#384)", "        THROW 50011, @message, 1;\n", "        PRINT @message;\n", "agents"),
+    ("the proof does not stop a login that holds CONTROL on master, which a DENY on the procedure does not lower (#384 round 2, F3)",
+     "    IF @alter + @control + @take + @master_control + @synonym > 0\n", "    IF @alter + @control + @take + @synonym > 0\n", "agents"),
+    ("install.sql does not deny CREATE SYNONYM to the agents' principal in the copy, so a synonym made after the checks reads the harness's temp tables (#384 round 3, F8)",
+     "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'SELECT 1;';", "synonym"),
+    ("the proof does not read CREATE SYNONYM in the copy for the agents' logins (#384 round 3, F8)",
+     "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)", "@synonym = 0", "proofsynonym"),
     ("install.sql does not refuse a three-part name", "        OR d.referenced_database_name IS NOT NULL\n", "", "names"),
     ("install.sql does not refuse a one-part name of a user object (EXECUTE awl_test_proc;)",
      "        OR\n        (\n            d.referenced_database_name IS NULL\n            AND d.referenced_id IS NULL\n            AND EXISTS\n"
@@ -2974,45 +3362,52 @@ INSTALL_PLANTS = [
     ("install.sql refuses every row with no referenced_id, so it refuses the course harness",
      "WHERE u.name = d.referenced_entity_name\n", "WHERE 1 = 1\n", "hidden"),
     ("install.sql does not refuse a three-part name of tempdb (plant L05 of field-2, #137)",
-     "    WHERE d.referencing_id = OBJECT_ID(N'[$(copy_db)].dbo.CompareQueryVariants')\n",
-     "    WHERE d.referencing_id = OBJECT_ID(N'[$(copy_db)].dbo.CompareQueryVariants')\n    AND   ISNULL(d.referenced_database_name, N'') <> N'tempdb'\n", "names"),
-    ("the user batch does not deny EXECUTE to fix_test, so a first install that stops after it leaves a grant to public (#137, field-2 finding 2)",
-     "DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;\nGO\n", "SET NOCOUNT ON;\nGO\n", "first"),
+     "    WHERE d.referencing_id = OBJECT_ID(N'master.dbo.sp_CompareQueryVariants', N'P')\n",
+     "    WHERE d.referencing_id = OBJECT_ID(N'master.dbo.sp_CompareQueryVariants', N'P')\n    AND   ISNULL(d.referenced_database_name, N'') <> N'tempdb'\n", "names"),
+    ("the user batch does not deny EXECUTE to fix_test in the copy, so a first install that stops after it leaves a grant to public (#137, field-2 finding 2)",
+     "DENY EXECUTE TO [fix_test] CASCADE;\nGO\n", "SET NOCOUNT ON;\nGO\n", "first"),
+    ("the user batch of master does not deny EXECUTE to fix_test on the procedure (#384 D4)",
+     "DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;\nGRANT VIEW", "GRANT VIEW", "first"),
     ("install.sql does not refuse a hidden object that holds a right", "IF @hidden > 0", "IF @hidden < 0", "hidden"),
-    ("install.sql refuses a hidden object that holds no right", "AND\n(\n    (\n        a.object_id <> OBJECT_ID(N'dbo.CompareQueryVariants')",
-     "AND\n(\n    1 = 1\n    OR\n    (\n        a.object_id <> OBJECT_ID(N'dbo.CompareQueryVariants')", "hidden"),
+    ("install.sql refuses a hidden object that holds no right", "AND\n(\n    HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n",
+     "AND\n(\n    1 = 1\n    OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n", "hidden"),
     ("install.sql does not look at column grants of a hidden object", "AND   HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'UPDATE', c.column_name, N'COLUMN') = 1",
      "AND   1 = 0", "hidden"),
     ("install.sql does not look at UPDATE on a hidden table or on its columns",
      ("    OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'UPDATE') = 1\n", "AND   HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'UPDATE', c.column_name, N'COLUMN') = 1"),
      ("", "AND   1 = 0"), "hidden"),
-    ("install.sql does not look at EXECUTE on a hidden procedure", "        AND HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n",
-     "        AND 1 = 0\n", "hidden"),
     ("the start of the changes does not deny EXECUTE to fix_test (#111)",
-     "        N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n", "        N'SET NOCOUNT ON;';\nEND;\nGO\n", "denies"),
+     "        N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n", "        N'SET NOCOUNT ON;';\nEND;\nGO\n", "denies"),
     ("the refusal of 50006 does not deny EXECUTE to fix_test",
-     "            N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n", "            N'SET NOCOUNT ON;';\n    END;\n", "denies"),
+     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n", "            N'SET NOCOUNT ON;';\n    END;\n", "denies"),
     ("the DENY of the start of the changes has no CASCADE, so a grant WITH GRANT OPTION stops it",
-     "        N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n",
-     "        N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test];';\nEND;\nGO\n", "denies"),
+     "        N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n",
+     "        N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';\nEND;\nGO\n", "denies"),
     ("the DENY of the refusal of 50006 has no CASCADE",
-     "            N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n",
-     "            N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test];';\n    END;\n", "denies"),
+     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n",
+     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';\n    END;\n", "denies"),
     ("the start of the changes revokes the user's EXECUTE instead of denying it, so a grant to public stays",
-     "        N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n",
-     "        N'REVOKE EXECUTE ON dbo.CompareQueryVariants FROM [fix_test] CASCADE;';\nEND;\nGO\n", "denies"),
+     "        N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n",
+     "        N'REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM [fix_test] CASCADE;';\nEND;\nGO\n", "denies"),
     ("the refusal of 50006 revokes the user's EXECUTE instead of denying it",
-     "            N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n",
-     "            N'REVOKE EXECUTE ON dbo.CompareQueryVariants FROM [fix_test] CASCADE;';\n    END;\n", "denies"),
+     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n",
+     "            N'REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM [fix_test] CASCADE;';\n    END;\n", "denies"),
     ("EXECUTE is granted before the check of the hidden objects, not in the last batch",
-     ("GRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test];\n", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n"),
-     ("GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test];\n", "SET NOCOUNT ON;\nGO\n"), "hidden"),
-    ("a clean install never grants EXECUTE", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n", "SET NOCOUNT ON;\nGO\n", "denies"),
+     ("GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "EXECUTE [master].sys.sp_executesql\n    N'GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';\nGO\n"),
+     ("GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];\nGRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "SET NOCOUNT ON;\nGO\n"), "hidden"),
+    ("a clean install never grants EXECUTE", "EXECUTE [master].sys.sp_executesql\n    N'GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';\nGO\n", "SET NOCOUNT ON;\nGO\n", "denies"),
+    # #384 D2: the database-level DENY EXECUTE in the copy, at the start of the changes and at the refusal of 50006, and the early refusal of a local object
+    ("the start of the changes does not deny EXECUTE to fix_test in the copy (#384 D2)",
+     "        N'DENY EXECUTE TO [fix_test] CASCADE;';\nEND;\n\nIF EXISTS", "        N'SET NOCOUNT ON;';\nEND;\n\nIF EXISTS", "denies"),
+    ("the refusal of 50006 does not deny EXECUTE to fix_test in the copy (#384 D2)",
+     "            N'DENY EXECUTE TO [fix_test] CASCADE;';\n    END;\n", "            N'SET NOCOUNT ON;';\n    END;\n", "denies"),
+
     ("the restore of the harness does not set QUOTED_IDENTIFIER and ANSI_NULLS", None, None, "restore"),
     # #233 item 1 (field-2): the two columns that install.sql prints for the settings of the harness, each read from the wrong place or wrong for 0
-    ("install.sql prints quoted_identifier_on from uses_ansi_nulls", "quoted_identifier_on = CASE m.uses_quoted_identifier", "quoted_identifier_on = CASE m.uses_ansi_nulls", "options"),
-    ("install.sql prints ansi_nulls_on as yes for 0", "    ansi_nulls_on = CASE m.uses_ansi_nulls WHEN 1 THEN 'yes' WHEN 0 THEN 'no' END\n",
-     "    ansi_nulls_on = CASE m.uses_ansi_nulls WHEN 1 THEN 'yes' WHEN 0 THEN 'yes' END\n", "options"),
+    ("install.sql does not refuse a procedure made with QUOTED_IDENTIFIER off", "        m.uses_quoted_identifier = 0\n        OR m.uses_ansi_nulls = 0\n",
+     "        m.uses_ansi_nulls = 0\n", "options"),
+    ("install.sql does not refuse a procedure made with ANSI_NULLS off", "        m.uses_quoted_identifier = 0\n        OR m.uses_ansi_nulls = 0\n",
+     "        m.uses_quoted_identifier = 0\n", "options"),
     # #233 item 3: no install.sql text. The live case that gives a restore a user of its own runs HARNESS_RESTORE_FIXED_LIST instead of HARNESS_RESTORE.
     ("the restore of the harness gives back only the fixed list of grants and denies, so the deny of any other user is lost", None, None, "restore"),
 ]
@@ -3632,10 +4027,10 @@ def live_with_hash(settings):
 
 
 def live_read_hash(settings):
-    """The hash of the harness now, read through the login (install.sql gave it VIEW DEFINITION). Only for the case that changes it."""
+    """The hash of the procedure in master now, read through the login (install.sql gave it VIEW DEFINITION there). Only for the case that changes it."""
     password, problem = fix_test.read_password(settings)
-    text = fix_test.call_sqlcmd("SET NOCOUNT ON;\nSELECT CONVERT(varchar(64), HASHBYTES('SHA2_256', OBJECT_DEFINITION(OBJECT_ID(N'dbo.CompareQueryVariants'))), 2);\n",
-                                settings, password)
+    text = fix_test.call_sqlcmd("SET NOCOUNT ON;\nSELECT CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)\nFROM master.sys.sql_modules AS m\n"
+                                "WHERE m.object_id = OBJECT_ID(N'master.dbo.sp_CompareQueryVariants');\n", settings, password)
     return text.strip()
 
 
@@ -3677,7 +4072,7 @@ def live_admin(sql):
     return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
 
 
-# The harness is saved in a table of the copy before a case changes it, and put back by running the saved text. A case changes it
+# The procedure in master is saved in a table of master before a case changes it, and put back by running the saved text. A case changes it
 # with ALTER, which keeps its grants. The restore drops it and runs the saved text as it was, so the hash is the installed one,
 # and then it gives back every grant and deny that the harness held when it was saved, for every user (#233). The admin session turns QUOTED_IDENTIFIER off (the ODBC sqlcmd does,
 # unless it gets -I), and the hash of the text does not cover that setting, so the restore sets both options on before it makes the
@@ -3690,7 +4085,7 @@ HARNESS_SAVED = (
     "    FROM dbo.awl_harness_backup AS b\n"
     ");\n"
 )
-HARNESS_AS_ALTER = HARNESS_SAVED + "SET @t = STUFF(@t, 1, CHARINDEX(N'PROCEDURE', @t) - 1, N'ALTER ');\n"
+HARNESS_AS_ALTER = HARNESS_SAVED + "SET @t = STUFF(@t, 1, CHARINDEX(N'PROCEDURE', @t) - 1, N'ALTER ');\nSET QUOTED_IDENTIFIER ON;\nSET ANSI_NULLS ON;\n"
 HARNESS_SAVE = (
     "IF OBJECT_ID(N'dbo.awl_harness_backup', N'U') IS NULL\n"
     "BEGIN\n"
@@ -3713,7 +4108,7 @@ HARNESS_SAVE = (
     "        m.uses_quoted_identifier,\n"
     "        m.uses_ansi_nulls\n"
     "    FROM sys.sql_modules AS m\n"
-    "    WHERE m.object_id = OBJECT_ID(N'dbo.CompareQueryVariants');\n"
+    "    WHERE m.object_id = OBJECT_ID(N'dbo.sp_CompareQueryVariants');\n"
     "\n"
     "    CREATE TABLE dbo.awl_harness_permissions\n"
     "    (\n"
@@ -3737,7 +4132,7 @@ HARNESS_SAVE = (
     "    JOIN sys.database_principals AS pr\n"
     "      ON pr.principal_id = p.grantee_principal_id\n"
     "    WHERE p.class = 1\n"
-    "    AND   p.major_id = OBJECT_ID(N'dbo.CompareQueryVariants')\n"
+    "    AND   p.major_id = OBJECT_ID(N'dbo.sp_CompareQueryVariants')\n"
     "    AND   p.minor_id = 0;\n"
     "END;\n"
     "GO\n"
@@ -3746,10 +4141,11 @@ HARNESS_SET_OPTIONS = "    SET QUOTED_IDENTIFIER ON;\n    SET ANSI_NULLS ON;\n"
 HARNESS_REMAKE = (
     "IF OBJECT_ID(N'dbo.awl_harness_backup', N'U') IS NOT NULL\n"
     "BEGIN\n" + HARNESS_SAVED
-    + "    IF OBJECT_ID(N'dbo.CompareQueryVariants', N'P') IS NOT NULL\n"
+    + "    IF OBJECT_ID(N'dbo.sp_CompareQueryVariants', N'P') IS NOT NULL\n"
     "    BEGIN\n"
-    "        DROP PROCEDURE dbo.CompareQueryVariants;\n"
+    "        DROP PROCEDURE dbo.sp_CompareQueryVariants;\n"
     "    END;\n"
+    "\n"
     "\n" + HARNESS_SET_OPTIONS
     + "    EXECUTE sys.sp_executesql\n"
     "        @t;\n"
@@ -3759,12 +4155,12 @@ HARNESS_REMAKE = (
 # The fixed list that the restore gave back before #233: only fix_test and awl_agents, so a deny that install.sql made for the agents' own user was lost.
 # It stays as the text of the plant of the live case that gives a restore a user of its own, and nothing else uses it.
 HARNESS_REGRANT_FIXED_LIST = (
-    "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\n"
-    "GRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test];\n"
-    "DENY ALTER ON dbo.CompareQueryVariants TO [fix_test];\n"
-    "DENY ALTER ON dbo.CompareQueryVariants TO [awl_agents];\n"
-    "DENY CONTROL ON dbo.CompareQueryVariants TO [awl_agents];\n"
-    "DENY TAKE OWNERSHIP ON dbo.CompareQueryVariants TO [awl_agents];\n"
+    "GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];\n"
+    "GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\n"
+    "DENY ALTER ON dbo.sp_CompareQueryVariants TO [fix_test];\n"
+    "DENY ALTER ON dbo.sp_CompareQueryVariants TO [awl_agents];\n"
+    "DENY CONTROL ON dbo.sp_CompareQueryVariants TO [awl_agents];\n"
+    "DENY TAKE OWNERSHIP ON dbo.sp_CompareQueryVariants TO [awl_agents];\n"
     "GO\n"
 )
 # Every grant and deny that the harness held when HARNESS_SAVE ran, for every principal, as HARNESS_SAVE read them (#233). The DROP of the
@@ -3780,7 +4176,7 @@ HARNESS_REGRANT = (
     "                  THEN N'GRANT '\n"
     "                  ELSE p.state_desc + N' '\n"
     "              END\n"
-    "              + p.permission_name + N' ON dbo.CompareQueryVariants TO ' + QUOTENAME(p.principal_name)\n"
+    "              + p.permission_name + N' ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(p.principal_name)\n"
     "              + CASE p.state_desc\n"
     "                    WHEN N'GRANT_WITH_GRANT_OPTION'\n"
     "                    THEN N' WITH GRANT OPTION'\n"
@@ -3804,7 +4200,7 @@ HARNESS_COMPARE = (
     "            COUNT_BIG(*)\n"
     "        FROM sys.sql_modules AS m\n"
     "        CROSS JOIN dbo.awl_harness_backup AS b\n"
-    "        WHERE m.object_id = OBJECT_ID(N'dbo.CompareQueryVariants')\n"
+    "        WHERE m.object_id = OBJECT_ID(N'dbo.sp_CompareQueryVariants')\n"
     "        AND   NOT\n"
     "        (\n"
     "            m.uses_quoted_identifier = b.uses_quoted_identifier\n"
@@ -3842,7 +4238,7 @@ HARNESS_OPTIONS_SQL = (
     "    @quoted_identifier = m.uses_quoted_identifier,\n"
     "    @ansi_nulls = m.uses_ansi_nulls\n"
     "FROM sys.sql_modules AS m\n"
-    "WHERE m.object_id = OBJECT_ID(N'dbo.CompareQueryVariants');\n"
+    "WHERE m.object_id = OBJECT_ID(N'dbo.sp_CompareQueryVariants');\n"
     "\n"
     "PRINT N'harness_options ' + COALESCE(CONVERT(nvarchar(1), @quoted_identifier), N'none') + N' ' + COALESCE(CONVERT(nvarchar(1), @ansi_nulls), N'none');\n"
 )
@@ -3850,7 +4246,7 @@ HARNESS_OPTIONS_SQL = (
 # test_the_check_of_the_harness_options_names_the_setting_that_is_off must fail on each.
 HARNESS_OPTIONS_PLANTS = [
     ("the check reads uses_quoted_identifier as the ANSI_NULLS setting", "@ansi_nulls = m.uses_ansi_nulls", "@ansi_nulls = m.uses_quoted_identifier"),
-    ("the check never sees the harness, so it reports no setting", "WHERE m.object_id = OBJECT_ID(N'dbo.CompareQueryVariants');", "WHERE 1 = 0;"),
+    ("the check never sees the harness, so it reports no setting", "WHERE m.object_id = OBJECT_ID(N'dbo.sp_CompareQueryVariants');", "WHERE 1 = 0;"),
     ("the check reports ANSI_NULLS as on whatever the harness has", "@ansi_nulls = m.uses_ansi_nulls", "@ansi_nulls = 1"),
 ]
 HARNESS_OPTIONS_TAIL = ("so every harness case would fail in a chain through dbo.awl_harness_backup. Make the harness again with both options on, for example "
@@ -3878,7 +4274,7 @@ HARNESS_LEFTOVERS_PLANTS = [
     ("the check looks for the permissions table where it looks for the backup table", "OBJECT_ID(N'dbo.awl_harness_backup', N'U')", "OBJECT_ID(N'dbo.awl_harness_permissions', N'U')"),
     ("the check never sees the permissions table", "OBJECT_ID(N'dbo.awl_harness_permissions', N'U')", "NULL"),
 ]
-HARNESS_LEFTOVERS_TAIL = (" already in the copy (a run of these cases that stopped halfway leaves such a table), so the first restore would drop the harness and stop "
+HARNESS_LEFTOVERS_TAIL = (" already in master (a run of these cases that stopped halfway leaves such a table), so the first restore would drop the harness and stop "
                           "before it gives any grant back, and every harness case would fail in a chain. Put the harness back, drop both dbo.awl_harness_backup and "
                           "dbo.awl_harness_permissions, run install.sql for each agents' user, and run the live cases again.")
 
@@ -3888,13 +4284,13 @@ def harness_options_problem(code, text, leftovers=True):
     fails with. The settings come first. `leftovers` is False for the case that makes the saved tables itself and reads the settings only (#237 finding 2)."""
     found = re.search(r"harness_options (\w+) (\w+)", text)
     if code != 0 or found is None:
-        return f"the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.CompareQueryVariants did not run (exit code {code}): {text.strip()[:200]}"
+        return f"the check of the QUOTED_IDENTIFIER and ANSI_NULLS settings of dbo.sp_CompareQueryVariants did not run (exit code {code}): {text.strip()[:200]}"
     quoted, nulls = found.groups()
     if "none" in (quoted, nulls):
-        return "dbo.CompareQueryVariants is not in the copy, so the harness cases cannot run: install the harness (course 1 module 06a) and run install.sql"
+        return "dbo.sp_CompareQueryVariants is not in master, so the harness cases cannot run: install it from DarlingData in master with sqlcmd -I and run install.sql"
     off = [name for name, value in (("QUOTED_IDENTIFIER", quoted), ("ANSI_NULLS", nulls)) if value != "1"]
     if off:
-        return (f"dbo.CompareQueryVariants was made with {' and '.join(off)} off (sys.sql_modules: uses_quoted_identifier {quoted}, uses_ansi_nulls {nulls}), "
+        return (f"dbo.sp_CompareQueryVariants was made with {' and '.join(off)} off (sys.sql_modules: uses_quoted_identifier {quoted}, uses_ansi_nulls {nulls}), "
                 + HARNESS_OPTIONS_TAIL)
     if not leftovers:
         return None
@@ -3927,7 +4323,7 @@ def harness_options_problem_without_the_leftovers(code, text, leftovers=True):
 
 def harness_options_now(check_sql=HARNESS_CHECK_SQL, leftovers=True):
     """The problem with the installed harness, or None, read now through the admin program. The settings come first, then the saved tables of an earlier run."""
-    code, text = live_admin(f"USE [{SETTINGS['database']}];\nGO\n" + check_sql)
+    code, text = live_admin(USE_MASTER + check_sql)
     return harness_options_problem(code, text, leftovers)
 
 
@@ -3959,6 +4355,7 @@ def require_harness_options_with_a_fixed_reason(case):
         case.fail("a harness setting is off")
 
 
+USE_MASTER = "USE [master];\nGO\n"
 TOP50 = "SELECT TOP (50) p.Id, p.Score FROM dbo.Posts AS p ORDER BY p.Score DESC, p.Id;"
 SETTINGS = live_settings()
 INSTALL_SQL = os.path.join(HERE, "install.sql")
@@ -3966,7 +4363,7 @@ with open(INSTALL_SQL, encoding="utf-8", newline="") as _f:
     INSTALL_TEXT = _f.read()
 _THIS = sys.modules[__name__]
 # The DENY of the user batch of install.sql with the GO after it, up to the role batch, and the tail of the script from it (#154, for the plants of t4).
-USER_DENY = "DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;\nGO\n\n"
+USER_DENY = "DENY EXECUTE TO [fix_test] CASCADE;\nGO\n\n"
 
 
 def cut_out(text, start, end):
@@ -3979,7 +4376,7 @@ def cut_out(text, start, end):
 
 _MOVED = INSTALL_TEXT.find(USER_DENY + "ALTER ROLE db_datareader")
 MOVED_DENY_TAIL = INSTALL_TEXT[_MOVED:] if _MOVED >= 0 else ""
-LAST_GRANT = "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n"
+LAST_GRANT = "EXECUTE [master].sys.sp_executesql\n    N'GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';\nGO\n"
 # The guard batch of install.sql (#472): from its DECLARE to the END of its refusal, cut out of the script for the plants of t5.
 # The branch of the guard that refuses a password of only spaces, up to the end of its message (#514 finding 2).
 SPACES_BRANCH = cut_out(INSTALL_TEXT, "            WHEN EXISTS\n", "then run ALTER LOGIN fix_test ENABLE.'\n")
@@ -4042,10 +4439,10 @@ OFFLINE_INSTALL_PLANTS = [
     ("t1: a plant text that is not in install.sql", "INSTALL_TEXT", "        OR d.referenced_database_name IS NOT NULL\n", "", "problems_install_plants_match_the_text", "is in install.sql 0 times"),
     ("t1: a plant text that is in install.sql twice", "INSTALL_TEXT", "        OR d.referenced_database_name IS NOT NULL\n",
      "        OR d.referenced_database_name IS NOT NULL\n        OR d.referenced_database_name IS NOT NULL\n", "problems_install_plants_match_the_text", "is in install.sql 2 times"),
-    ("t2: the hidden check does not ask EXECUTE", "INSTALL_TEXT", "        AND HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n",
-     "        AND 1 = 0\n", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
-    ("t2: the hidden check asks EXECUTE on the harness too", "INSTALL_TEXT", "        a.object_id <> OBJECT_ID(N'dbo.CompareQueryVariants')\n        AND ",
-     "        ", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
+    ("t2: the hidden check does not ask EXECUTE", "INSTALL_TEXT", "(\n    HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n",
+     "(\n    1 = 0\n", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
+    ("t2: the hidden check leaves the harness out of EXECUTE (#384 D3)", "INSTALL_TEXT", "(\n    HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n",
+     "(\n    a.object_id <> OBJECT_ID(N'dbo.sp_CompareQueryVariants')\n    AND HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
     ("t2: the hidden check does not look at the columns", "INSTALL_TEXT", "AND   HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'UPDATE', c.column_name, N'COLUMN') = 1",
      "AND   1 = 0", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
 ] + [
@@ -4081,41 +4478,68 @@ OFFLINE_INSTALL_PLANTS = [
     ("t4: the line :on error exit comes after the first GO", "INSTALL_TEXT", ":on error exit\nGO\n\nSET NOCOUNT ON;\nGO\n",
      "GO\n\nSET NOCOUNT ON;\n:on error exit\nGO\n", "problems_install_stops_at_an_error", "is not before its first GO"),
     # #137 item 4 (field-2, plants L03 and L04 of PR 130, which kept every plant text)
-    ("t4: a GRANT EXECUTE WITH GRANT OPTION comes before the last GRANT (plant L03)", "INSTALL_TEXT", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n",
-     "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test] WITH GRANT OPTION;\nGRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n",
+    ("t4: a GRANT EXECUTE WITH GRANT OPTION comes before the last GRANT (plant L03)", "INSTALL_TEXT", LAST_GRANT,
+     "GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] WITH GRANT OPTION;\n" + LAST_GRANT,
      "problems_install_stops_at_an_error", "has a GRANT OPTION outside its comments"),
-    ("t4: the last GRANT is to public (plant L04)", "INSTALL_TEXT", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n",
-     "GRANT EXECUTE ON dbo.CompareQueryVariants TO [public];\nGO\n", "problems_install_stops_at_an_error", "the last batch of install.sql is not GRANT EXECUTE"),
-    ("t4: a batch follows the last GRANT", "INSTALL_TEXT", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n",
-     "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n\nSET NOCOUNT ON;\nGO\n", "problems_install_stops_at_an_error", "the last batch of install.sql is not GRANT EXECUTE"),
-    ("t4: the last GRANT has no GO after it", "INSTALL_TEXT", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\nGO\n",
-     "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];\n", "problems_install_stops_at_an_error", "does not end with a GO after its last GRANT"),
+    ("t4: the last GRANT is to public (plant L04)", "INSTALL_TEXT", LAST_GRANT, LAST_GRANT.replace("[fix_test]", "[public]"), "problems_install_stops_at_an_error", "the last batch of install.sql is not GRANT EXECUTE"),
+    ("t4: a batch follows the last GRANT", "INSTALL_TEXT", LAST_GRANT, LAST_GRANT + "\nSET NOCOUNT ON;\nGO\n", "problems_install_stops_at_an_error", "the last batch of install.sql is not GRANT EXECUTE"),
+    ("t4: the last GRANT has no GO after it", "INSTALL_TEXT", LAST_GRANT, LAST_GRANT.replace("GO\n", ""), "problems_install_stops_at_an_error", "does not end with a GO after its last GRANT"),
     # #154 items 2 and 3 (field-1, plants 11 to 14 and 19 to 21 of PR 147): each kept every offline case, or failed only because a plant text no longer matched
     ("t4: an :on error ignore and a GO come after the :on error exit, before the first check of the copy (plant 19)", "INSTALL_TEXT",
      ":on error exit\nGO\n\nSET NOCOUNT ON;\nGO\n", ":on error exit\nGO\n\n:on error ignore\nGO\n\nSET NOCOUNT ON;\nGO\n", "problems_install_stops_at_an_error", "':on error ignore' outside its comments"),
     ("t4: a GRANT EXEC batch comes before the role batch of the user (plant 11)", "INSTALL_TEXT", USER_DENY + "ALTER ROLE db_datareader",
-     USER_DENY + "GRANT EXEC ON dbo.CompareQueryVariants TO [fix_test];\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
-    ("t4: the DENY of the user batch is not in install.sql (plant 12)", "INSTALL_TEXT", USER_DENY, "GO\n\n", "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
-    ("t4: the DENY of the user batch has no CASCADE (plant 13)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace(" CASCADE", ""), "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
-    ("t4: the DENY of the user batch is to public (plant 14)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace("[fix_test]", "[public]"), "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
+     USER_DENY + "GRANT EXEC ON dbo.sp_CompareQueryVariants TO [fix_test];\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+    ("t4: the DENY of the user batch is not in install.sql (plant 12)", "INSTALL_TEXT", USER_DENY, "GO\n\n", "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
+    ("t4: the DENY of the user batch has no CASCADE (plant 13)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace(" CASCADE", ""), "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
+    ("t4: the DENY of the user batch is to public (plant 14)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace("[fix_test]", "[public]"), "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     ("t4: a GRANT EXEC in dynamic SQL comes before the role batch of the user (plant 20)", "INSTALL_TEXT", USER_DENY + "ALTER ROLE db_datareader",
-     USER_DENY + "EXECUTE sys.sp_executesql N'GRANT EXEC ON dbo.CompareQueryVariants TO [fix_test]';\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+     USER_DENY + "EXECUTE sys.sp_executesql N'GRANT EXEC ON dbo.sp_CompareQueryVariants TO [fix_test]';\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
     ("t4: the DENY of the user batch is moved to just before the last batch (plant 21)", "INSTALL_TEXT", MOVED_DENY_TAIL,
-     MOVED_DENY_TAIL.replace(USER_DENY, "", 1).replace(LAST_GRANT, USER_DENY + LAST_GRANT), "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
+     MOVED_DENY_TAIL.replace(USER_DENY, "", 1).replace(LAST_GRANT, USER_DENY + LAST_GRANT), "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     # #148: the guard of the login batch against an empty password and the text of an unset variable (the Go sqlcmd leaves the reference as text)
     ("t4: the DENY of the user batch is to another user (#157 plant 09)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace("[fix_test]", "[fix_test_x]"),
-     "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
+     "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     ("t4: the DENY of the user batch runs only for a user that was there before (#157 plant M4 of field-2)", "INSTALL_TEXT", USER_BATCH,
-     "DECLARE @had_user bit = CASE WHEN USER_ID(N'fix_test') IS NULL THEN 0 ELSE 1 END;\n" + USER_BATCH.replace("DENY EXECUTE ON", "IF @had_user = 1\nDENY EXECUTE ON"),
-     "problems_install_stops_at_an_error", "the batch that makes the user of install.sql is not the IF of CREATE USER or ALTER USER"),
+     "DECLARE @had_user bit = CASE WHEN USER_ID(N'fix_test') IS NULL THEN 0 ELSE 1 END;\n" + USER_BATCH.replace("DENY EXECUTE TO", "IF @had_user = 1\nDENY EXECUTE TO"),
+     "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     ("t4: a GRANT ALL on the harness, which gives EXECUTE on a procedure (#157 plant M5 of field-2)", "INSTALL_TEXT",
-     "GRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test];\n",
-     "GRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test];\nGRANT ALL ON dbo.CompareQueryVariants TO [fix_test];\n", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+     "GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\n",
+     "GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\nGRANT ALL ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
     ("t4: a REVOKE of EXECUTE after the DENY of the user batch (#157 plant M6 of field-2)", "INSTALL_TEXT", "ALTER ROLE db_datareader ADD MEMBER [fix_test];\n",
-     "REVOKE EXECUTE ON dbo.CompareQueryVariants FROM [fix_test];\nALTER ROLE db_datareader ADD MEMBER [fix_test];\n", "problems_install_stops_at_an_error", "has a REVOKE outside its comments"),
+     "REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM [fix_test];\nALTER ROLE db_datareader ADD MEMBER [fix_test];\n", "problems_install_stops_at_an_error", "has a REVOKE outside its comments"),
     ("t4: a REVOKE of EXECUTE between a line comment that holds a block comment start and a line comment that holds its end (#175, field-2 A4)", "INSTALL_TEXT",
      "ALTER ROLE db_datareader ADD MEMBER [fix_test];\n",
-     "-- note /*\nREVOKE EXECUTE ON dbo.CompareQueryVariants FROM [fix_test];\n-- */\nALTER ROLE db_datareader ADD MEMBER [fix_test];\n", "problems_install_stops_at_an_error", "has a REVOKE outside its comments"),
+     "-- note /*\nREVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM [fix_test];\n-- */\nALTER ROLE db_datareader ADD MEMBER [fix_test];\n", "problems_install_stops_at_an_error", "has a REVOKE outside its comments"),
+    # #384 D2 and D4: the refusal of a local object, the DENY to the agents' users in master, and the proof as each login
+    ("t6: the refusal 50010 of a local object is never true (#384 D2)", "INSTALL_TEXT", "IF OBJECT_ID(N'[$(copy_db)].dbo.sp_CompareQueryVariants') IS NOT NULL", "IF 1 = 0",
+     "problems_install_master_rights", "no refusal 50010"),
+    ("t6: the agents' users are not denied CONTROL on the procedure (#384 D4)", "INSTALL_TEXT",
+     "             + N'DENY CONTROL ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';'\n", "", "problems_install_master_rights", "does not DENY CONTROL"),
+    ("t6: the agents' users are not denied TAKE OWNERSHIP on the procedure (#384 D4)", "INSTALL_TEXT",
+     "\n             + N'DENY TAKE OWNERSHIP ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';';", ";", "problems_install_master_rights", "does not DENY TAKE OWNERSHIP"),
+    ("t6: the proof runs as the login of the script, not as the agents' login (#384 D4)", "INSTALL_TEXT", "    EXECUTE AS LOGIN = @login;\n", "",
+     "problems_install_master_rights", "does not run EXECUTE AS LOGIN"),
+    ("t6: the proof counts an answer of NULL as no right (#384 D4)", "INSTALL_TEXT",
+     "@alter = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER'), 1)", "@alter = HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER')",
+     "problems_install_master_rights", "does not read ALTER with ISNULL"),
+    ("t6: the proof throws only for a sum above 99 (#384 D4)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
+     "IF @alter + @control + @take + @master_control + @synonym > 99", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: the proof leaves CONTROL on master out of the condition (#384 round 2, F3)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
+     "IF @alter + @control + @take + @synonym > 0", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: the proof leaves CREATE SYNONYM out of the condition (#384 round 3, F8)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
+     "IF @alter + @control + @take + @master_control > 0", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: install.sql makes no DENY of CREATE SYNONYM (#384 round 3, F8)", "INSTALL_TEXT", "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';",
+     "N'SELECT 1;';", "problems_install_master_rights", "has 0 batches with a DENY CREATE SYNONYM TO"),
+    ("t6: the DENY of CREATE SYNONYM goes to fix_test and not to the agents' principal (#384 round 3, F8)", "INSTALL_TEXT", "QUOTENAME(N'$(agents_principal)') + N';';",
+     "QUOTENAME(N'fix_test') + N';';", "problems_install_master_rights", "is not the DENY to QUOTENAME(agents_principal)"),
+    ("t6: the proof does not read CREATE SYNONYM (#384 round 3, F8)", "INSTALL_TEXT", "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)",
+     "@synonym = 0", "problems_install_master_rights", "does not read CREATE SYNONYM in the copy"),
+    ("t6: the proof reads CREATE SYNONYM in master and not in the copy (#384 round 3, F8)", "INSTALL_TEXT", "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)",
+     "@synonym = ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CREATE SYNONYM'), 1)", "problems_install_master_rights", "does not read CREATE SYNONYM in the copy"),
+    ("t6: the proof reads CONTROL on master with no ISNULL (#384 round 2, F3)", "INSTALL_TEXT",
+     "@master_control = ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL'), 1)", "@master_control = HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL')",
+     "problems_install_master_rights", "does not read CONTROL on master"),
+    ("t6: the proof does not stop the install (#384 D4)", "INSTALL_TEXT", "THROW 50011, @message, 1;", "PRINT @message;", "problems_install_master_rights", "0 batches with a THROW 50011"),
     # #472: the password is only the value of PASSWORD in a plain login statement, and the guard is a PWDCOMPARE batch after it
     ("t5: the login batch compares the password, the shape that SQL Server records whole (#472)", "INSTALL_TEXT",
      "BEGIN\n    ALTER LOGIN\n        [fix_test]\n    WITH\n        PASSWORD = N'$(fix_test_password)';",
@@ -4228,18 +4652,15 @@ FAKE_CUT_PLANTS = [
 ]
 # The planted defects of fix_test.py (DEFECTS), of the rights checks, of install.sql and of the restore, of the offline cases that read them, and of the
 # fakes of sqlcmd (FAKE_CUT_PLANTS and PROCESS_FAKE_PLANTS). The README gives the same number.
-PLANT_TOTAL = 339
+PLANT_TOTAL = 421
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
-    "the login has a right that can change data on 2 objects, for example [dbo].[CompareQueryVariants], [dbo].[Posts]",
-    "the login has a right that can change data on 4 schemas",
-    "the login cannot view the definition of dbo.CompareQueryVariants, so the step cannot check it"]
+    "the login has a right that can change data on 1 objects, for example [dbo].[Posts]",
+    "the login has a right that can change data on 4 schemas"]
 SERVERADMIN_REASONS = [
     "the login has server permissions that are not on the allow list: ALTER ANY ENDPOINT, ALTER RESOURCES, ALTER SERVER STATE, ALTER SETTINGS, CREATE ENDPOINT, SHUTDOWN, VIEW SERVER PERFORMANCE STATE, VIEW SERVER SECURITY STATE, VIEW SERVER STATE",
-    "the login has database permissions that are not on the allow list: VIEW DATABASE PERFORMANCE STATE, VIEW DATABASE SECURITY STATE, VIEW DATABASE STATE",
-    "the login cannot view the definition of dbo.CompareQueryVariants, so the step cannot check it",
-    "dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is NULL, and settings.harness_sha256 is <installed>"]
+    "the login has database permissions that are not on the allow list: VIEW DATABASE PERFORMANCE STATE, VIEW DATABASE SECURITY STATE, VIEW DATABASE STATE"]
 # The reasons after these four depend on the instance (how many databases and users there are), so the case pins these only.
 SYSADMIN_FIRST_REASONS = [
     "the login is a member of sysadmin (IS_SRVROLEMEMBER gave 1)",
@@ -4351,14 +4772,14 @@ class LiveTests(unittest.TestCase):
             self.assertEqual((again["status"], again["already_done"], again["reasons"]), ("error", True, out["reasons"]))
 
     def test_the_check_row_reaches_the_client_before_the_variants_start(self):
-        # With the course harness in between, the check row reaches the client even without the flush (measured), so a variant
+        # With the procedure in between, the check row reaches the client even without the flush (measured), so a variant
         # that waits does not show whether the step sends the check row itself. This case takes the step's own batch and puts a wait where
         # the harness call is. Without the RAISERROR after the check row, the real sqlcmd prints nothing at its -t limit.
         action = live_action(SETTINGS, [{"variant_id": 1, "variant_name": "o", "variant_sql": "SELECT 1 AS a;"},
                                         {"variant_id": 2, "variant_name": "v", "variant_sql": "SELECT 1 AS a;"}])
         batch = fix_test.build_run_batch(action["payload"], SETTINGS)
-        self.assertEqual(batch.count("EXECUTE dbo.CompareQueryVariants"), 1)
-        batch = re.sub(r"EXECUTE dbo\.CompareQueryVariants[^\n]*", "WAITFOR DELAY '00:00:12';", batch)
+        self.assertEqual(batch.count("EXECUTE dbo.sp_CompareQueryVariants"), 1)
+        batch = re.sub(r"EXECUTE dbo\.sp_CompareQueryVariants[^\n]*", "WAITFOR DELAY '00:00:12';", batch)
         password, _ = fix_test.read_password(SETTINGS)
         with self.assertRaises(fix_test.CallFailed) as caught:
             fix_test.call_sqlcmd(batch, dict(SETTINGS, timeout_seconds=12), password)
@@ -4449,10 +4870,65 @@ class LiveTests(unittest.TestCase):
             {"variant_id": 2, "variant_name": "same", "variant_sql": "SELECT 1 AS x;"}], "live-master", config=dict(live_with_hash(SETTINGS), database="master"))
         self.assertEqual((out["status"], out["continue"]), ("precondition", False), out)
         self.assertEqual(out["reasons"], ["the database has no extended property agent_workflows_copy",
-                                          "the login has a right that can change data on 1 schemas",
+                                          "the login has a right that can change data on 1 objects, for example [dbo].[sp_CompareQueryVariants]",
                                           "the login can open 1 other databases besides the copy, master, tempdb and msdb",
                                           "the copy has DB_CHAINING on (the value is 1)",
-                                          "dbo.CompareQueryVariants is not in the database"])
+                                          "the database has an object named dbo.sp_CompareQueryVariants, which the call would find before the procedure of master",
+                                          "the login has no database-level DENY EXECUTE in the database, so a local object named dbo.sp_CompareQueryVariants that it may execute would run in place of the procedure of master",
+                                          OTHER_DENY_REASON])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no synonym can be made")
+    def test_a_synonym_on_a_temp_table_is_refused_whether_or_not_a_deny_hides_it(self):
+        """Field-2 round 2, finding 5, measured: the agents' login makes a synonym whose base object is #cqv_original_results (the
+        database name before it is ignored, and the name is stored as [#cqv_original_results]), and a variant that reads the synonym
+        reads the temp table of the harness in its own session. Three shapes of the synonym are seen by fix_test and are refused by
+        no_temp_synonym. Three more sit in a schema that the agents' user owns, where a DENY VIEW DEFINITION to fix_test, to public or to a role
+        of fix_test hides the synonym from the checks (sys.synonyms shows nothing to fix_test), and the DENY row is what no_other_deny reads.
+        Everything made is removed at the end, also when the case fails, and a run is then ok."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        as_agents = "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
+        own = "CREATE SCHEMA awl_hid AUTHORIZATION awl_agents;\nGO\n"
+        own_syn = "CREATE SYNONYM awl_hid.awl_syn FOR #cqv_original_results;\nGO\n"
+        shapes = (
+            ("a dbo synonym with a database name", "CREATE SYNONYM dbo.awl_syn FOR tempdb.dbo.#cqv_original_results;\nGO\n", "", [TEMP_SYNONYM_REASON]),
+            ("a dbo synonym with no database name", "CREATE SYNONYM dbo.awl_syn FOR #cqv_original_results;\nGO\n", "", [TEMP_SYNONYM_REASON]),
+            ("a dbo synonym on a global temp table", "CREATE SYNONYM dbo.awl_syn FOR ##awl_global;\nGO\n", "", [TEMP_SYNONYM_REASON]),
+            ("an own-schema synonym that fix_test sees", own + as_agents + own_syn, "", [TEMP_SYNONYM_REASON]),
+            ("an own-schema synonym with a DENY to fix_test", own + as_agents + own_syn,
+             "DENY VIEW DEFINITION ON SCHEMA::awl_hid TO [fix_test];\nGO\n", [OTHER_DENY_REASON]),
+            ("an own-schema synonym with a DENY to public", own + as_agents + own_syn,
+             "DENY VIEW DEFINITION ON SCHEMA::awl_hid TO public;\nGO\n", [OTHER_DENY_REASON]),
+            ("an own-schema synonym with a DENY to a role of fix_test", own + as_agents + own_syn,
+             "CREATE ROLE awl_role;\nALTER ROLE awl_role ADD MEMBER [fix_test];\nDENY VIEW DEFINITION ON SCHEMA::awl_hid TO awl_role;\nGO\n", [OTHER_DENY_REASON]),
+        )
+        drop = (use + "IF OBJECT_ID(N'dbo.awl_syn', N'SN') IS NOT NULL\nBEGIN\n    DROP SYNONYM dbo.awl_syn;\nEND;\n"
+                "IF OBJECT_ID(N'awl_hid.awl_syn', N'SN') IS NOT NULL\nBEGIN\n    DROP SYNONYM awl_hid.awl_syn;\nEND;\n"
+                "IF SCHEMA_ID(N'awl_hid') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_hid;\nEND;\n"
+                "IF DATABASE_PRINCIPAL_ID(N'awl_role') IS NOT NULL\nBEGIN\n    ALTER ROLE awl_role DROP MEMBER [fix_test];\n    DROP ROLE awl_role;\nEND;\nGO\n")
+        try:
+            code, text = live_admin(use + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, "the DENY of CREATE SYNONYM could not be lifted, so that the agents' login can make a synonym before it: " + text[:300])
+            for label, make, deny, reasons in shapes:
+                try:
+                    code, text = live_admin(use + (make if make.startswith("CREATE SCHEMA") else as_agents + make) + "REVERT;\nGO\n")
+                    self.assertEqual(code, 0, f"{label} could not be made: " + text[:300])
+                    if deny:
+                        code, text = live_admin(use + deny)
+                        self.assertEqual(code, 0, f"{label}: the DENY could not be made: " + text[:300])
+                    out = live_run(SETTINGS, variants, "live-temp-synonym")
+                    self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out), ("precondition", False, reasons, False), label + ": " + str(out))
+                finally:
+                    code, text = live_admin(drop)
+                    self.assertEqual(code, 0, f"{label}: the teardown failed: " + text[:300])
+            again = live_run(SETTINGS, variants, "live-temp-synonym-clean")
+            self.assertEqual((again["status"], again["reasons"]), ("ok", []), "a clean copy is refused after the teardown: " + str(again))
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the final teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
     def test_a_variant_that_changes_the_variants_table_is_an_error(self):
         top = "SELECT TOP (5) p.Id FROM dbo.Posts AS p ORDER BY p.Id;"
@@ -4608,14 +5084,15 @@ class LiveTests(unittest.TestCase):
         )
         try:
             code, text = live_admin(
-                f"USE [{database}];\nGO\n"
-                "CREATE OR ALTER FUNCTION dbo.awl_test_fn()\n"
+                USE_MASTER
+                + "CREATE OR ALTER FUNCTION dbo.awl_test_fn()\n"
                 "RETURNS integer\n"
                 "AS\n"
                 "BEGIN\n"
                 "    RETURN 1;\n"
                 "END;\n"
                 "GO\n"
+                f"USE [{database}];\nGO\n"
                 "CREATE OR ALTER PROCEDURE dbo.awl_test_proc\n"
                 "AS\n"
                 "BEGIN\n"
@@ -4635,23 +5112,24 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(code, 0, text[:300])
             for label, appended in shapes:
                 try:
-                    code, text = live_admin(f"USE [{database}];\nGO\n" + HARNESS_SAVE + HARNESS_AS_ALTER
+                    code, text = live_admin(USE_MASTER + HARNESS_SAVE + HARNESS_AS_ALTER
                                             + f"SET @t += NCHAR(10) + N'{appended}';\nEXECUTE sys.sp_executesql\n    @t;\nGO\n")
                     self.assertEqual(code, 0, label + ": " + text[:300])
                     code, text = self.run_install_sql(install_sql)
                     self.assertNotEqual(code, 0, label + ": " + text[:600])
-                    self.assertIn("dbo.CompareQueryVariants names a user object of", text, label)
+                    self.assertIn("sp_CompareQueryVariants in master names a user object of", text, label)
                 finally:
-                    code, text = live_admin(f"USE [{database}];\nGO\n" + HARNESS_RESTORE)
+                    code, text = live_admin(USE_MASTER + HARNESS_RESTORE)
                     self.assertEqual(code, 0, "the harness could not be put back: " + text[:900])
         finally:
             code, text = live_admin(
-                f"USE [{database}];\nGO\n"
-                "IF OBJECT_ID(N'dbo.awl_test_fn', N'FN') IS NOT NULL\n"
+                USE_MASTER
+                + "IF OBJECT_ID(N'dbo.awl_test_fn', N'FN') IS NOT NULL\n"
                 "BEGIN\n"
                 "    DROP FUNCTION dbo.awl_test_fn;\n"
                 "END;\n"
                 "GO\n"
+                f"USE [{database}];\nGO\n"
                 "IF OBJECT_ID(N'dbo.awl_test_proc', N'P') IS NOT NULL\n"
                 "BEGIN\n"
                 "    DROP PROCEDURE dbo.awl_test_proc;\n"
@@ -4674,20 +5152,17 @@ class LiveTests(unittest.TestCase):
     def install_sql_refuses_a_hidden_object_with_a_right(self, install_sql):
         """field-2 L3, measured: with DENY VIEW DEFINITION on dbo.Posts to public and GRANT UPDATE (Score) on it, the step's rights check does
         not see the table (sys.objects and sys.columns hide it from fix_test) and a variant that updates the score runs. So install.sql
-        looks at the objects as fix_test. A hidden object with no right on it is no risk and passes. Three shapes (#93 N3): a column grant
-        of UPDATE, a grant of UPDATE on the table, and a grant of EXECUTE on a procedure. A refused install leaves the step refusing
+        looks at the objects as fix_test. A hidden object with no right on it is no risk and passes. Two shapes (#93 N3): a column grant
+        of UPDATE and a grant of UPDATE on the table. A grant of EXECUTE has no shape, because the database-level DENY EXECUTE of fix_test keeps its effective right at 0. A refused install leaves the step refusing
         (#93 N2, #111): EXECUTE on the harness is denied to fix_test before the check and granted in the last batch, so the next run is
         refused by check 11, until a clean install gives the right. Every right is removed at the end, also when the case fails, and the clean install runs again."""
         database = SETTINGS["database"]
         use = f"USE [{database}];\nGO\n"
-        proc = "CREATE OR ALTER PROCEDURE dbo.awl_test_hidden_proc\nAS\nBEGIN\n    SELECT\n        1 AS a;\nEND;\nGO\n"
         shapes = (
             ("a column grant of UPDATE", "", "dbo.Posts", "[dbo].[Posts]", "GRANT UPDATE (Score) ON dbo.Posts TO public;",
              "REVOKE UPDATE (Score) ON dbo.Posts FROM public;"),
             ("a grant of UPDATE on the table", "", "dbo.Posts", "[dbo].[Posts]", "GRANT UPDATE ON dbo.Posts TO public;",
              "REVOKE UPDATE ON dbo.Posts FROM public;"),
-            ("a grant of EXECUTE on a procedure", proc, "dbo.awl_test_hidden_proc", "[dbo].[awl_test_hidden_proc]",
-             "GRANT EXECUTE ON dbo.awl_test_hidden_proc TO public;", "REVOKE EXECUTE ON dbo.awl_test_hidden_proc FROM public;"),
         )
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
         for label, make, hidden, shown, grant, revoke in shapes:
@@ -4703,10 +5178,9 @@ class LiveTests(unittest.TestCase):
                 self.assertIn(f"fix_test holds a right that can change data on 1 object(s) in {database} that it cannot see, for example {shown}", text, label)
                 out = live_run(SETTINGS, variants, "live-refused-install")
                 self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out), (
-                    "precondition", False, ["the login cannot execute dbo.CompareQueryVariants"], False), label + ": the step runs after a refused install: " + str(out))
+                    "precondition", False, ["the login cannot execute master.dbo.sp_CompareQueryVariants", OTHER_DENY_REASON], False), label + ": the step runs after a refused install: " + str(out))
             finally:
-                code, text = live_admin(use + revoke + f"\nREVOKE VIEW DEFINITION ON {hidden} FROM public;\nGO\n"
-                                        "IF OBJECT_ID(N'dbo.awl_test_hidden_proc', N'P') IS NOT NULL\nBEGIN\n    DROP PROCEDURE dbo.awl_test_hidden_proc;\nEND;\nGO\n")
+                code, text = live_admin(use + revoke + f"\nREVOKE VIEW DEFINITION ON {hidden} FROM public;\nGO\n")
                 self.assertEqual(code, 0, "the revoke failed: " + text[:300])
                 code, text = self.run_install_sql()
                 self.assertEqual(code, 0, "the clean install failed: " + text[:600])
@@ -4721,8 +5195,8 @@ class LiveTests(unittest.TestCase):
         """#111, deny first and grant last. An install that is refused or stops after an earlier clean install must leave fix_test without
         EXECUTE on the harness, whatever the earlier state gave: a direct grant, a grant WITH GRANT OPTION (a REVOKE without CASCADE
         fails on it, Msg 4611) or a grant to public with none to the user (a REVOKE of the user's own grant does not touch it). Two
-        stops: the refusal of 50006 (an object of the copy that the unchanged harness names, made after the install: the course harness
-        names `r`) and a run with no password, which fails in the login step after the start of the changes. After each, the step is
+        stops: the refusal of 50006 (an object of the copy that the unchanged procedure names, made after the install: the procedure in master
+        names `r` and `t`) and a run with no password, which fails in the login step after the start of the changes. After each, the step is
         refused by check 11, with that one reason. A clean install then gives the right back and the step runs. Everything made is
         removed at the end, also when the case fails."""
         database = SETTINGS["database"]
@@ -4730,16 +5204,17 @@ class LiveTests(unittest.TestCase):
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
         priors = (
             ("a grant from a clean install", "", ""),
-            ("a grant WITH GRANT OPTION", "GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test] WITH GRANT OPTION;\nGO\n", ""),
+            ("a grant WITH GRANT OPTION", USE_MASTER + "GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] WITH GRANT OPTION;\nGO\n", ""),
             ("a grant to public and none to the user",
-             "REVOKE EXECUTE ON dbo.CompareQueryVariants FROM [fix_test];\nGRANT EXECUTE ON dbo.CompareQueryVariants TO public;\nGO\n",
-             "REVOKE EXECUTE ON dbo.CompareQueryVariants FROM public;\nGO\n"),
+             USE_MASTER + "REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM [fix_test];\nGRANT EXECUTE ON dbo.sp_CompareQueryVariants TO public;\nGO\n",
+             USE_MASTER + "REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM public;\nGO\n"),
         )
         stops = (
-            ("an object that the harness names, made after the install", "CREATE TABLE dbo.r\n(\n    a integer NOT NULL\n);\nGO\n", True,
-             "dbo.CompareQueryVariants names a user object of"),
+            ("an object that the harness names, made after the install", use + "CREATE TABLE dbo.r\n(\n    a integer NOT NULL\n);\nGO\n", True,
+             "sp_CompareQueryVariants in master names a user object of"),
             ("a run with no password", "", False, "'fix_test_password' scripting variable not defined"),
         )
+        drop_r_use = use
         drop_r = "IF OBJECT_ID(N'dbo.r', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE dbo.r;\nEND;\nGO\n"
         # The script that is under test also makes the clean install, so that a script that never grants (the last batch gone) is seen.
         try:
@@ -4754,26 +5229,28 @@ class LiveTests(unittest.TestCase):
             for prior_label, prior, undo in priors:
                 label = f"{stop_label}, after {prior_label}"
                 try:
-                    code, text = live_admin(use + make + prior)
+                    code, text = live_admin(use + "REVOKE EXECUTE FROM [fix_test];\nGO\n")
+                    self.assertEqual(code, 0, label + ": " + text[:300])
+                    code, text = live_admin(make + prior if make else USE_MASTER + prior)
                     self.assertEqual(code, 0, label + ": " + text[:300])
                     code, text = self.run_install_sql(install_sql, with_password)
                     self.assertNotEqual(code, 0, label + ": the install was not stopped: " + text[:600])
                     self.assertIn(message, text, label)
                     out = live_run(SETTINGS, variants, "live-denied-install")
                     self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out), (
-                        "precondition", False, ["the login cannot execute dbo.CompareQueryVariants"], False), label + ": the step runs after the stopped install: " + str(out))
+                        "precondition", False, ["the login cannot execute master.dbo.sp_CompareQueryVariants"], False), label + ": the step runs after the stopped install: " + str(out))
                 finally:
-                    code, text = live_admin(use + undo + drop_r)
+                    code, text = live_admin((USE_MASTER + undo if undo else "") + drop_r_use + drop_r)
                     self.assertEqual(code, 0, "the teardown failed: " + text[:300])
                     code, text = self.run_install_sql()
                     self.assertEqual(code, 0, "the clean install failed: " + text[:600])
                 again = live_run(SETTINGS, variants, "live-denied-install-after")
                 self.assertEqual((again["status"], again["reasons"]), ("ok", []), label + ": a clean install does not give the right back: " + str(again))
 
-    def refuses_before_any_variant(self, label, setup, teardown, reasons, expect_hash_change=False):
+    def refuses_before_any_variant(self, label, setup, teardown, reasons, expect_hash_change=False, where=None):
         """setup makes the state, the step must refuse it with exactly these reasons before any variant runs, and teardown
         removes what setup made, also when setup or an assert fails."""
-        database = SETTINGS["database"]
+        database = where or SETTINGS["database"]
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
         installed = live_with_hash(SETTINGS)
         try:
@@ -4808,7 +5285,9 @@ class LiveTests(unittest.TestCase):
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
         try:
             code, text = live_admin(use + "IF USER_ID(N'fix_test') IS NOT NULL\nBEGIN\n    DROP USER [fix_test];\nEND;\nGO\n"
-                                    "GRANT EXECUTE ON dbo.CompareQueryVariants TO public;\nGO\n"
+                                    "USE [master];\nGO\nIF USER_ID(N'fix_test') IS NOT NULL\nBEGIN\n    DROP USER [fix_test];\nEND;\nGO\n"
+                                    "GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO public;\nGO\n"
+                                    f"USE [{database}];\nGO\n"
                                     "DENY VIEW DEFINITION ON dbo.Posts TO public;\nGRANT UPDATE (Score) ON dbo.Posts TO public;\nGO\n")
             self.assertEqual(code, 0, text[:300])
             code, text = self.run_install_sql(install_sql)
@@ -4816,11 +5295,11 @@ class LiveTests(unittest.TestCase):
             self.assertIn(f"fix_test holds a right that can change data on 1 object(s) in {database} that it cannot see, for example [dbo].[Posts]", text)
             out = live_run(SETTINGS, variants, "live-first-install")
             self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out),
-                             ("precondition", False, ["the login cannot execute dbo.CompareQueryVariants"], False),
+                             ("precondition", False, ["the login cannot execute master.dbo.sp_CompareQueryVariants", OTHER_DENY_REASON], False),
                              "the step runs after a first install that stopped: " + str(out))
         finally:
-            code, text = live_admin(use + "REVOKE EXECUTE ON dbo.CompareQueryVariants FROM public;\nREVOKE UPDATE (Score) ON dbo.Posts FROM public;\n"
-                                    "REVOKE VIEW DEFINITION ON dbo.Posts FROM public;\nGO\n")
+            code, text = live_admin(USE_MASTER + "REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM public;\nGO\n"
+                                    + use + "REVOKE UPDATE (Score) ON dbo.Posts FROM public;\nREVOKE VIEW DEFINITION ON dbo.Posts FROM public;\nGO\n")
             self.assertEqual(code, 0, "the revoke failed: " + text[:300])
             code, text = self.run_install_sql()
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
@@ -4828,13 +5307,26 @@ class LiveTests(unittest.TestCase):
         self.assertEqual((again["status"], again["reasons"]), ("ok", []), "a clean install does not give the right back: " + str(again))
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
-    def test_a_procedure_that_updates_posts_with_execute_for_public_is_refused(self):
-        self.refuses_before_any_variant(
-            "public-proc",
-            "CREATE OR ALTER PROCEDURE dbo.awl_test_writer\nAS\nBEGIN\n    UPDATE p\n        SET p.Score = p.Score\n    FROM dbo.Posts AS p\n    WHERE p.Id = 1;\nEND;\nGO\n"
-            "GRANT EXECUTE ON dbo.awl_test_writer TO public;\nGO\n",
-            "IF OBJECT_ID(N'dbo.awl_test_writer', N'P') IS NOT NULL\nBEGIN\n    DROP PROCEDURE dbo.awl_test_writer;\nEND;\nGO\n",
-            ["the login has a right that can change data on 1 objects, for example [dbo].[awl_test_writer]"])
+    def test_a_procedure_that_updates_posts_with_execute_for_public_cannot_run_for_fix_test_under_the_deny(self):
+        """The database-level DENY EXECUTE of fix_test beats a grant to public, so the procedure is no right that fix_test holds: the step runs, and
+        fix_test gets Msg 229 when it calls the procedure."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
+        try:
+            code, text = live_admin(
+                use + "CREATE OR ALTER PROCEDURE dbo.awl_test_writer\nAS\nBEGIN\n    UPDATE p\n        SET p.Score = p.Score\n    FROM dbo.Posts AS p\n    WHERE p.Id = 1;\nEND;\nGO\n"
+                "GRANT EXECUTE ON dbo.awl_test_writer TO public;\nGO\n")
+            self.assertEqual(code, 0, text[:400])
+            out = live_run(SETTINGS, variants, "live-public-proc")
+            self.assertEqual((out["status"], out["reasons"]), ("ok", []), out)
+            code, text = live_admin(use + "EXECUTE AS LOGIN = N'fix_test';\nGO\nEXECUTE dbo.awl_test_writer;\nGO\n")
+            self.assertNotEqual(code, 0, text[:400])
+            self.assertIn("Msg 229, Level 14, State 5", text)
+            self.assertIn("The EXECUTE permission was denied on the object 'awl_test_writer'", text)
+        finally:
+            code, text = live_admin(use + "IF OBJECT_ID(N'dbo.awl_test_writer', N'P') IS NOT NULL\nBEGIN\n    DROP PROCEDURE dbo.awl_test_writer;\nEND;\nGO\n")
+            self.assertEqual(code, 0, "the teardown failed: " + text[:400])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no linked server can be made")
     def test_a_linked_server_mapped_for_all_logins_is_refused(self):
@@ -4852,7 +5344,8 @@ class LiveTests(unittest.TestCase):
         self.refuses_before_any_variant(
             "harness-changed", HARNESS_SAVE + HARNESS_AS_ALTER + "SET @t += NCHAR(10) + N'/* changed after install */';\nEXECUTE sys.sp_executesql\n    @t;\nGO\n",
             HARNESS_RESTORE,
-            ["dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is <changed>, and settings.harness_sha256 is <installed>"],
+            ["master.dbo.sp_CompareQueryVariants is not the harness that was installed: its SHA-256 is <changed>, and settings.harness_sha256 is <installed>. " + HASH_ADVICE],
+            where="master",
             expect_hash_change=True)
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so the harness cannot be changed")
@@ -4860,24 +5353,23 @@ class LiveTests(unittest.TestCase):
         require_harness_options(self)
         self.refuses_before_any_variant(
             "harness-execute-as", HARNESS_SAVE + HARNESS_AS_ALTER
-            + "SET @t = STUFF(@t, CHARINDEX(N'AS', @t, CHARINDEX(N'definition*/', @t)), 0, N'WITH EXECUTE AS OWNER' + NCHAR(10));\nEXECUTE sys.sp_executesql\n    @t;\nGO\n",
+            + "SET @t = STUFF(@t, CHARINDEX(N'RECOMPILE', @t) + 9, 0, N', EXECUTE AS OWNER');\nEXECUTE sys.sp_executesql\n    @t;\nGO\n",
             HARNESS_RESTORE,
-            ["dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is <changed>, and settings.harness_sha256 is <installed>",
-             "dbo.CompareQueryVariants runs with EXECUTE AS, so its variants would not run as this login"],
-            expect_hash_change=True)
+            ["master.dbo.sp_CompareQueryVariants is not the harness that was installed: its SHA-256 is <changed>, and settings.harness_sha256 is <installed>. " + HASH_ADVICE,
+             "master.dbo.sp_CompareQueryVariants runs with EXECUTE AS, so its variants would not run as this login"],
+            expect_hash_change=True, where="master")
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no user can be impersonated")
     def test_the_agents_user_cannot_alter_the_harness(self):
         require_harness_options(self)
-        database = SETTINGS["database"]
         installed = live_with_hash(SETTINGS)["harness_sha256"]
         try:
-            code, text = live_admin(f"USE [{database}];\nGO\n" + HARNESS_SAVE + "EXECUTE AS USER = N'awl_agents';\nGO\nALTER PROCEDURE dbo.CompareQueryVariants\nAS\nSELECT\n    1;\nGO\n")
+            code, text = live_admin(USE_MASTER + HARNESS_SAVE + "EXECUTE AS LOGIN = N'awl_agents';\nGO\nALTER PROCEDURE dbo.sp_CompareQueryVariants\nAS\nSELECT\n    1;\nGO\n")
             self.assertNotEqual(code, 0, text[:400])
             self.assertIn("Msg 3701, Level 14, State 20", text)
-            self.assertIn("Cannot alter the procedure 'CompareQueryVariants', because it does not exist or you do not have permission.", text)
+            self.assertIn("Cannot alter the procedure 'sp_CompareQueryVariants', because it does not exist or you do not have permission.", text)
         finally:
-            code, text = live_admin(f"USE [{database}];\nGO\n" + HARNESS_RESTORE)
+            code, text = live_admin(USE_MASTER + HARNESS_RESTORE)
             self.assertEqual(code, 0, "the teardown failed: " + text[:400])
         self.assertEqual(live_with_hash(SETTINGS)["harness_sha256"], installed)
 
@@ -4894,7 +5386,7 @@ class LiveTests(unittest.TestCase):
     def harness_leftovers_check_names_the_tables(self, leftovers_sql):
         """#237 finding 2: each of the four states of the two saved tables is made with a plain table of one column (the harness is not touched), and the check
         must give no problem for neither table and the exact reason for the others. Both tables are dropped before each state and at the end, also when a check fails."""
-        use = f"USE [{SETTINGS['database']}];\nGO\n"
+        use = USE_MASTER
         backup, permissions = "dbo.awl_harness_backup", "dbo.awl_harness_permissions"
         drop = use + "".join(f"IF OBJECT_ID(N'{name}', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE {name};\nEND;\n" for name in (backup, permissions)) + "GO\n"
         shapes = ((False, False, None),
@@ -4903,7 +5395,7 @@ class LiveTests(unittest.TestCase):
                   (True, True, f"{backup} and {permissions} are{HARNESS_LEFTOVERS_TAIL}"))
         check_sql = HARNESS_OPTIONS_SQL + "\n" + leftovers_sql
         # Before the first drop below: an earlier case can keep the only saved copy of the harness (field-2, round 2 on PR 237).
-        self.assertIsNone(harness_options_now(), "a saved table is already in the copy, so this case drops nothing and does not run")
+        self.assertIsNone(harness_options_now(), "a saved table is already in master, so this case drops nothing and does not run")
         try:
             for with_backup, with_permissions, expected in shapes:
                 code, text = live_admin(drop)
@@ -4923,11 +5415,10 @@ class LiveTests(unittest.TestCase):
     def harness_options_check_names_the_setting(self, check_sql, install_sql=None):
         """#221: the harness is made again with each pair of settings, and the check must give no problem for both on and the exact reason for
         each other pair. The saved harness is put back at the end, also when a check fails, and its hash must be the installed one.
-        #233 item 1: install.sql then runs on each pair, and the row it prints must hold the installed hash and yes or no for each setting."""
-        database = SETTINGS["database"]
-        use = f"USE [{database}];\nGO\n"
+        #233 item 1: install.sql then runs on each pair, and stops with its own reason (50009) for each pair with a setting off and prints the installed hash and yes yes for both on."""
+        use = USE_MASTER
         installed = live_with_hash(SETTINGS)["harness_sha256"].upper()
-        head = "dbo.CompareQueryVariants was made with "
+        head = "dbo.sp_CompareQueryVariants was made with "
         shapes = (
             ("ON", "ON", None),
             ("OFF", "ON", f"{head}QUOTED_IDENTIFIER off (sys.sql_modules: uses_quoted_identifier 0, uses_ansi_nulls 1), {HARNESS_OPTIONS_TAIL}"),
@@ -4942,9 +5433,13 @@ class LiveTests(unittest.TestCase):
                 self.assertEqual(code, 0, f"the harness could not be made with QUOTED_IDENTIFIER {quoted} and ANSI_NULLS {nulls}: " + text[:300])
                 self.assertEqual(harness_options_now(check_sql, leftovers=False), expected, f"QUOTED_IDENTIFIER {quoted}, ANSI_NULLS {nulls}")
                 code, text = self.run_install_sql(install_sql)
-                self.assertEqual(code, 0, f"install.sql failed on a harness with QUOTED_IDENTIFIER {quoted} and ANSI_NULLS {nulls}: " + text[:600])
-                row = f"{installed} {'yes' if quoted == 'ON' else 'no'} {'yes' if nulls == 'ON' else 'no'}"
-                self.assertIn(row, text, f"the row of install.sql for QUOTED_IDENTIFIER {quoted} and ANSI_NULLS {nulls} is not '{row}': " + text[:600])
+                if expected is None:
+                    self.assertEqual(code, 0, "install.sql failed on a procedure with QUOTED_IDENTIFIER ON and ANSI_NULLS ON: " + text[:600])
+                    self.assertIn(f"{installed} yes yes", text, "the row of install.sql for both settings on is not '" + installed + " yes yes': " + text[:600])
+                else:
+                    self.assertNotEqual(code, 0, f"install.sql did not stop on a procedure with QUOTED_IDENTIFIER {quoted} and ANSI_NULLS {nulls}: " + text[:600])
+                    self.assertIn("sp_CompareQueryVariants in master was made with QUOTED_IDENTIFIER or ANSI_NULLS off", text,
+                                  f"install.sql gave another reason for QUOTED_IDENTIFIER {quoted} and ANSI_NULLS {nulls}: " + text[:600])
         finally:
             code, text = live_admin(use + HARNESS_RESTORE)
             self.assertEqual(code, 0, "the real restore failed: " + text[:600])
@@ -4961,21 +5456,20 @@ class LiveTests(unittest.TestCase):
         when a check fails, so the harness is the installed one and keeps nothing of the case. Round 1 of #237: every row of sys.database_permissions
         for the harness is read before the user is made, and again after the real restore and the drop of the user, and the two sets must be the same,
         so a restore that leaves the harness with fewer rows fails here even when the check of the user's own rows passed."""
-        database = SETTINGS["database"]
-        use = f"USE [{database}];\nGO\n"
+        use = USE_MASTER
         user = "awl_restore_probe"
         denies = ("ALTER", "CONTROL", "TAKE OWNERSHIP")
         installed = live_with_hash(SETTINGS)["harness_sha256"].upper()
         make = (use + f"IF USER_ID(N'{user}') IS NULL\nBEGIN\n    CREATE USER [{user}] WITHOUT LOGIN;\nEND;\n"
-                + "".join(f"DENY {right} ON dbo.CompareQueryVariants TO [{user}];\n" for right in denies) + "GO\n")
+                + "".join(f"DENY {right} ON dbo.sp_CompareQueryVariants TO [{user}];\n" for right in denies) + "GO\n")
         read = (use + "SELECT\n    pr.name,\n    p.state_desc,\n    p.permission_name\nFROM sys.database_permissions AS p\nJOIN sys.database_principals AS pr\n"
-                "  ON pr.principal_id = p.grantee_principal_id\nWHERE p.class = 1\nAND   p.major_id = OBJECT_ID(N'dbo.CompareQueryVariants')\n"
+                "  ON pr.principal_id = p.grantee_principal_id\nWHERE p.class = 1\nAND   p.major_id = OBJECT_ID(N'dbo.sp_CompareQueryVariants')\n"
                 f"AND   pr.name = N'{user}';\nGO\n")
         drop = use + f"IF USER_ID(N'{user}') IS NOT NULL\nBEGIN\n    DROP USER [{user}];\nEND;\nGO\n"
         # One column with a marker, so that a permission name with a space is one cell and the other lines of the output are not rows.
         # Each catalog column has COLLATE DATABASE_DEFAULT, so a copy whose collation differs from the catalog's does not stop with Msg 451 (field-2, round 2 on PR 237).
         read_all = (use + "SELECT\n    N'perm|' + pr.name COLLATE DATABASE_DEFAULT + N'|' + p.state_desc COLLATE DATABASE_DEFAULT + N'|' + p.permission_name COLLATE DATABASE_DEFAULT\nFROM sys.database_permissions AS p\nJOIN sys.database_principals AS pr\n"
-                    "  ON pr.principal_id = p.grantee_principal_id\nWHERE p.class = 1\nAND   p.major_id = OBJECT_ID(N'dbo.CompareQueryVariants');\nGO\n")
+                    "  ON pr.principal_id = p.grantee_principal_id\nWHERE p.class = 1\nAND   p.major_id = OBJECT_ID(N'dbo.sp_CompareQueryVariants');\nGO\n")
 
         def permissions_of_the_harness():
             code, text = live_admin(read_all)
@@ -5019,9 +5513,12 @@ class LiveTests(unittest.TestCase):
                   + server_roles_sql)
         if in_the_copy:
             create += (f"USE [{database}];\nGO\nIF USER_ID(N'{login}') IS NULL\nBEGIN\n    CREATE USER [{login}] FOR LOGIN [{login}];\nEND;\n"
-                       f"ALTER ROLE db_datareader ADD MEMBER [{login}];\n{roles_sql}GRANT EXECUTE ON dbo.CompareQueryVariants TO [{login}];\nGO\n")
+                       f"ALTER ROLE db_datareader ADD MEMBER [{login}];\n{roles_sql}DENY EXECUTE TO [{login}];\nGO\n"
+                       f"USE [master];\nGO\nIF USER_ID(N'{login}') IS NULL\nBEGIN\n    CREATE USER [{login}] FOR LOGIN [{login}];\nEND;\n"
+                       f"GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [{login}];\nGRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [{login}];\nGO\n")
         drop = (f"USE [{database}];\nGO\nIF USER_ID(N'{login}') IS NOT NULL\nBEGIN\n    DROP USER [{login}];\nEND;\nGO\n"
-                f"USE master;\nGO\nIF SUSER_ID(N'{login}') IS NOT NULL\nBEGIN\n    DROP LOGIN [{login}];\nEND;\nGO\n")
+                f"USE master;\nGO\nIF USER_ID(N'{login}') IS NOT NULL\nBEGIN\n    DROP USER [{login}];\nEND;\nGO\n"
+                f"IF SUSER_ID(N'{login}') IS NOT NULL\nBEGIN\n    DROP LOGIN [{login}];\nEND;\nGO\n")
         with tempfile.TemporaryDirectory() as folder:
             def admin_run(sql, name):
                 path = os.path.join(folder, name)
@@ -5050,9 +5547,7 @@ class LiveTests(unittest.TestCase):
             "the login is a member of db_datawriter (IS_MEMBER gave 1)",
             "the login has database permissions that are not on the allow list: DELETE, INSERT, UPDATE",
             "the login has a right that can change data on 1 objects, for example [dbo].[Posts]",
-            "the login has a right that can change data on 4 schemas",
-            "the login cannot view the definition of dbo.CompareQueryVariants, so the step cannot check it",
-            "dbo.CompareQueryVariants is not the harness that was installed: its SHA-256 is NULL, and settings.harness_sha256 is <installed>"])
+            "the login has a right that can change data on 4 schemas"])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no login can be made")
     def test_a_login_in_db_ddladmin_is_refused(self):
@@ -5090,6 +5585,260 @@ class LiveTests(unittest.TestCase):
                     "    EXECUTE sys.sp_addextendedproperty\n        @name = N'agent_workflows_copy',\n        @value = @v;\nEND;\nGO\n")
         self.refuses_before_any_variant("marker-on-table", setup, teardown, ["the database has no extended property agent_workflows_copy"])
 
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_a_local_procedure_a_renamed_procedure_and_a_synonym_fail_for_fix_test_under_the_deny(self):
+        self.install_sql_denies_a_local_name(INSTALL_SQL)
+
+    def install_sql_denies_a_local_name(self, install_sql):
+        """#384: the agents' user holds db_ddladmin, so it can make a procedure, rename one or make a synonym with the name that the step calls
+        in the copy, where it is found before the procedure of master. Each of the three is made as the agents' login, EXECUTE is granted to fix_test on
+        it (the worst case: any later grant), and the call of the step is made as fix_test with the check of the batch bypassed: it must fail with
+        Msg 229 and run no fake, because of the database-level DENY EXECUTE that install.sql makes. The step itself must refuse first, with the reason
+        of the check of the batch. The user fix_test is dropped in the copy before the install under test, so that only the user batch can make the DENY."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        name = fix_test.HARNESS_CALL
+        as_agents = "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
+        fake = "CREATE PROCEDURE dbo.awl_pre_evil\nAS\nSELECT\n    N'fake ran' AS fake;\nGO\n"
+        shapes = (
+            ("a local procedure", f"CREATE PROCEDURE {name}\nAS\nSELECT\n    N'fake ran' AS fake;\nGO\n", f"GRANT EXECUTE ON {name} TO [fix_test];\nGO\n"),
+            ("a renamed procedure", fake + f"EXECUTE sys.sp_rename N'dbo.awl_pre_evil', N'sp_CompareQueryVariants', N'OBJECT';\nGO\n",
+             f"GRANT EXECUTE ON {name} TO [fix_test];\nGO\n"),
+            ("a synonym", fake + f"CREATE SYNONYM {name} FOR dbo.awl_pre_evil;\nGO\n",
+             f"GRANT EXECUTE ON {name} TO [fix_test];\nGRANT EXECUTE ON dbo.awl_pre_evil TO [fix_test];\nGO\n"))
+        drop = (use + f"IF OBJECT_ID(N'{name}', N'SN') IS NOT NULL\nBEGIN\n    DROP SYNONYM {name};\nEND;\n"
+                f"IF OBJECT_ID(N'{name}', N'P') IS NOT NULL\nBEGIN\n    DROP PROCEDURE {name};\nEND;\n"
+                "IF OBJECT_ID(N'dbo.awl_pre_evil', N'P') IS NOT NULL\nBEGIN\n    DROP PROCEDURE dbo.awl_pre_evil;\nEND;\nGO\n")
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
+        try:
+            code, text = live_admin(use + "IF USER_ID(N'fix_test') IS NOT NULL\nBEGIN\n    DROP USER [fix_test];\nEND;\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertEqual(code, 0, "the install failed: " + text[:600])
+            code, text = live_admin(use + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, "the DENY of CREATE SYNONYM could not be lifted, so that the agents' login can make a synonym before it: " + text[:300])
+            for label, make, grant in shapes:
+                try:
+                    code, text = live_admin(use + as_agents + make + "REVERT;\nGO\n")
+                    self.assertEqual(code, 0, f"{label} could not be made as the agents' login: " + text[:300])
+                    code, text = live_admin(use + grant)
+                    self.assertEqual(code, 0, text[:300])
+                    code, text = live_admin(use + "EXECUTE AS LOGIN = N'fix_test';\nGO\n" + f"EXECUTE {name};\nGO\n")
+                    self.assertNotEqual(code, 0, f"{label}: fix_test ran it: " + text[:300])
+                    self.assertIn("The EXECUTE permission was denied on the object 'sp_CompareQueryVariants'", text, label)
+                    self.assertNotIn("fake ran", text, label)
+                    out = live_run(SETTINGS, variants, "live-local-name")
+                    self.assertEqual((out["status"], out["continue"], "variants" in out), ("precondition", False, False), label + ": " + str(out))
+                    self.assertIn(f"the database has an object named {name}, which the call would find before the procedure of master", out["reasons"], label)
+                finally:
+                    code, text = live_admin(drop)
+                    self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+        again = live_run(SETTINGS, variants, "live-local-name-after")
+        self.assertEqual((again["status"], again["reasons"]), ("ok", []), "a clean install does not give the right back: " + str(again))
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_refuses_a_copy_that_holds_an_object_of_that_name(self):
+        self.install_sql_refuses_a_copy_with_an_object_of_the_name(INSTALL_SQL)
+
+    def install_sql_refuses_a_copy_with_an_object_of_the_name(self, install_sql):
+        """#384: a procedure or a synonym named dbo.sp_CompareQueryVariants that the agents' login made in the copy stops the install (error 50010) with
+        the name of the object in the text, and the clean install runs again at the end, also when the case fails."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        name = fix_test.HARNESS_CALL
+        shapes = (("a local procedure", f"CREATE PROCEDURE {name}\nAS\nSELECT\n    1 AS a;\nGO\n"),
+                  ("a synonym", f"CREATE SYNONYM {name} FOR dbo.Posts;\nGO\n"))
+        drop = (use + f"IF OBJECT_ID(N'{name}', N'SN') IS NOT NULL\nBEGIN\n    DROP SYNONYM {name};\nEND;\n"
+                f"IF OBJECT_ID(N'{name}', N'P') IS NOT NULL\nBEGIN\n    DROP PROCEDURE {name};\nEND;\nGO\n")
+        try:
+            for label, make in shapes:
+                try:
+                    code, text = live_admin(use + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\n")
+                    self.assertEqual(code, 0, "the DENY of CREATE SYNONYM could not be lifted, so that the agents' login can make a synonym before it: " + text[:300])
+                    code, text = live_admin(use + "EXECUTE AS LOGIN = N'awl_agents';\nGO\n" + make + "REVERT;\nGO\n")
+                    self.assertEqual(code, 0, f"{label} could not be made: " + text[:300])
+                    code, text = self.run_install_sql(install_sql)
+                    self.assertNotEqual(code, 0, label + ": the install was not stopped: " + text[:600])
+                    self.assertIn(f"{database} has an object named {name}, which the step would find before the procedure of master", text, label)
+                finally:
+                    code, text = live_admin(drop)
+                    self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+        finally:
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no right can be made")
+    def test_install_sql_denies_the_agents_logins_in_master_and_its_proof_fails_without_the_deny(self):
+        self.install_sql_denies_the_agents_logins_in_master(INSTALL_SQL)
+
+    def install_sql_denies_the_agents_logins_in_master(self, install_sql):
+        """#384: the agents' login is made a member of db_owner of master and its DENY on the procedure is taken away, so it holds ALTER, CONTROL and
+        TAKE OWNERSHIP (read as the login: 1, 1, 1). An install with the DENY statement cut out must stop in its proof (error 50011) and leave the
+        rights as they were. The install under test gives the DENY back, which lowers the three rights on the procedure to 0 for a member of db_owner,
+        and still stops in its proof (error 50011) because the login holds CONTROL on master itself (F3 of the second review: a DENY on the procedure does
+        not reach it). The login and the state of the DENY are put back at the end by the clean install, which passes, also when the case fails."""
+        database = SETTINGS["database"]
+        master = USE_MASTER
+        what = "N'master.dbo.sp_CompareQueryVariants', N'OBJECT'"
+        read = (f"USE [{database}];\nGO\nEXECUTE AS LOGIN = N'awl_agents';\nGO\nSELECT\n    CONCAT(N'perms|', HAS_PERMS_BY_NAME({what}, N'ALTER'), N'|', "
+                f"HAS_PERMS_BY_NAME({what}, N'CONTROL'), N'|', HAS_PERMS_BY_NAME({what}, N'TAKE OWNERSHIP'));\nGO\nREVERT;\nGO\n")
+
+        def rights():
+            code, text = live_admin(read)
+            self.assertEqual(code, 0, text[:300])
+            found = re.search(r"perms\|(\d)\|(\d)\|(\d)", text)
+            self.assertIsNotNone(found, text[:300])
+            return found.groups()
+
+        with open(install_sql, encoding="utf-8", newline="") as f:
+            real = f.read()
+        deny = ("        @sql = N'DENY ALTER ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';'\n"
+                "             + N'DENY CONTROL ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';'\n"
+                "             + N'DENY TAKE OWNERSHIP ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';';\n")
+        self.assertEqual(INSTALL_TEXT.count(deny), 1, "the DENY of the agents' logins is not in install.sql once")
+        try:
+            code, text = live_admin(master + "IF USER_ID(N'awl_agents') IS NULL\nBEGIN\n    CREATE USER [awl_agents] FOR LOGIN [awl_agents];\nEND;\n"
+                                    "ALTER ROLE db_owner ADD MEMBER [awl_agents];\nREVOKE ALTER, CONTROL, TAKE OWNERSHIP ON dbo.sp_CompareQueryVariants FROM [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            self.assertEqual(rights(), ("1", "1", "1"), "the login is not an owner of the procedure before the install")
+            with tempfile.TemporaryDirectory() as folder:
+                without = os.path.join(folder, "install.sql")
+                with open(without, "w", encoding="utf-8", newline="") as f:
+                    f.write(real.replace(deny, "        @sql = N'SELECT 1;';\n"))
+                code, text = self.run_install_sql(without)
+                self.assertNotEqual(code, 0, "an install with no DENY for the agents' logins was not stopped by its proof: " + text[:600])
+                self.assertIn("holds a right that the DENY does not remove", text)
+            self.assertEqual(rights(), ("1", "1", "1"), "the failed proof changed the rights")
+            code, text = self.run_install_sql(install_sql)
+            self.assertNotEqual(code, 0, "the install passed with the login in db_owner of master: " + text[:600])
+            self.assertIn("holds a right that the DENY does not remove", text)
+            self.assertIn("CONTROL on master 1", text)
+            self.assertEqual(rights(), ("0", "0", "0"), "the DENY of the install does not lower the rights on the procedure for a member of db_owner of master")
+        finally:
+            code, text = live_admin(master + "IF IS_ROLEMEMBER(N'db_owner', N'awl_agents') = 1\nBEGIN\n    ALTER ROLE db_owner DROP MEMBER [awl_agents];\nEND;\nGO\n")
+            self.assertEqual(code, 0, "the login could not be taken out of db_owner: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+        self.assertEqual(rights(), ("0", "0", "0"))
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_denies_create_synonym_to_the_agents_login(self):
+        self.install_sql_denies_create_synonym(INSTALL_SQL)
+
+    def install_sql_denies_create_synonym(self, install_sql):
+        """#384 round 3, F8: the checks of the step's batch run once, before the harness, so a synonym that the agents' login makes while the harness
+        runs would read the #cqv_ tables of the session and let a wrong variant match. After the install, the agents' login gets Msg 262 for
+        CREATE SYNONYM for a temp table of the harness, in dbo and in a schema of its own, whether or not it tries to REVOKE the DENY (a REVOKE of a
+        permission to oneself is refused), and no synonym is left in the copy. No race: the DENY is read from its effect, in each place. The install
+        under test makes the DENY, after the DENY of an earlier install is lifted, so a planted install with no DENY stops in its own proof (error 50011)
+        before the first check of this case."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        as_agents = "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
+        target = "tempdb.dbo.#cqv_original_results"
+        drop = (use + "IF OBJECT_ID(N'dbo.awl_late_scores', N'SN') IS NOT NULL\nBEGIN\n    DROP SYNONYM dbo.awl_late_scores;\nEND;\n"
+                "IF OBJECT_ID(N'awl_own.s1', N'SN') IS NOT NULL\nBEGIN\n    DROP SYNONYM awl_own.s1;\nEND;\n"
+                "IF SCHEMA_ID(N'awl_own') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_own;\nEND;\nGO\n")
+        count = use + "SELECT\n    CONCAT(N'synonyms|', COUNT_BIG(*))\nFROM sys.synonyms;\nGO\n"
+        has = use + as_agents + "SELECT\n    CONCAT(N'has|', HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'));\nGO\nREVERT;\nGO\n"
+
+        def refused(label):
+            for where, name in (("dbo", "dbo.awl_late_scores"), ("a schema of its own", "awl_own.s1")):
+                code, text = live_admin(use + as_agents + f"CREATE SYNONYM {name} FOR {target};\nGO\nREVERT;\nGO\n")
+                self.assertNotEqual(code, 0, f"{label}: the agents' login made a synonym in {where}: " + text[:300])
+                self.assertIn("Msg 262", text, f"{label}, {where}")
+                self.assertIn(f"CREATE SYNONYM permission denied in database '{database}'", text, f"{label}, {where}")
+
+        try:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, "the DENY of an earlier install could not be lifted: " + text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertEqual(code, 0, "the install failed: " + text[:600])
+            code, text = live_admin(use + "CREATE SCHEMA awl_own AUTHORIZATION awl_agents;\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            refused("after the install")
+            code, text = live_admin(has)
+            self.assertEqual(code, 0, text[:300])
+            self.assertIn("has|0", text)
+            live_admin(use + as_agents + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\nREVERT;\nGO\n")
+            refused("after the REVOKE of the agents' login")
+            code, text = live_admin(has)
+            self.assertEqual(code, 0, text[:300])
+            self.assertIn("has|0", text, "the REVOKE of the agents' login lifted the DENY")
+            code, text = live_admin(count)
+            self.assertEqual(code, 0, text[:300])
+            self.assertIn("synonyms|0", text, "a synonym was made")
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no right can be made")
+    def test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy(self):
+        self.install_sql_proof_stops_for_create_synonym(INSTALL_SQL)
+
+    def install_sql_proof_stops_for_create_synonym(self, install_sql):
+        """#384 round 3, F8: the agents' login is a member of sysadmin, which passes every DENY (a member of db_owner of the copy does not: the DENY
+        to its user lowers CREATE SYNONYM to 0, measured). The proof reads CREATE SYNONYM in the copy as that login and the install stops with
+        error 50011, with the value in the text ("in <copy>: CREATE SYNONYM 1"). The master values of a sysadmin are 1 too, so the case holds the
+        value of the copy and the proof's own text; a proof that reads no CREATE SYNONYM says 0 there. The login leaves sysadmin at the end and the
+        clean install passes, also when the case fails."""
+        database = SETTINGS["database"]
+        try:
+            code, text = live_admin(USE_MASTER + "ALTER SERVER ROLE sysadmin ADD MEMBER [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertNotEqual(code, 0, "the install passed with the agents' login in sysadmin: " + text[:600])
+            self.assertIn("holds a right that the DENY does not remove", text)
+            self.assertIn(f"in {database}: CREATE SYNONYM 1)", text)
+        finally:
+            code, text = live_admin(USE_MASTER + "IF IS_SRVROLEMEMBER(N'sysadmin', N'awl_agents') = 1\nBEGIN\n    ALTER SERVER ROLE sysadmin DROP MEMBER [awl_agents];\nEND;\nGO\n")
+            self.assertEqual(code, 0, "the login could not be taken out of sysadmin: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    def test_types_differ_is_reported_and_never_matched(self):
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": "SELECT TOP (5) CONVERT(integer, p.Id) AS c2 FROM dbo.Posts AS p ORDER BY p.Id;"},
+            {"variant_id": 2, "variant_name": "bigint", "variant_sql": "SELECT TOP (5) CONVERT(bigint, p.Id) AS c2 FROM dbo.Posts AS p ORDER BY p.Id;"},
+            {"variant_id": 3, "variant_name": "same", "variant_sql": "SELECT TOP (5) p.Id AS c2 FROM dbo.Posts AS p ORDER BY p.Id;"}], "live-types-differ")
+        self.assertEqual((out["status"], out["continue"], out["matching"]), ("ok", True, [3]), out)
+        self.assertEqual([(v["results_match"], v["types_match"]) for v in out["variants"]], [("original", "original"), ("types differ", "NO"), ("yes", "yes")])
+        self.assertTrue(any("results_match types differ" in r and "so it is not counted as matching" in r for r in out["reasons"]), out["reasons"])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no right can be made")
+    def test_fix_test_with_only_execute_and_view_definition_in_master_passes_and_an_extra_right_is_refused(self):
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}]
+        code, text = live_admin(USE_MASTER + "SELECT\n    CONCAT(N'grant|', p.permission_name, N'|', p.state_desc)\nFROM sys.database_permissions AS p\n"
+                                "JOIN sys.database_principals AS u\n  ON u.principal_id = p.grantee_principal_id\nWHERE u.name = N'fix_test'\nAND   p.state_desc IN (N'GRANT', N'GRANT_WITH_GRANT_OPTION');\nGO\n")
+        self.assertEqual(code, 0, text[:300])
+        self.assertEqual(sorted(re.findall(r"grant\|([A-Z ]+)\|", text)), ["CONNECT", "EXECUTE", "VIEW DEFINITION"], "fix_test holds other grants in master: " + text[:300])
+        first = live_run(SETTINGS, variants, "live-master-rights-first")
+        self.assertEqual((first["status"], first["reasons"], first["matching"]), ("ok", [], [2]), first)
+        extras = (("a member of db_datawriter of master", "ALTER ROLE db_datawriter ADD MEMBER [fix_test];\n", "ALTER ROLE db_datawriter DROP MEMBER [fix_test];\n", 3),
+                  ("ALTER on the procedure", "GRANT ALTER ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "REVOKE ALTER ON dbo.sp_CompareQueryVariants FROM [fix_test];\n", 1))
+        for label, give, take, count in extras:
+            try:
+                code, text = live_admin(USE_MASTER + give + "GO\n")
+                self.assertEqual(code, 0, label + ": " + text[:300])
+                out = live_run(SETTINGS, variants, "live-master-rights")
+                self.assertEqual((out["status"], out["continue"], "variants" in out), ("precondition", False, False), label + ": " + str(out))
+                self.assertEqual(out["reasons"], [f"the login holds {count} rights in master that change something (ALTER, CONTROL or TAKE OWNERSHIP on "
+                                                  f"{fix_test.HARNESS}, or ALTER, INSERT, UPDATE, DELETE or CONTROL on master)"], label)
+            finally:
+                code, text = live_admin(USE_MASTER + take + "GO\n")
+                self.assertEqual(code, 0, "the revoke failed: " + text[:300])
+            again = live_run(SETTINGS, variants, "live-master-rights-after")
+            self.assertEqual((again["status"], again["reasons"]), ("ok", []), label + ": " + str(again))
+
 
 @unittest.skipIf(SETTINGS is None or not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "no live settings or no admin program (see README.md, Live cases)")
 class LivePlantedDefectTests(unittest.TestCase):
@@ -5097,7 +5846,12 @@ class LivePlantedDefectTests(unittest.TestCase):
 
     def test_each_planted_defect_of_install_sql_fails_its_case(self):
         require_harness_options(self)
-        cases = {"names": ("install_sql_refuses_a_harness_that_names", "test_install_sql_refuses_a_harness_that_calls_a_user_object"),
+        cases = {"local": ("install_sql_denies_a_local_name", "test_a_local_procedure_a_renamed_procedure_and_a_synonym_fail_for_fix_test_under_the_deny"),
+                 "named": ("install_sql_refuses_a_copy_with_an_object_of_the_name", "test_install_sql_refuses_a_copy_that_holds_an_object_of_that_name"),
+                 "agents": ("install_sql_denies_the_agents_logins_in_master", "test_install_sql_denies_the_agents_logins_in_master_and_its_proof_fails_without_the_deny"),
+                 "synonym": ("install_sql_denies_create_synonym", "test_install_sql_denies_create_synonym_to_the_agents_login"),
+                 "proofsynonym": ("install_sql_proof_stops_for_create_synonym", "test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy"),
+                 "names": ("install_sql_refuses_a_harness_that_names", "test_install_sql_refuses_a_harness_that_calls_a_user_object"),
                  "denies": ("install_sql_leaves_the_step_refused", "test_a_refused_or_failed_install_leaves_the_step_refused"),
                  "first": ("install_sql_leaves_a_first_install_refused", "test_a_first_install_that_stops_leaves_the_step_refused"),
                  "hidden": ("install_sql_refuses_a_hidden_object_with_a_right", "test_install_sql_refuses_a_table_that_a_deny_of_view_definition_hides_from_fix_test"),
@@ -5124,8 +5878,7 @@ class LivePlantedDefectTests(unittest.TestCase):
         require_harness_options(self)
         # The plant of the restore: the admin session has QUOTED_IDENTIFIER off, and without the SET lines the harness is made again with it
         # off. The compare with the saved values must throw. The real restore then puts the harness back.
-        database = SETTINGS["database"]
-        use = f"USE [{database}];\nGO\n"
+        use = USE_MASTER
         installed = live_with_hash(SETTINGS)["harness_sha256"].upper()
         try:
             code, text = live_admin(use + HARNESS_SAVE)

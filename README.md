@@ -25,7 +25,7 @@ The lab builds one workflow, the morning check. It runs every morning at 7:00 an
 3. Give each finding to an agent that has read-only tools and a cost limit.
 4. Check that every number in the agent's report exists in the data from step 1.
 5. Send the report.
-6. Wait for a person to approve a proposed fix. Then test the fix on a copy of the database with `dbo.CompareQueryVariants` from course 1 module 06a, and write the fix test results to their own file after the wait.
+6. Wait for a person to approve a proposed fix. Then test the fix on a copy of the database with `sp_CompareQueryVariants` of DarlingData, installed in `master`, and write the fix test results to their own file after the wait.
 
 ## Status
 

@@ -10,9 +10,16 @@ agent_workflows_copy on it, and fills a table shaped like the StackOverflow2013
 dbo.Posts with 5000 generated rows. It touches no other database, and it is safe to run
 again: the table is filled only when it is empty.
 
-It does not install dbo.CompareQueryVariants. Run module 06a of course 1 on this
-database for that, with its USE line pointed at the copy, and then run
-components/fix-test/install.sql.
+It does not install sp_CompareQueryVariants. Install it in master, with sqlcmd -I, from
+the public DarlingData repository (sp_CompareQueryVariants/sp_CompareQueryVariants.sql):
+
+    sqlcmd -S <your test instance> -E -b -I -d master -i sp_CompareQueryVariants.sql
+
+The step is tested against DarlingData commit b48695547c1514f5f66b0058939e3254692a1ab5 of dev (version 1.12). install.sql prints
+the SHA-256 8DC606EB9EA09359F45CD2BC05CD80639F0855E995D4A6C5F53CA56FD38FB0C0 for it.
+
+Then run components/fix-test/install.sql. The copy holds no object of that name: the step
+calls dbo.sp_CompareQueryVariants from the copy, and the procedure of master runs there.
 */
 :on error exit
 GO
