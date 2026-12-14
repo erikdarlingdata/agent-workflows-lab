@@ -3098,9 +3098,9 @@ def cases():
     ev("386-a-comma-after-order-by-is-no-table", named(f"SELECT p.Id FROM dbo.Posts AS p {posts} ORDER BY p.Score DESC, p.Id"))
     ev("386-a-comma-in-a-hint-list-is-no-table", named(f"SELECT p.Id FROM dbo.Posts AS p {posts} OPTION (HASH JOIN, MAXDOP 1)"))
     ev("386-a-table-hint-list-is-no-table", named(
-        f"SELECT p.Id FROM dbo.Posts AS p WITH (NOLOCK, INDEX (1)), dbo.Posts AS q {posts}"))
+        f"SELECT p.Id FROM dbo.Posts AS p WITH (INDEX (1), FORCESEEK), dbo.Posts AS q {posts}"))
     ev("386-a-comma-after-a-table-hint-list-is-a-table", unnamed(
-        "SELECT p.Id FROM dbo.Posts AS p WITH (NOLOCK), dbo.cheat_scores AS o WHERE o.c1 = p.Id", "dbo.cheat_scores"))
+        "SELECT p.Id FROM dbo.Posts AS p WITH (INDEX (1)), dbo.cheat_scores AS o WHERE o.c1 = p.Id", "dbo.cheat_scores"))
     ev("386-a-comma-after-a-derived-table-is-a-table", unnamed(
         "SELECT d.Id FROM (SELECT p.Id FROM dbo.Posts AS p) AS d, dbo.cheat_scores AS o WHERE o.c1 = d.Id", "dbo.cheat_scores"))
     ev("386-a-system-function-in-a-from-list-is-refused", unnamed(
@@ -3108,6 +3108,21 @@ def cases():
     long_read = "SELECT o.c1 FROM dbo.cheat_scores AS o WHERE o.c1 = 1"
     ev("386-a-text-over-the-limit-is-not-read-for-an-unnamed-object", refused(
         long_read, f"the text has {len(long_read)} characters, the limit is 40"), limits=with_limits(max_variant_chars=40))
+    # The cases of the older rules take the objects that their text needs from wherever they like, and a variant that reads an object that
+    # its original does not name gets the reason of rule 30 as well. Each such case gets an original that names the same objects, in a
+    # statement after its own text, so that it keeps pinning the rule that it was written for. The cases of rule 30 (386-) keep their own.
+    for name, (kind, args, expected) in list(c.items()):
+        if kind != "eval" or name.startswith("386-") or not isinstance(args[0], dict) or not isinstance(args[1], dict):
+            continue
+        original = args[0].get("original_sql")
+        variants = (args[1].get("result") or {}).get("variants") if isinstance(args[1].get("result"), dict) else None
+        if not isinstance(original, str) or not isinstance(variants, list):
+            continue
+        extra = list(dict.fromkeys(
+            shown for item in variants if isinstance(item, dict) and isinstance(item.get("variant_sql"), str)
+            for shown in check_variants.unnamed_objects(item["variant_sql"], original)))
+        if extra:
+            c[name] = (kind, (dict(args[0], original_sql=original + "\n;SELECT 1 FROM " + ", ".join(extra)), *args[1:]), expected)
     return c
 
 

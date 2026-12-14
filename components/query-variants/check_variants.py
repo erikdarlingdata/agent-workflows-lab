@@ -1233,7 +1233,10 @@ def objects_read(sql):
             call = OBJECT_CALL.match(text, pos) is not None
             expected, frame[1] = frame[1], False
             if word in OBJECT_SOURCE_WORDS:
-                if not (previous == "DISTINCT" or (word == "FROM" and frame[2] == "TRIM")):
+                # The FROM of TRIM and of IS DISTINCT FROM holds an expression, DELETE FROM names the table that it writes, and FETCH ... FROM
+                # names a cursor: none of them is a table that the text reads.
+                if not (previous == "DISTINCT" or (word == "FROM" and frame[2] == "TRIM")
+                        or (word == "FROM" and (previous == "DELETE" or statement == "FETCH"))):
                     frame[0] = frame[0] or word in OBJECT_LIST_WORDS
                     expected = True
                 frame[1] = expected
