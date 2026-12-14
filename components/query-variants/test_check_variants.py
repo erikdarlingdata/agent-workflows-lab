@@ -3041,7 +3041,7 @@ def cases():
     ev("386-a-name-with-a-letter-outside-ascii-is-another-name-and-is-refused", unnamed(
         ORIGINAL.replace("Posts", "Po" + chr(0x17f) + "ts"), "dbo.Po" + chr(0x17f) + "ts"))
     ev("386-two-reads-of-one-object-give-one-reason", unnamed(
-        "SELECT o.c1 FROM dbo.cheat_scores AS o JOIN dbo.CHEAT_SCORES AS q ON q.c1 = o.c1", "dbo.cheat_scores"))
+        "SELECT o.c1 FROM dbo.cheat_scores AS o JOIN [dbo].cheat_scores AS q ON q.c1 = o.c1", "dbo.cheat_scores"))
     ev("386-two-objects-give-two-reasons-in-order-of-first-appearance", unnamed(
         "SELECT o.c1 FROM ##cheat_global AS g JOIN dbo.cheat_scores AS o ON o.c1 = g.c1", "##cheat_global", "dbo.cheat_scores"))
     ev("386-an-object-that-the-original-does-not-name-is-refused-beside-one-that-it-names", unnamed(
@@ -3061,10 +3061,22 @@ def cases():
     ev("386-a-two-part-name-against-a-one-part-original-is-allowed", named(
         "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656",
         original="SELECT p.Id FROM Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC"))
-    for slug, text in (("brackets", "[dbo].[Posts]"), ("double-quotes", '"dbo"."Posts"'), ("upper-case", "DBO.POSTS"),
-                       ("mixed-case-and-brackets", "[Dbo].posts"), ("one-part-in-brackets", "[posts]"),
+    for slug, text in (("brackets", "[dbo].[Posts]"), ("double-quotes", '"dbo"."Posts"'), ("one-part-in-brackets", "[Posts]"),
                        ("a-name-split-by-a-comment", "dbo/**/./**/Posts")):
         ev(f"386-the-originals-table-with-{slug}-is-allowed", named(f"SELECT p.Id FROM {text} AS p {posts}"))
+    # Names are compared in the case that they are written (F4): on a copy with a case-sensitive collation dbo.posts and dbo.Posts are
+    # two tables, and the user of the fix test can fill a twin with the rows of the original.
+    for slug, text, shown in (("upper-case", "DBO.POSTS", "DBO.POSTS"), ("mixed-case-and-brackets", "[Dbo].posts", "[Dbo].posts"),
+                              ("one-part-in-brackets", "[posts]", "[posts]"), ("a-lower-case-table", "dbo.posts", "dbo.posts"),
+                              ("a-lower-case-one-part-table", "posts", "posts"), ("an-upper-case-schema", "DBO.Posts", "DBO.Posts"),
+                              ("a-double-quoted-lower-case-table", '"dbo"."posts"', "[dbo].[posts]")):
+        ev(f"386-the-originals-table-with-{slug}-is-refused", unnamed(f"SELECT p.Id FROM {text} AS p {posts}", shown))
+    ev("386-a-case-twin-of-the-originals-table-in-a-join-is-refused", unnamed(
+        "SELECT p.Id FROM dbo.Posts AS p JOIN dbo.posts AS q ON q.Id = p.Id WHERE p.OwnerUserId = 22656", "dbo.posts"))
+    ev("386-a-case-twin-of-the-originals-table-is-refused-beside-the-table-itself", unnamed(
+        "SELECT p.Id FROM dbo.posts AS q, dbo.Posts AS p WHERE p.OwnerUserId = 22656", "dbo.posts"))
+    ev("386-a-case-twin-of-a-common-table-expression-name-is-read-as-a-table", unnamed(
+        "WITH r AS (SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656) SELECT a.Id FROM R AS a", "R"))
     ev("386-a-common-table-expression-name-is-allowed", named(G1))
     ev("386-a-common-table-expression-with-a-column-list-is-allowed", named(
         f"WITH r (Id) AS (SELECT p.Id FROM dbo.Posts AS p {posts}) SELECT r.Id FROM r"))
@@ -3162,8 +3174,8 @@ def cases():
         "OUTER APPLY (SELECT TOP (1) r.Score FROM dbo.Posts AS r WHERE r.Id = p.Id) AS y "
         "JOIN (SELECT s.Id FROM dbo.Posts AS s) AS d ON d.Id = p.Id WHERE x.Score > 0 AND y.Score > 0"))
     ev("386-three-spellings-of-the-originals-table-are-one-object", named(
-        "SELECT a.Id FROM [dbo].[Posts] AS a JOIN Posts AS b ON b.Id = a.Id JOIN DBO.posts AS c ON c.Id = a.Id "
-        'JOIN "dbo"."POSTS" AS d ON d.Id = a.Id WHERE a.OwnerUserId = 22656'))
+        "SELECT a.Id FROM [dbo].[Posts] AS a JOIN Posts AS b ON b.Id = a.Id JOIN dbo.Posts AS c ON c.Id = a.Id "
+        'JOIN "dbo"."Posts" AS d ON d.Id = a.Id WHERE a.OwnerUserId = 22656'))
     # Dynamic SQL: SQL that is built in a variable is refused by rule 8, which cannot read the text that runs (also when
     # the original holds the call), and the text of a literal under EXEC is read as a batch of its own.
     ev("386-dynamic-sql-in-a-variable-that-names-an-unnamed-table-is-refused-by-the-variable-sql-rule", refused(
@@ -5624,7 +5636,7 @@ _FINAL_LINE = '                    or (final[0].startswith("#") and not final[0]
 _KEY_LINE = 'found.setdefault(key if len(key) > 1 else ("dbo",) + key, ".".join(piece[1] for piece in pieces))'
 _ROWSETS = 'BUILT_IN_ROWSETS = frozenset(("string_split", "openjson", "generate_series"))'
 _CTE_LINE = ("            if cte_open and cte_name and len(frames) == 1 and one_part and OBJECT_CTE.match(text, pos):\n"
-             "                ctes.add(first[0])\n                cte_name = False")
+             "                ctes.add(first[3])\n                cte_name = False")
 PLANTS.extend([
     ("386: the read of unnamed objects is not run", "    if not too_long:\n        unnamed = unnamed_objects(sql, original_sql)",
      "    if False:\n        unnamed = unnamed_objects(sql, original_sql)", _obj("dbo-cheat-scores-in-a-from")),
@@ -5653,13 +5665,28 @@ PLANTS.extend([
      "386-a-three-part-name-of-the-originals-table-is-refused"),
     ("386: a name of one part is not dbo", _KEY_LINE, 'found.setdefault(key, ".".join(piece[1] for piece in pieces))',
      "386-a-one-part-name-is-dbo-and-is-allowed"),
-    ("386: the letters of a name are not folded", "pieces.append((text.translate(ASCII_FOLD), text, False))",
-     "pieces.append((text, text, False))", "386-the-originals-table-with-upper-case-is-allowed"),
-    ("386: the letters of a name are folded by Unicode", "pieces.append((text.translate(ASCII_FOLD), text, False))",
-     "pieces.append((text.casefold(), text, False))", "386-a-name-with-a-letter-outside-ascii-is-another-name-and-is-refused"),
+    ("386: the letters of a rowset name are not folded", "pieces.append((text.translate(ASCII_FOLD), text, False, text))",
+     "pieces.append((text, text, False, text))", "386-string-split-is-allowed"),
+    ("386: the letters of a name are folded by Unicode", "pieces.append((text.translate(ASCII_FOLD), text, False, text))",
+     "pieces.append((text.translate(ASCII_FOLD), text, False, text.casefold()))",
+     "386-a-name-with-a-letter-outside-ascii-is-another-name-and-is-refused"),
+    # F4: the key of an object is made of the parts as they are written.
+    ("386 F4: the letters of a name are folded in the key", "key = tuple(piece[3] for piece in pieces)",
+     "key = tuple(piece[0] for piece in pieces)", "386-the-originals-table-with-a-lower-case-table-is-refused"),
+    ("386 F4: the letters of a one-part name are folded in the key", "key = tuple(piece[3] for piece in pieces)",
+     "key = tuple(piece[3].lower() if len(pieces) == 1 else piece[3] for piece in pieces)",
+     "386-the-originals-table-with-a-lower-case-one-part-table-is-refused"),
+    ("386 F4: the letters of a schema are folded in the key", "key = tuple(piece[3] for piece in pieces)",
+     "key = tuple(piece[3].lower() if i == 0 and len(pieces) > 1 else piece[3] for i, piece in enumerate(pieces))",
+     "386-the-originals-table-with-an-upper-case-schema-is-refused"),
+    ("386 F4: the letters of a bracketed name are folded in the key", "pieces.append((inner.translate(ASCII_FOLD), \"[\" + inner.replace(\"\\x00\", \" \") + \"]\", True, inner))",
+     "pieces.append((inner.translate(ASCII_FOLD), \"[\" + inner.replace(\"\\x00\", \" \") + \"]\", True, inner.lower()))",
+     "386-the-originals-table-with-one-part-in-brackets-is-refused"),
+    ("386 F4: the letters of a common table expression name are folded", "first[3] in ctes",
+     "first[3].lower() in {c.lower() for c in ctes}", "386-a-case-twin-of-a-common-table-expression-name-is-read-as-a-table"),
     ("386: the marks of a bracketed name are part of its key", 'inner = text[1:-1].rstrip("\\x00")', "inner = text",
      "386-the-originals-table-with-brackets-is-allowed"),
-    ("386: a common table expression name is an object", "if expected and one_part and (first[0] in ctes or (call and not first[2] and first[0] in BUILT_IN_ROWSETS)):",
+    ("386: a common table expression name is an object", "if expected and one_part and (first[3] in ctes or (call and not first[2] and first[0] in BUILT_IN_ROWSETS)):",
      "if expected and one_part and ((call and not first[2] and first[0] in BUILT_IN_ROWSETS)):",
      "386-a-common-table-expression-name-is-allowed"),
     ("386: a common table expression with a column list is not defined", _CTE_LINE,

@@ -1181,25 +1181,26 @@ OBJECT_MAX_REASONS = 10
 
 
 def object_pieces(token):
-    """The pieces of a name token as (folded text, as written, quoted). A bracketed or double-quoted piece keeps its text, with the
-    white space at its end cut and each white space inside it U+0000, and is written back in brackets. The ASCII letters are folded.
-    A piece that is empty (tempdb..t) is ('', '', False), and so is the last piece of a name with a dot at its end (t.*)."""
+    """The pieces of a name token as (folded text, as written, quoted, exact text). A bracketed or double-quoted piece keeps its text,
+    with the white space at its end cut and each white space inside it U+0000, and is written back in brackets. The folded text has the
+    ASCII letters folded, and the exact text keeps the letters as they are written: the key of an object is made of the exact texts (#386).
+    A piece that is empty (tempdb..t) is ('', '', False, ''), and so is the last piece of a name with a dot at its end (t.*)."""
     pieces, need = [], True
     for m in OBJECT_PIECE_OR_DOT.finditer(token[2:] if token.startswith("::") else token):
         text = m.group(0)
         if text == ".":
             if need:
-                pieces.append(("", "", False))
+                pieces.append(("", "", False, ""))
             need = True
         elif text.startswith("\x01"):
             inner = text[1:-1].rstrip("\x00")
-            pieces.append((inner.translate(ASCII_FOLD), "[" + inner.replace("\x00", " ") + "]", True))
+            pieces.append((inner.translate(ASCII_FOLD), "[" + inner.replace("\x00", " ") + "]", True, inner))
             need = False
         else:
-            pieces.append((text.translate(ASCII_FOLD), text, False))
+            pieces.append((text.translate(ASCII_FOLD), text, False, text))
             need = False
     if need and pieces:
-        pieces.append(("", "", False))
+        pieces.append(("", "", False, ""))
     return pieces
 
 
@@ -1209,8 +1210,8 @@ def objects_read(sql):
     names after FROM, JOIN, APPLY and USING, and after a comma in the list that FROM or USING starts, and a name of two parts or more
     that a ( follows anywhere (a function call, such as dbo.f()). A name of one part is dbo.<name>, as the user of the fix test has no
     default schema, so [dbo].[Posts], dbo.Posts and Posts are one key. A name of three or four parts is its own key and is never read
-    as a name of fewer. The ASCII letters are folded, brackets and double quotes are no part of a key, and a name with a letter outside
-    ASCII is read as it is written. Left out: a #temp table (the last part starts with one #: rules 25 and 27 read it), a variable, a
+    as a name of fewer. Brackets and double quotes are no part of a key, and each part is compared as it is written, in the case that it
+    is written: on a copy with a case-sensitive collation, dbo.posts and dbo.Posts are two tables (#386). Left out: a #temp table (the last part starts with one #: rules 25 and 27 read it), a variable, a
     common table expression that the text defines before (NAME [(columns)] AS (), a derived table, VALUES, and a call of STRING_SPLIT,
     OPENJSON or GENERATE_SERIES. Each quoted part under EXEC is its own batch. A comment is white space, as SQL Server reads it."""
     found = {}
@@ -1298,16 +1299,16 @@ def objects_read(sql):
             target = before in OBJECT_TARGET_WORDS or (before == "ON" and statement in ("CREATE", "ALTER", "DROP"))
             one_part = len(pieces) == 1 and not token.startswith("::")
             if cte_open and cte_name and len(frames) == 1 and one_part and OBJECT_CTE.match(text, pos):
-                ctes.add(first[0])
+                ctes.add(first[3])
                 cte_name = False
             if not (expected or (len(pieces) > 1 and call and not target)):
                 continue
             if (word in OBJECT_NOT_A_TABLE or token[0].isdigit() or not final[0] or (not first[2] and first[0].startswith("@"))
                     or (final[0].startswith("#") and not final[0].startswith("##"))):
                 continue
-            if expected and one_part and (first[0] in ctes or (call and not first[2] and first[0] in BUILT_IN_ROWSETS)):
+            if expected and one_part and (first[3] in ctes or (call and not first[2] and first[0] in BUILT_IN_ROWSETS)):
                 continue
-            key = tuple(piece[0] for piece in pieces)
+            key = tuple(piece[3] for piece in pieces)
             found.setdefault(key if len(key) > 1 else ("dbo",) + key, ".".join(piece[1] for piece in pieces))
     return tuple(found.items())
 
