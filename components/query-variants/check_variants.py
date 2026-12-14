@@ -1443,6 +1443,37 @@ def reads_none_of_the_originals(sql, original_sql):
     return bool(sources) and sources.isdisjoint(table_sources(sql))
 
 
+# A variant holds none of the routes that turn a name into a value unless the original holds the same one (#390, rule 33). A column alias or a
+# constraint name holds a value that no literal counts, and FOR JSON and FOR XML turn the aliases of a select list into keys and element names that
+# OPENJSON or a read of the XML gives back as text, UNPIVOT turns the column names of a derived table into rows, and ERROR_MESSAGE gives back the text
+# of an error that holds the name of a constraint or of a key. They are read from the words outside strings, comments, brackets and double quotes, in
+# any case of the ASCII letters, so [UNPIVOT] and "UNPIVOT" are names. The batches that EXEC runs are read as well.
+NAME_ROUTES = (
+    ("FOR JSON", re.compile(r"(?<![\w$#@])(?ai:for)" + SPACE + r"+(?ai:json)" + WORD_END)),
+    ("FOR XML", re.compile(r"(?<![\w$#@])(?ai:for)" + SPACE + r"+(?ai:xml)" + WORD_END)),
+    ("UNPIVOT", re.compile(r"(?<![\w$#@])(?ai:unpivot)" + WORD_END)),
+    ("ERROR_MESSAGE", re.compile(r"(?<![\w$#@])(?ai:error_message)" + WORD_END)),
+)
+
+
+@functools.lru_cache(maxsize=8)
+def name_routes(sql):
+    """The constructs of NAME_ROUTES that the text holds, by their names, in the order of NAME_ROUTES (#390). A '...' text that runs as a batch
+    is read as a text of its own."""
+    named, parts, runs, _ = _named_scan(sql)
+    found = {label for label, route in NAME_ROUTES if route.search(named)}
+    if runs:
+        for part in parts:
+            found.update(name_routes(part))
+    return tuple(label for label, _ in NAME_ROUTES if label in found)
+
+
+def routes_not_in_the_original(sql, original_sql):
+    """The constructs of NAME_ROUTES that the text holds and the original does not hold (#390)."""
+    held = set(name_routes(original_sql))
+    return tuple(label for label in name_routes(sql) if label not in held)
+
+
 def held_word(match, text):
     r"""True when a match of a lock, write or INTO pattern in the text of the original is that word to SQL Server: the match is
     ASCII, and so are the character right before it and the character right after it. IGNORECASE matches the Kelvin sign
@@ -1965,6 +1996,9 @@ def variant_problems(variant, original_sql, max_chars, earlier_names, parameters
         if count > base + LITERAL_MARGIN:
             problems.append(f"the text holds {count} literals (a long one counts one for each {LITERAL_CHARS} characters), more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out "
                             "results instead of reading them, and the check refuses it")
+        # A name can hold the rows as well as a literal: these routes give a name back as a value, and the original holds none of them (#390).
+        for route in routes_not_in_the_original(sql, original_sql):
+            problems.append(f"the text holds {route}, which the original does not hold, and {route} turns names into values, so the check refuses it")
     return problems
 
 

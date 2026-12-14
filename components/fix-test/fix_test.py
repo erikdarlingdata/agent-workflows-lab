@@ -721,6 +721,8 @@ def check_input(document):
             if count is not None and base is not None and count > base + LITERAL_MARGIN:
                 reasons.append(f"{where} variant_sql holds {count} literals (a long one counts one for each {LITERAL_CHARS} characters), more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out results "
                                "instead of reading them, and it is refused")
+            for route in routes_not_in_the_original(sql, original):
+                reasons.append(f"{where} variant_sql holds {route}, which the original does not hold, and {route} turns names into values, so it is refused")
         for field, text in (("variant_name", name), ("variant_sql", sql), ("result_columns", columns)):
             try:
                 if isinstance(text, str):
@@ -1936,6 +1938,36 @@ def variant_literal_count(sql, original):
         else:
             total += weight
     return total
+
+
+# A variant holds none of the routes that turn a name into a value unless the original holds the same one (#390). A column alias or a constraint name
+# holds a value that no literal counts: FOR JSON and FOR XML turn the aliases of a select list into keys and element names that OPENJSON or a read of the
+# XML gives back as text, UNPIVOT turns the column names of a derived table into rows, and ERROR_MESSAGE gives back the text of an error that holds the
+# name of a constraint or of a key. They are read from the words of the tokens (a string, a comment, a [name] and a "name" are no words), in any case of
+# the ASCII letters, so [UNPIVOT] and "UNPIVOT" are names.
+NAME_ROUTES = (("FOR JSON", ("FOR", "JSON")), ("FOR XML", ("FOR", "XML")), ("UNPIVOT", ("UNPIVOT",)), ("ERROR_MESSAGE", ("ERROR_MESSAGE",)))
+ASCII_UPPER = str.maketrans("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+
+def name_routes(sql):
+    """The constructs of NAME_ROUTES that the text holds, by their names, in the order of NAME_ROUTES, or None when the text cannot be cut (#390)."""
+    tokens = sql_tokens(sql)
+    if tokens is None:
+        return None
+    words = [text.translate(ASCII_UPPER) if kind == "word" else None for kind, text, *_ in tokens]
+    held = []
+    for label, shape in NAME_ROUTES:
+        if any(tuple(words[at:at + len(shape)]) == shape for at in range(len(words))):
+            held.append(label)
+    return tuple(held)
+
+
+def routes_not_in_the_original(sql, original):
+    """The constructs of NAME_ROUTES that the text holds and the original does not hold, or () when either text cannot be cut (#390)."""
+    mine, theirs = name_routes(sql), name_routes(original)
+    if mine is None or theirs is None:
+        return ()
+    return tuple(label for label in mine if label not in theirs)
 
 
 def reads_none_of_the_originals(sql, original):
