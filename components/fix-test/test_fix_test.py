@@ -6097,6 +6097,9 @@ INSTALL_PLANTS.extend([
     ("install.sql leaves an identity column of the twin as it is (#395)", "        AND   c.is_identity = 1\n        AND   c.left_out IS NULL\n", "        AND   c.is_identity = 1\n        AND   c.left_out IS NULL\n        AND   1 = 0\n", "twinidentity"),
     ("install.sql does not drop the schema-bound modules of a table before it makes the table again (#395)", "+ ISNULL(@identity, N'') + ISNULL(@drops, N'') + N' DROP TABLE '",
      "+ ISNULL(@identity, N'') + N' DROP TABLE '", "twinbound"),
+    ("install.sql makes a schema-bound module again under the session's own QUOTED_IDENTIFIER and ANSI_NULLS and not under the ones it was made with (#395)",
+     "                    EXECUTE [$(control_db)].sys.sp_executesql\n                        @mod_sql,\n                        N'@t nvarchar(max)',\n                        @t = @mod_text;",
+     "                    EXECUTE [$(control_db)].sys.sp_executesql @mod_text;", "twinsettings"),
 ])
 OFFLINE_INSTALL_PLANTS.append(
     ("install.sql passes a key to sp_executesql as a parameter (#395)", "INSTALL_TEXT", "            N'@g integer, @span bigint',\n            @g = @g,\n            @span = @span;",
@@ -6157,7 +6160,7 @@ LIVE_CONTROL_PLANTS = [
     ("V395-L2 the witness is not read, so a vacuous control counts a variant",
      "control_verdict", lambda: planted_function("control_verdict", 'if witness["results_match"] != "NO":', "if False:"), "test_a_vacuous_control_counts_nothing", "[2]"),
 ]
-PLANT_TOTAL = 595
+PLANT_TOTAL = 596
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -8635,7 +8638,8 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "twinstranger": ("install_sql_refuses_a_stranger_database", "test_the_install_stops_at_a_database_of_the_name_that_it_did_not_make"),
                  "twinagents": ("install_sql_leaves_no_agents_in_the_twin", "test_the_twin_holds_no_agents_and_their_login_cannot_reach_it"),
                  "twinidentity": ("install_sql_changes_the_twin", "test_the_twin_changes_an_identity_column_the_dates_and_a_foreign_key_pair"),
-                 "twinbound": ("install_sql_remakes_the_schema_bound_modules", "test_the_twin_changes_a_table_under_an_indexed_view_and_makes_the_modules_again_with_no_index")}
+                 "twinbound": ("install_sql_remakes_the_schema_bound_modules", "test_the_twin_changes_a_table_under_an_indexed_view_and_makes_the_modules_again_with_no_index"),
+                 "twinsettings": ("install_sql_remakes_the_schema_bound_modules", "test_the_twin_changes_a_table_under_an_indexed_view_and_makes_the_modules_again_with_no_index")}
         with open(INSTALL_SQL, encoding="utf-8", newline="") as f:
             real = f.read()
         for description, old, new, case in INSTALL_PLANTS:
