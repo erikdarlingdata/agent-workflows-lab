@@ -1674,8 +1674,7 @@ def objects_read(sql):
         elif top and (kind, text) == ("other", ";"):
             end_cte_scope(ctes)
             listing, naming, started, allow = False, False, "", set()
-        if top and kind in NAME_KINDS and cte_name_registered(listing, naming) and at + 1 < len(tokens) \
-                and (tokens[at + 1][:2] == ("other", "(") or (tokens[at + 1][0] == "word" and tokens[at + 1][1].lower() == "as")):
+        if top and kind in NAME_KINDS and cte_name_registered(listing, naming) and cte_header_follows(tokens, at):
             name = unquote_part(kind, text)
             if name.isascii():
                 ctes.add(name)
@@ -1717,6 +1716,24 @@ def inner_word_allowed(started, allow, low, before):
 def end_cte_scope(ctes):
     """The common table expressions of a statement are in scope until its end (a ; or a second statement) and in no other statement."""
     ctes.clear()
+
+
+def cte_header_follows(tokens, at):
+    """True when the name at tokens[at] is followed by AS and ( , or by a column list in parentheses and then AS and ( : the head of a common table expression.
+    WITH XMLNAMESPACES ( ... ) and WITH CHANGE_TRACKING_CONTEXT ( ... ) have a name and a ( too, and are no common table expression."""
+    after = at + 1
+    if after < len(tokens) and tokens[after][:2] == ("other", "("):
+        depth = 0
+        while after < len(tokens):
+            if tokens[after][:2] == ("other", "("):
+                depth += 1
+            elif tokens[after][:2] == ("other", ")"):
+                depth -= 1
+                if depth == 0:
+                    break
+            after += 1
+        after += 1
+    return after + 1 < len(tokens) and tokens[after][0] == "word" and tokens[after][1].lower() == "as" and tokens[after + 1][:2] == ("other", "(")
 
 
 def cte_name_registered(listing, naming):
