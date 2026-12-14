@@ -443,7 +443,22 @@ CATALOG_SELECT = """        SELECT
             CASE e.class WHEN 1 THEN e.major_id END,
             NULL,
             CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))
-        FROM sys.extended_properties AS e"""
+        FROM sys.extended_properties AS e
+
+        UNION ALL
+
+        SELECT
+            'database_ddl_trigger',
+            N'',
+            tr.name,
+            tr.type,
+            tr.object_id,
+            tr.create_date,
+            CONCAT(tr.is_disabled, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(max), m.definition)), 2))
+        FROM sys.triggers AS tr
+        LEFT JOIN sys.sql_modules AS m
+          ON m.object_id = tr.object_id
+        WHERE tr.parent_class = 0"""
 
 CATALOG_COLUMNS = ("kind", "schema_name", "object_name", "object_type", "object_id", "create_date", "value")
 CATALOG_TEXT_COLUMN = {"kind": "varchar(30)", "schema_name": "nvarchar(128)", "object_name": "nvarchar(128)", "object_type": "nvarchar(60)", "value": "nvarchar(max)"}
@@ -456,7 +471,7 @@ def catalog_compare(tag):
     from both sides with a tag of its own, so the compare after the variants reads nothing that the one before it left. The columns are
     compared in a binary collation, so the collation of master or of the copy cannot hide a change of case or of a name.
     It compares the kinds of the snapshot (object, columns, module, row_count, schema, type, xml_schema_collection, partition_function, partition_scheme,
-    sequence, synonym, extended_property) and no others.
+    sequence, synonym, extended_property, database_ddl_trigger) and no others.
     What index work moves is not a difference: indexes and statistics are not in the snapshot, and two kinds of row move with them. An `object`
     row of type PK or UQ whose parent is a table of the snapshot is a key constraint, which is an index. A `row_count` row of a view that is in the
     snapshot, and is the same view now, appears when an index on the view gives it partitions. Nothing else is left out."""

@@ -40,7 +40,10 @@ What it does:
        copy that holds an object of that name, in the batch after the first DENY, is the readable early stop and not the guarantee.
        The same batch denies CREATE SYNONYM to the agents' principal in the copy, so that no synonym can be made after the checks of the step's
        batch, which run once before the harness: a synonym for a #cqv_ temp table of the harness would let a wrong variant match. The proof in
-       step 6 reads CREATE SYNONYM in the copy as each agents' login.
+       step 6 reads CREATE SYNONYM in the copy as each agents' login. The same batch denies CREATE SCHEMA and ALTER ANY DATABASE DDL TRIGGER to it (#391), which
+       db_ddladmin holds: with CREATE SCHEMA the agents make a schema of their own and a table in it, SWITCH the storage of a table of the snapshot into
+       it, change the rows with the owner's rights and SWITCH it back with the hobt_id and the row count unchanged, and a database DDL trigger that they
+       made would fire on the GRANT and DENY of this script, run as the admin. Step 6 reads both as each agents' login too.
     2. Creates the login fix_test, or sets its password again when it exists. The password is only the value of PASSWORD in a
        plain CREATE LOGIN or ALTER LOGIN, so that no batch that SQL Server records holds it (#472). The batch after it refuses an
        empty password, and the text of an unset variable that the Go sqlcmd leaves in the script, with error 50008: it compares
@@ -54,8 +57,10 @@ What it does:
        agents_principal (a user: its login; a role: the logins of its members, nested roles included), so that the agents cannot replace
        the procedure. The agents' principal is a user of the copy only, and its login reaches master as guest, so each of these logins
        gets a user in master when it has none. Then it proves the DENY: it runs HAS_PERMS_BY_NAME on the procedure as each login
-       (EXECUTE AS LOGIN) for ALTER, CONTROL and TAKE OWNERSHIP, CONTROL on master and CREATE SYNONYM in the copy, and stops with error 50011
-       when any is 1 (a login that is a sysadmin, or one that a DENY does not reach).
+       (EXECUTE AS LOGIN) for ALTER, CONTROL and TAKE OWNERSHIP, CONTROL on master and CREATE SYNONYM, CREATE SCHEMA and ALTER ANY DATABASE DDL TRIGGER in the copy, and stops with error 50011
+       when any is 1 (a login that is a sysadmin, or one that a DENY does not reach). It then stops with error 50013 when the agents' principal, or a role
+       that it is a member of other than a fixed database role, owns a schema or an object (sys.objects.principal_id set) in the copy, because a DENY of CREATE
+       SCHEMA does not take a schema that was made before it (the proof is below the proof of the snapshot table).
        Then it refuses (after steps 2 to 6, which stay in place) when fix_test holds a right that
        changes something on an object that a DENY VIEW DEFINITION hides from it, because the step
        finds objects through sys.objects, which shows the login only what it can see. Before it
@@ -80,7 +85,7 @@ What it does:
 
 The snapshot is the catalog of the copy as it is when this runs: each user object (schema, name, type, object_id, create_date), the columns of each
 table and view, a hash of each module's definition, the row count of each heap or clustered index, and the schemas, user types, XML schema
-collections, partition functions and schemes, sequences, synonyms and extended properties. It is the baseline that the step compares the copy
+collections, partition functions and schemes, sequences, synonyms, extended properties and database DDL triggers (name, is_disabled and the hash of the definition). It is the baseline that the step compares the copy
 with (part 2 of #391), because the agents' principal holds db_ddladmin and can change what the step reads. A rerun on the same copy does not take
 it again, since the changes of the agents since the first run would then be the baseline; a copy that is made again has a new create_date and gets its own.
 
@@ -306,12 +311,30 @@ normal name and let a wrong variant match. A DENY to a role reaches its members,
 agents changes nothing. The synonyms that the agents made before this runs are refused by the checks of the batch (no_temp_synonym, no_other_deny). The proof of the
 agents' logins below stops the install with error 50011 when a login still holds CREATE SYNONYM in the copy (a sysadmin passes every DENY).
 A rerun denies it again, which changes nothing.
+The same batch denies CREATE SCHEMA and ALTER ANY DATABASE DDL TRIGGER to the agents' principal, and the same proof reads both (#391). The agents'
+principal holds db_ddladmin, which holds both. With CREATE SCHEMA the agents' login makes a schema that it owns, makes a table there, moves the
+storage of a table of the snapshot into it with ALTER TABLE ... SWITCH, changes the rows with the owner's rights and moves the storage back: the
+hobt_id and the row count read as before. Without it, the only tables that the agents own are in schemas that they do not make. A database DDL
+trigger that they made would fire on the GRANT and DENY statements that this script runs as the admin, with the admin's rights. The proof of
+the owners of schemas and objects below covers what was made before the DENY.
 */
 DECLARE
     @deny_synonym nvarchar(max) = N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';
 
 EXECUTE [$(copy_db)].sys.sp_executesql
     @deny_synonym;
+
+DECLARE
+    @deny_schema nvarchar(max) = N'DENY CREATE SCHEMA TO ' + QUOTENAME(N'$(agents_principal)') + N';';
+
+EXECUTE [$(copy_db)].sys.sp_executesql
+    @deny_schema;
+
+DECLARE
+    @deny_trigger nvarchar(max) = N'DENY ALTER ANY DATABASE DDL TRIGGER TO ' + QUOTENAME(N'$(agents_principal)') + N';';
+
+EXECUTE [$(copy_db)].sys.sp_executesql
+    @deny_trigger;
 GO
 
 /*
@@ -653,7 +676,8 @@ error 50011 before the GRANT of the last batch: a login that is a sysadmin, or o
 user does not reach. A DENY on the procedure lowers the three rights on it to 0 even for a member of db_owner of master, so the login
 also reads CONTROL on master itself, which a DENY on the procedure does not touch and which db_owner and sysadmin hold. The batches since the
 USE above run in the copy, so the read of CREATE SYNONYM names no database and answers for the copy: it is 1 for a login that the DENY of
-CREATE SYNONYM above does not reach (a sysadmin, or the owner of the copy).
+CREATE SYNONYM above does not reach (a sysadmin, or the owner of the copy). CREATE SCHEMA and ALTER ANY DATABASE DDL TRIGGER are read the same way: they are
+denied above because db_ddladmin holds both, and a login that the DENY does not reach stops the install here too.
 */
 DECLARE
     @i integer = 1,
@@ -664,6 +688,8 @@ DECLARE
     @take integer,
     @master_control integer,
     @synonym integer,
+    @schema integer,
+    @trigger integer,
     @message nvarchar(2048);
 
 WHILE @i <= @max
@@ -680,7 +706,9 @@ BEGIN
         @control = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'CONTROL'), 1),
         @take = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'TAKE OWNERSHIP'), 1),
         @master_control = ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL'), 1),
-        @synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1);
+        @synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1),
+        @schema = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SCHEMA'), 1),
+        @trigger = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'ALTER ANY DATABASE DDL TRIGGER'), 1);
 
     REVERT;
 
@@ -693,13 +721,14 @@ BEGIN
     FROM #fix_test_agents AS a
     WHERE a.id = @i;
 
-    IF @alter + @control + @take + @master_control + @synonym > 0
+    IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0
     BEGIN
         SELECT
             @message = N'The login ' + @login + N', which maps to $(agents_principal), holds a right that the DENY does not remove (on sp_CompareQueryVariants in master: ALTER '
                      + CONVERT(nvarchar(1), @alter) + N', CONTROL ' + CONVERT(nvarchar(1), @control) + N', TAKE OWNERSHIP ' + CONVERT(nvarchar(1), @take)
                      + N', CONTROL on master ' + CONVERT(nvarchar(1), @master_control) + N'; in $(copy_db): CREATE SYNONYM ' + CONVERT(nvarchar(1), @synonym)
-                     + N'). It could replace the procedure, or make a synonym for a table of the harness. Take the right from that login (a sysadmin passes every DENY) and run this again.';
+                     + N', CREATE SCHEMA ' + CONVERT(nvarchar(1), @schema) + N', ALTER ANY DATABASE DDL TRIGGER ' + CONVERT(nvarchar(1), @trigger)
+                     + N'). It could replace the procedure, make a synonym for a table of the harness, make a schema and change rows by a SWITCH, or make a database DDL trigger. Take the right from that login (a sysadmin passes every DENY) and run this again.';
 
         THROW 50011, @message, 1;
     END;
@@ -767,6 +796,140 @@ BEGIN
 
     SELECT
         @i += 1;
+END;
+GO
+
+/*
+The proof of the owners (#391): the copy has no schema and no object that the agents' principal, or a role that it is a member of other than a
+fixed database role, owns, and stops the install with error 50013 and what it found when it has. The DENY of CREATE SCHEMA keeps the agents from
+making a schema, but a schema that they made before it, or that an admin gave them, still works: the owner of a schema and of a table can
+move the storage of a table of the snapshot into its own table with ALTER TABLE ... SWITCH, change the rows there with the owner's rights,
+and move it back, and the hobt_id and the row count read as before. A table made by the agents in a schema that they do not own is owned by
+that schema's owner, so only an object with an owner of its own (sys.objects.principal_id is not NULL) is read. The members of a role that the
+principal is, and the roles that it is a member of, are read with it. Drop the schema or the object, or give it to dbo, and run this again.
+*/
+CREATE TABLE
+    #fix_test_owners
+(
+    principal_id integer NOT NULL PRIMARY KEY
+);
+
+WITH
+    members
+(
+    principal_id,
+    type
+)
+AS
+(
+    SELECT
+        dp.principal_id,
+        dp.type
+    FROM [$(copy_db)].sys.database_principals AS dp
+    WHERE dp.name = N'$(agents_principal)'
+
+    UNION ALL
+
+    SELECT
+        m.principal_id,
+        m.type
+    FROM members AS x
+    JOIN [$(copy_db)].sys.database_role_members AS drm
+      ON drm.role_principal_id = x.principal_id
+    JOIN [$(copy_db)].sys.database_principals AS m
+      ON m.principal_id = drm.member_principal_id
+    WHERE x.type = 'R'
+)
+INSERT
+    #fix_test_owners
+(
+    principal_id
+)
+SELECT DISTINCT
+    mm.principal_id
+FROM members AS mm;
+
+WITH
+    roles
+(
+    principal_id
+)
+AS
+(
+    SELECT
+        dp.principal_id
+    FROM [$(copy_db)].sys.database_principals AS dp
+    WHERE dp.name = N'$(agents_principal)'
+
+    UNION ALL
+
+    SELECT
+        r.principal_id
+    FROM roles AS x
+    JOIN [$(copy_db)].sys.database_role_members AS drm
+      ON drm.member_principal_id = x.principal_id
+    JOIN [$(copy_db)].sys.database_principals AS r
+      ON r.principal_id = drm.role_principal_id
+    WHERE r.is_fixed_role = 0
+    AND   r.name <> N'public'
+)
+INSERT
+    #fix_test_owners
+(
+    principal_id
+)
+SELECT DISTINCT
+    rr.principal_id
+FROM roles AS rr
+WHERE NOT EXISTS
+(
+    SELECT
+        1/0
+    FROM #fix_test_owners AS o
+    WHERE o.principal_id = rr.principal_id
+);
+
+DECLARE
+    @schemas nvarchar(max),
+    @objects nvarchar(max),
+    @message nvarchar(2048);
+
+SELECT
+    @schemas = STRING_AGG(CONVERT(nvarchar(max), s.name + N' (owner ' + dp.name + N')'), N', ')
+FROM [$(copy_db)].sys.schemas AS s
+JOIN [$(copy_db)].sys.database_principals AS dp
+  ON dp.principal_id = s.principal_id
+WHERE EXISTS
+(
+    SELECT
+        1/0
+    FROM #fix_test_owners AS o
+    WHERE o.principal_id = s.principal_id
+);
+
+SELECT
+    @objects = STRING_AGG(CONVERT(nvarchar(max), SCHEMA_NAME(ob.schema_id) + N'.' + ob.name + N' (owner ' + dp.name + N')'), N', ')
+FROM [$(copy_db)].sys.objects AS ob
+JOIN [$(copy_db)].sys.database_principals AS dp
+  ON dp.principal_id = ob.principal_id
+WHERE ob.principal_id IS NOT NULL
+AND   EXISTS
+(
+    SELECT
+        1/0
+    FROM #fix_test_owners AS o
+    WHERE o.principal_id = ob.principal_id
+);
+
+IF @schemas IS NOT NULL
+OR @objects IS NOT NULL
+BEGIN
+    SELECT
+        @message = N'$(copy_db) holds a schema or an object that $(agents_principal), or a role that it belongs to, owns. Schemas: '
+                 + ISNULL(LEFT(@schemas, 600), N'none') + N'. Objects: ' + ISNULL(LEFT(@objects, 600), N'none')
+                 + N'. The owner of a table can SWITCH the storage of a table of the snapshot into it, change the rows and switch it back, with the same hobt_id and row count. Drop it, or give it to dbo, and run this again.';
+
+    THROW 50013, @message, 1;
 END;
 GO
 
@@ -884,7 +1047,7 @@ of the agents since the first run would pass as the baseline. A copy that is mad
 Each row is one item: the kind, the schema, the name, the type, the object_id and create_date when it has them, and a value. modify_date is not read, since an
 index or a statistic changes it. The kinds are object (every user object of sys.objects), columns (the column list of a table or a view, with the hash of a
 computed column), module (the hash of the definition), row_count (the rows of a heap or of a clustered index, and for a table the hobt_id of each partition of it), schema (with its owner), type, xml_schema_collection,
-partition_function (with its boundary values), partition_scheme, sequence (without its current value), synonym (with its base object) and extended_property
+partition_function (with its boundary values), partition_scheme, sequence (without its current value), synonym (with its base object), extended_property and database_ddl_trigger (with is_disabled and the hash of its definition)
 (the name and the hash of the value).
 */
 DECLARE
@@ -1153,6 +1316,21 @@ BEGIN
             NULL,
             CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))
         FROM sys.extended_properties AS e
+
+        UNION ALL
+
+        SELECT
+            'database_ddl_trigger',
+            N'',
+            tr.name,
+            tr.type,
+            tr.object_id,
+            tr.create_date,
+            CONCAT(tr.is_disabled, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(max), m.definition)), 2))
+        FROM sys.triggers AS tr
+        LEFT JOIN sys.sql_modules AS m
+          ON m.object_id = tr.object_id
+        WHERE tr.parent_class = 0
     ) AS s;
 END;
 GO
