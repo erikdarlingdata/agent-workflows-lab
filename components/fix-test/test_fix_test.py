@@ -7081,9 +7081,8 @@ class CatalogLiveTests(unittest.TestCase):
         self.assertEqual((out["status"], out["reasons"]), ("precondition", [CATALOG_NO_SNAPSHOT]), out)
         self.assertIn("retake_snapshot=1", out["reasons"][0])
 
-    RACE_HOLDER_MARKER = "awl_race_holder"
-    RACE_HOLDER = ("SET NOCOUNT ON;\nBEGIN TRANSACTION;\n"
-                   "UPDATE p WITH (ROWLOCK, XLOCK) SET p.Score = p.Score FROM dbo.Posts AS p WHERE p.Id = (SELECT MIN(m.Id) FROM dbo.Posts AS m); -- awl_race_holder\n"
+    RACE_ROW = ("SET NOCOUNT ON;\nSELECT CONCAT(N'row|', p.Id, N'|', p.Score)\nFROM dbo.Posts AS p\nWHERE p.Id = (SELECT MIN(m.Id) FROM dbo.Posts AS m);\nGO\n")
+    RACE_HOLDER = ("SET NOCOUNT ON;\nBEGIN TRANSACTION;\nUPDATE p SET p.Score = p.Score + 1 FROM dbo.Posts AS p WHERE p.Id = {id}; -- awl_race_holder\n"
                    "WAITFOR DELAY '00:02:00';\nROLLBACK TRANSACTION;\nGO\n")
     RACE_ISOLATION = ("SET NOCOUNT ON;\nSELECT CONCAT(N'iso|', d.is_read_committed_snapshot_on, N'|', d.snapshot_isolation_state)\n"
                       "FROM sys.databases AS d\nWHERE d.database_id = DB_ID();\nGO\n")
@@ -7093,10 +7092,17 @@ class CatalogLiveTests(unittest.TestCase):
     RACE_STEP_POLL = ("SET NOCOUNT ON;\nSELECT CONCAT(N'step|', COUNT_BIG(*), N'|', ISNULL(MAX(r.blocking_session_id), 0), N'|', ISNULL(MAX(r.wait_type), N'none'))\n"
                       "FROM sys.dm_exec_requests AS r\nJOIN sys.dm_exec_sessions AS s\n  ON s.session_id = r.session_id\n"
                       "WHERE s.login_name = N'fix_test'\nAND   r.wait_type LIKE N'LCK[_]M[_]%';\nGO\n")
+    # What a miss names: the locks of the holder and the indexes of dbo.Posts.
+    RACE_CAUSE = ("SET NOCOUNT ON;\nSELECT CONCAT(N'lock|', l.resource_type, N'|', l.request_mode, N'|', l.request_status)\nFROM sys.dm_tran_locks AS l\n"
+                  "WHERE l.request_session_id = {spid}\nAND   l.resource_database_id = DB_ID();\n"
+                  "SELECT CONCAT(N'index|', i.name, N'|', i.type_desc)\nFROM sys.indexes AS i\nWHERE i.object_id = OBJECT_ID(N'dbo.Posts');\nGO\n")
+    RACE_KILL_HOLDERS = ("DECLARE @s nvarchar(max) = N'';\nSELECT @s += N'KILL ' + CONVERT(nvarchar(10), r.session_id) + N';'\nFROM sys.dm_exec_requests AS r\n"
+                         "CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t\nWHERE r.wait_type = N'WAITFOR'\nAND   r.session_id <> @@SPID\n"
+                         "AND   t.text LIKE N'%awl_race_' + N'holder%';\nEXECUTE (@s);\nGO\n")
 
-    def poll(self, sql, pattern, what, seconds=60, ended=None):
+    def poll(self, sql, pattern, what, seconds=60, ended=None, cause=None):
         """Run a read as admin about once a second, until its answer matches the pattern (a condition, not a delay); fail with the last answer after the limit,
-        or at once with what the step returned when it ended (ended gives that) before the condition held."""
+        or at once with what the step returned when it ended (ended gives that) before the condition held. A failure adds cause(), the locks and indexes."""
         deadline = time.monotonic() + seconds
         text = ""
         while True:
@@ -7104,20 +7110,28 @@ class CatalogLiveTests(unittest.TestCase):
             found = re.search(pattern, text)
             if code == 0 and found:
                 return found
+            more = ""
+            if cause is not None and ((ended is not None and ended()) or time.monotonic() >= deadline):
+                more = " | " + cause()
             if ended is not None:
-                self.assertEqual(ended(), [], f"the step ended before the {what}")
-            self.assertLess(time.monotonic(), deadline, f"no {what} within {seconds} seconds, the last answer was: {text.strip()[:300]}")
+                self.assertEqual(ended(), [], f"the step ended before the {what}{more}")
+            self.assertLess(time.monotonic(), deadline, f"no {what} within {seconds} seconds, the last answer was: {text.strip()[:300]}{more}")
             time.sleep(1)
 
     def test_a_change_made_while_a_variant_waits_on_a_lock_voids_the_run(self):
-        """#391 part 2b: the compare after the variants sees a change that the admin makes while a variant of the step waits. A separate admin session holds an
-        exclusive lock on a row of dbo.Posts, so the variant (and the original, which reads the same rows) waits under read committed. The order is fixed by
+        """#391 part 2b: the compare after the variants sees a change that the admin makes while a variant of the step waits. A separate admin session changes
+        the Score of the lowest Id of dbo.Posts in a transaction and holds the exclusive lock, and the original and the variant both seek that row by its
+        clustered key and read a column that no index covers (Title), so under read committed they wait on the lock whatever the plan. The order is fixed by
         conditions, not by delays: the lock is held (the holder is in its WAITFOR), the step waits on a LCK_M_ lock held by the holder, the admin makes the view,
         the admin kills the holder, the variant finishes. The compare before the variants ran before the wait and saw nothing, so only the compare after them
-        can see dbo.awl_race_v. The step must be an error with the claim kept and the reason of the void, and must name the view."""
+        can see dbo.awl_race_v. The step must be an error with the claim kept, the reason of the void, and the view named, and the row must have its old Score."""
         code, text = live_admin(self.use + self.RACE_ISOLATION)
         self.assertEqual(code, 0, text[:300])
         self.assertIn("iso|0|0", text, "the copy reads under a row-versioning isolation level, so a read under read committed does not wait on a lock: " + text.strip()[:200])
+        code, text = live_admin(self.use + self.RACE_ROW)
+        row = re.search(r"row\|(\d+)\|(-?\d+)", text)
+        self.assertTrue(code == 0 and row, "the lowest Id of dbo.Posts was not read: " + text.strip()[:300])
+        row_id, score = row.group(1), row.group(2)
         admin = os.environ["FIX_TEST_ADMIN_SQLCMD"]
         prefix = [sys.executable, admin] if admin.endswith(".py") else [admin]
         holder = None
@@ -7127,11 +7141,12 @@ class CatalogLiveTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 script = os.path.join(folder, "holder.sql")
                 with open(script, "w", encoding="ascii") as f:
-                    f.write(self.use + self.RACE_HOLDER)
+                    f.write(self.use + self.RACE_HOLDER.format(id=row_id))
                 holder = subprocess.Popen(prefix + ["-b", "-i", script], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 spid = self.poll(self.RACE_HOLDER_POLL, r"holder\|([1-9]\d*)", "session of the holder, in its WAITFOR with the lock held").group(1)
-                variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
-                            {"variant_id": 2, "variant_name": "same rows", "variant_sql": TOP50}]
+                read = f"SELECT p.Id, p.Score, p.Title FROM dbo.Posts AS p WHERE p.Id = {row_id};"
+                variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": read},
+                            {"variant_id": 2, "variant_name": "same rows", "variant_sql": read}]
                 results = os.path.join(folder, "results")
                 os.mkdir(results)
                 config = live_config(SETTINGS, results)
@@ -7143,9 +7158,14 @@ class CatalogLiveTests(unittest.TestCase):
                     except BaseException as error:
                         done.append(error)
 
+                def cause():
+                    code, text = live_admin(self.use + self.RACE_CAUSE.format(spid=spid))
+                    return "the holder " + spid + ", locks and indexes of dbo.Posts: " + " ".join(re.findall(r"(?:lock|index)\|[^\r\n]+", text))
+
                 thread = threading.Thread(target=run_step)
                 thread.start()
-                waiting = self.poll(self.RACE_STEP_POLL, r"step\|([1-9]\d*)\|(\d+)\|(LCK_M_\w+)", "session of fix_test with a LCK_M_ wait", ended=lambda: list(done))
+                waiting = self.poll(self.RACE_STEP_POLL, r"step\|([1-9]\d*)\|(\d+)\|(LCK_M_\w+)", "session of fix_test with a LCK_M_ wait",
+                                    ended=lambda: list(done), cause=cause)
                 self.assertEqual(waiting.group(2), spid, f"the step waits on session {waiting.group(2)}, not on the holder {spid}")
                 self.assertEqual(done, [], "the step ended while it should wait on the lock")
                 self.admin("CREATE VIEW dbo.awl_race_v AS SELECT 1 AS a;\nGO\n")
@@ -7161,16 +7181,16 @@ class CatalogLiveTests(unittest.TestCase):
                 self.assertIn("object dbo.awl_race_v added", out["reasons"][0], f"{out}")
                 self.assertEqual(os.listdir(results), [f"{RUN_KEY}.fix-{document['request_id']}.json"], "the claim was not kept")
         finally:
-            if holder is not None and holder.poll() is None:
-                holder.kill()
-            if thread is not None and thread.is_alive():
-                self.admin("DECLARE @s nvarchar(max) = N'';\nSELECT @s += N'KILL ' + CONVERT(nvarchar(10), r.session_id) + N';' FROM sys.dm_exec_requests AS r "
-                           "CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t WHERE r.wait_type = N'WAITFOR' AND r.session_id <> @@SPID AND t.text LIKE N'%awl_race_' + N'holder%';\n"
-                           "EXECUTE (@s);\nGO\n", expect_ok=False)
-                thread.join(120)
+            self.admin(self.RACE_KILL_HOLDERS, expect_ok=False)
             if holder is not None:
+                if holder.poll() is None:
+                    holder.kill()
                 holder.wait(60)
+            if thread is not None:
+                thread.join(120)
             self.admin("DROP VIEW IF EXISTS dbo.awl_race_v;\nGO\n", expect_ok=False)
+        code, text = live_admin(self.use + self.RACE_ROW)
+        self.assertIn(f"row|{row_id}|{score}", text, "dbo.Posts is not as it was: the Score of the row that the holder changed is not the one read first: " + text.strip()[:300])
 
 
 @unittest.skipIf(SETTINGS is None or not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "no live settings or no admin program (see README.md, Live cases)")
