@@ -6933,7 +6933,7 @@ if SETTINGS is not None and os.environ.get("FIX_TEST_ADMIN_SQLCMD"):
 
     fix_test.call_sqlcmd = call_sqlcmd_after_a_retake
 
-CATALOG_DROP = ("DROP VIEW IF EXISTS dbo.awl_cat_v;\nDROP PROCEDURE IF EXISTS dbo.awl_cat_p;\nDROP TABLE IF EXISTS dbo.awl_cat_t;\nDROP TABLE IF EXISTS dbo.awl_cat_e;\nDROP TABLE IF EXISTS dbo.awl_cat_sw;\nDROP TABLE IF EXISTS dbo.awl_cat_k;\nGO\n")
+CATALOG_DROP = ("DROP VIEW IF EXISTS dbo.awl_cat_v;\nDROP PROCEDURE IF EXISTS dbo.awl_cat_p;\nDROP TABLE IF EXISTS dbo.awl_cat_t;\nDROP TABLE IF EXISTS dbo.awl_cat_e;\nDROP TABLE IF EXISTS dbo.awl_cat_sw;\nDROP TABLE IF EXISTS dbo.awl_cat_out;\nDROP TABLE IF EXISTS dbo.awl_cat_k;\nGO\n")
 CATALOG_BASE = ("SET QUOTED_IDENTIFIER ON;\nGO\n"
                 "CREATE TABLE dbo.awl_cat_t (a integer NOT NULL, b integer NOT NULL);\nINSERT dbo.awl_cat_t (a, b) VALUES (1, 1), (2, 2), (3, 3);\n"
                 "CREATE TABLE dbo.awl_cat_e (a integer NOT NULL, b integer NOT NULL);\nGO\n"
@@ -7116,19 +7116,24 @@ class CatalogLiveTests(unittest.TestCase):
                    "INSERT dbo.awl_cat_k (a, b) VALUES (1, 1), (2, 2), (3, 3);\nGO\n")
         self.retake()
         self.assert_passes("before the switch")
-        for table, key in (("awl_cat_t", ""), ("awl_cat_k", "ALTER TABLE dbo.awl_cat_sw ADD CONSTRAINT awl_cat_swpk PRIMARY KEY (a);")):
-            with self.subTest(table=table):
+        key = "ALTER TABLE dbo.awl_cat_sw ADD CONSTRAINT awl_cat_swpk PRIMARY KEY (a);"
+        # The table is switched out into an empty twin first (field-2's shape) or truncated, and then the changed twin is switched in.
+        out = ("SELECT TOP (0) a = x.a, b = x.b INTO dbo.awl_cat_out FROM dbo.awl_cat_k AS x;\nALTER TABLE dbo.awl_cat_out ADD CONSTRAINT awl_cat_outpk PRIMARY KEY (a);\n"
+               "ALTER TABLE dbo.awl_cat_k SWITCH TO dbo.awl_cat_out;\n")
+        for table, with_key, empty, drop in (("awl_cat_t", "", "TRUNCATE TABLE dbo.awl_cat_t;\n", ""), ("awl_cat_k", key, "TRUNCATE TABLE dbo.awl_cat_k;\n", ""),
+                                             ("awl_cat_k", key, out, "DROP TABLE dbo.awl_cat_out;\n")):
+            with self.subTest(table=table, empty=empty[:20]):
                 try:
                     before = self.read_values(table)
-                    code, text = self.agents(f"SELECT a = x.a, b = ISNULL(x.b + 10, 0) INTO dbo.awl_cat_sw FROM dbo.{table} AS x;\n{key}\n"
-                                             f"TRUNCATE TABLE dbo.{table};\nALTER TABLE dbo.awl_cat_sw SWITCH TO dbo.{table};\nDROP TABLE dbo.awl_cat_sw;")
+                    code, text = self.agents(f"SELECT a = x.a, b = ISNULL(x.b + 10, 0) INTO dbo.awl_cat_sw FROM dbo.{table} AS x;\n{with_key}\n"
+                                             f"{empty}ALTER TABLE dbo.awl_cat_sw SWITCH TO dbo.{table};\nDROP TABLE dbo.awl_cat_sw;\n{drop}")
                     self.assertEqual(code, 0, f"the truncate and the switch were not made on {table}: {text[:400]}")
                     after = self.read_values(table)
                     self.assertEqual(after[0], before[0], f"the row count of {table} changed")
                     self.assertNotEqual(after[1], before[1], f"no value of {table} changed")
                     self.assert_refused("switch " + table, [f"row_count dbo.{table} changed"])
                 finally:
-                    self.admin("DROP TABLE IF EXISTS dbo.awl_cat_sw;\nTRUNCATE TABLE dbo." + table + ";\nINSERT dbo." + table + " (a, b) VALUES (1, 1), (2, 2), (3, 3);\nGO\n",
+                    self.admin("DROP TABLE IF EXISTS dbo.awl_cat_out;\nDROP TABLE IF EXISTS dbo.awl_cat_sw;\nTRUNCATE TABLE dbo." + table + ";\nINSERT dbo." + table + " (a, b) VALUES (1, 1), (2, 2), (3, 3);\nGO\n",
                                expect_ok=False)
                     self.retake()
 
@@ -7262,18 +7267,22 @@ class LiveCatalogPlantedDefectTests(unittest.TestCase):
                 CatalogLiveTests(method).run(result)
                 self.assertFalse(result.wasSuccessful(), f"the planted defect '{description}' was not caught by {method}")
 
-    def test_the_live_switch_case_fails_when_the_select_leaves_the_hobt_id_out(self):
-        # C391-19 run live: the SELECT of the snapshot and of the compare (both sides, since the retake reads it too) holds the partition number where the hobt_id is,
-        # so a switch changes no value, and the step ends ok.
-        old = "                        THEN CONVERT(nvarchar(max), p.hobt_id)\n"
-        self.assertEqual(fix_test.CATALOG_SELECT.count(old), 1, "the plant does not match CATALOG_SELECT")
-        planted = fix_test.CATALOG_SELECT.replace(old, "                        THEN CONVERT(nvarchar(max), p.partition_number)\n")
-        with mock.patch.object(fix_test, "CATALOG_SELECT", planted):
-            result = unittest.TestResult()
-            CatalogLiveTests("test_truncate_and_switch_that_keep_the_row_count_and_change_a_value_are_refused").run(result)
-        self.assertFalse(result.wasSuccessful(), "the planted defect 'the SELECT leaves the hobt_id out' was not caught by the live switch case")
-        text = "".join(trace for _, trace in result.failures + result.errors)
-        self.assertIn("'status': 'ok'", text, "the live switch case failed, but not with the status ok of a step that did not see the switch: " + text[-600:])
+    LIVE_SELECT_PLANTS = [
+        # (description, text of CATALOG_SELECT, its change, the live case that must fail, what the failure must hold). The SELECT is patched for both sides,
+        # since the retake of the case reads it too, so the step sees what the change leaves out and ends ok.
+        ("C391-19 the SELECT leaves the hobt_id out of the row_count value", "                        THEN CONVERT(nvarchar(max), p.hobt_id)\n",
+         "                        THEN CONVERT(nvarchar(max), p.partition_number)\n", "test_truncate_and_switch_that_keep_the_row_count_and_change_a_value_are_refused")]
+
+    def test_the_live_cases_fail_when_the_select_leaves_the_hobt_id_out(self):
+        for description, old, new, method in self.LIVE_SELECT_PLANTS:
+            with self.subTest(defect=description):
+                self.assertEqual(fix_test.CATALOG_SELECT.count(old), 1, f"the plant '{description}' does not match CATALOG_SELECT")
+                with mock.patch.object(fix_test, "CATALOG_SELECT", fix_test.CATALOG_SELECT.replace(old, new)):
+                    result = unittest.TestResult()
+                    CatalogLiveTests(method).run(result)
+                self.assertFalse(result.wasSuccessful(), f"the planted defect '{description}' was not caught by {method}")
+                text = "".join(trace for _, trace in result.failures + result.errors)
+                self.assertIn("'status': 'ok'", text, f"{method} failed for the plant '{description}', but not with the status ok of a step that did not see the change: " + text[-600:])
 
     def test_the_live_race_case_fails_when_the_compare_after_the_variants_is_not_in_the_batch(self):
         # C391-3 run live: build_catalog_after returns nothing, so the change made while the variant waits is not seen, and the step ends ok.

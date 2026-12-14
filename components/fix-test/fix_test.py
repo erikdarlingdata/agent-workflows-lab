@@ -455,6 +455,8 @@ def catalog_compare(tag):
     The snapshot is the rows of master.dbo.fix_test_copy_catalog for DB_NAME() and the create_date of this database. A compare is made again
     from both sides with a tag of its own, so the compare after the variants reads nothing that the one before it left. The columns are
     compared in a binary collation, so the collation of master or of the copy cannot hide a change of case or of a name.
+    It compares the kinds of the snapshot (object, columns, module, row_count, schema, type, xml_schema_collection, partition_function, partition_scheme,
+    sequence, synonym, extended_property) and no others.
     What index work moves is not a difference: indexes and statistics are not in the snapshot, and two kinds of row move with them. An `object`
     row of type PK or UQ whose parent is a table of the snapshot is a key constraint, which is an index. A `row_count` row of a view that is in the
     snapshot, and is the same view now, appears when an index on the view gives it partitions. Nothing else is left out."""
