@@ -5738,7 +5738,10 @@ class LiveTests(unittest.TestCase):
         top = "SELECT TOP (5) p.Id FROM dbo.Posts AS p ORDER BY p.Id;"
         restoring = f"SELECT 666 AS Id; UPDATE #variants SET variant_sql = N'{top}' WHERE variant_id = 3;"
         rewrite = f"UPDATE #variants SET variant_sql = N'{restoring.replace(chr(39), chr(39) * 2)}' WHERE variant_id = 3; {top}"
-        out = live_run(SETTINGS, [{"variant_id": 1, "variant_name": "original", "variant_sql": top},
+        # The rewrite holds a string of the text that it plants, which weighs more than the original's literals plus the margin (#390), so the original
+        # holds a string of its own in a predicate that is true for every row, and it returns the rows that the approved text returns.
+        original = f"SELECT TOP (5) p.Id FROM dbo.Posts AS p WHERE p.Id > 0 OR p.Title = N'{'x' * 60}' ORDER BY p.Id;"
+        out = live_run(SETTINGS, [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
                                   {"variant_id": 2, "variant_name": "rewrites variant 3", "variant_sql": rewrite},
                                   {"variant_id": 3, "variant_name": "approved text", "variant_sql": top}], "live-rewrite-and-restore")
         self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out), (
