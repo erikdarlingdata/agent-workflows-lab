@@ -1056,6 +1056,44 @@ def cases():
     over_read = "SELECT x.Id FROM #timings AS x WHERE x.Id = 1 AND x.Id = 2 AND x.Id = 3 AND x.Id = 4"
     ev("611-a-text-over-the-limit-that-reads-a-batch-table-gets-the-length-reason-alone", refused(
         over_read, f"the text has {len(over_read)} characters, the limit is 60"), limits=with_limits(max_variant_chars=60))
+    # #384: the fix test runs sp_CompareQueryVariants, which keeps every table of its own under the #cqv_ prefix, so every #temp name
+    # with that prefix is the harness's: a read of one is refused when the original does not name it, and a write is refused always.
+    cqv_union = ("SELECT p.Id FROM dbo.Posts AS p WHERE 1 = 0 UNION ALL SELECT o.c1 FROM #cqv_original_results AS o")
+    ev("384-a-read-of-the-cqv-original-results-table-in-a-union-all-is-refused", refused(cqv_union, r_read("#cqv_original_results")))
+    ev("384-a-plain-read-of-the-cqv-variant-results-table-is-refused", refused(
+        "SELECT o.c1 FROM #cqv_variant_results AS o", r_read("#cqv_variant_results")))
+    ev("384-a-read-in-brackets-and-capitals-of-the-cqv-original-results-table-is-refused", refused(
+        "SELECT o.c1 FROM [#CQV_ORIGINAL_RESULTS] AS o", r_read("#cqv_original_results")))
+    ev("384-a-read-of-a-cqv-name-that-the-procedure-does-not-name-is-refused", refused(
+        "SELECT o.c1 FROM #cqv_other AS o", r_read("#cqv_other")))
+    ev("384-a-read-of-a-cqv-name-in-capitals-that-the-procedure-does-not-name-is-refused", refused(
+        "SELECT o.c1 FROM #CQV_Other AS o", r_read("#cqv_other")))
+    ev("384-a-read-of-a-cqv-name-that-the-procedure-does-not-name-follows-the-named-ones", refused(
+        "SELECT o.c1 FROM #cqv_other AS o JOIN #cqv_timings AS t ON t.c1 = o.c1", r_read("#cqv_timings", "#cqv_other")))
+    ev("384-a-read-of-a-cqv-table-that-the-original-names-is-allowed", (
+        dict(INPUT, original_sql="SELECT o.c1 FROM #cqv_other AS o"), one("SELECT o.c1 FROM #cqv_other AS o ORDER BY o.c1"),
+        out("ok", [v("a", "SELECT o.c1 FROM #cqv_other AS o ORDER BY o.c1")])))
+    for slug, statement, table, words in (
+            ("delete", "DELETE FROM #cqv_original_results;", "#cqv_original_results", ("DELETE",)),
+            ("update", "UPDATE #cqv_variant_results SET c1 = 0;", "#cqv_variant_results", ("UPDATE",)),
+            ("insert-into", "INSERT INTO #cqv_results (c1) SELECT 1;", "#cqv_results", ("INSERT",)),
+            ("drop-table", "DROP TABLE #cqv_timings;", "#cqv_timings", ("DROP",)),
+            ("delete-of-an-unlisted-name", "DELETE FROM #cqv_other;", "#cqv_other", ("DELETE",)),
+            ("update-of-an-unlisted-name-in-capitals", "UPDATE [#CQV_OTHER] SET c1 = 0;", "#cqv_other", ("UPDATE",)),
+            ("drop-table-of-an-unlisted-name", "DROP TABLE #cqv_other;", "#cqv_other", ("DROP",)),
+    ):
+        harness_write(f"384-a-{slug}-of-a-cqv-table-is-refused", G1 + ";\n" + statement, (table,), *words)
+    harness_write("384-an-update-of-a-cqv-table-is-refused-when-the-original-holds-the-word", G1 + ";\nUPDATE #cqv_variant_results SET c1 = 0;",
+                  ("#cqv_variant_results",), original=ORIGINAL + ";\nUPDATE #t SET a = 1")
+    ev("384-an-insert-into-a-cqv-table-in-brackets-and-capitals-is-refused", refused(
+        G1 + ";\nINSERT INTO [#CQV_ORIGINAL_TYPES] (c1) SELECT 1;", r_write("INSERT"), R_INTO, r_batch("#cqv_original_types")))
+    ev("384-an-insert-into-a-cqv-table-made-in-capitals-is-refused", refused(
+        "CREATE TABLE #CQV_OTHER (c1 int);\nINSERT INTO #CQV_OTHER (c1) SELECT 1;\n" + G1, r_write("INSERT"), r_batch("#cqv_other")))
+    ev("384-a-drop-table-of-a-cqv-table-made-in-capitals-is-refused", refused(
+        "CREATE TABLE #CQV_OTHER (c1 int);\nDROP TABLE #CQV_OTHER;\n" + G1, r_write("DROP"), r_batch("#cqv_other")))
+    for slug, name in (("cqvx-results", "#cqvx_results"), ("my-cqv-results", "#my_cqv_results"), ("cqv-with-no-underscore", "#cqv"),
+                       ("a-global-temp-table-cqv-results", "##cqv_results")):
+        ev(f"384-a-read-of-a-name-that-only-looks-like-a-cqv-table-is-allowed-{slug}", accepted(f"SELECT o.c1 FROM {name} AS o"))
     ev("611-an-update-of-a-name-that-starts-with-a-batch-name-is-no-batch-write", refused(
         G1 + ";\nUPDATE #variants2 SET a = 1;", r_write("UPDATE")))
     ev("611-an-update-of-a-global-temp-table-named-like-a-batch-table-is-no-batch-write", refused(
@@ -3458,7 +3496,7 @@ NAMED_PARTS = "        texts.extend(named_text(part) for part in parts)"
 TEMP_RUN_LINE = re.search(r"^TEMP_NAME_RUN = re\.compile\(.*\)$", SOURCE, re.M).group(0)
 TEMP_AT_LINE = 'TEMP_NAME_AT = re.compile(TEMP_NAME + AFTER_NAME + "*")'
 TABLOCK_SUB = ('    return TEMP_LOAD_TABLOCK.sub(lambda m: m.group(1) if m.group(1).isascii() else m.group(0), text)')
-INDEX_BATCH = "    if not name.isascii() or name.translate(ASCII_FOLD) in BATCH_TABLES:"
+INDEX_BATCH = "    if not name.isascii() or is_batch_table(name):"
 # #611: the lines of rule 27 that a plant takes out.
 BATCH_NAME_LINE = re.search(r"^BATCH_NAME = .*$", SOURCE, re.M).group(0)
 BATCH_DROP_LINE = re.search(r"^BATCH_DROP = .*$", SOURCE, re.M).group(0)
@@ -5032,9 +5070,9 @@ PLANTS = [
      "582-an-insert-and-a-drop-in-capitals-of-a-table-made-in-lower-case-are-refused"),
     ("582: the names of a DROP are folded", "return [name for name in re.findall",
      "return [name.translate(ASCII_FOLD) for name in re.findall", "582-an-insert-and-a-drop-in-capitals-of-a-table-made-in-lower-case-are-refused"),
-    ("493: the batch's own #variants and #results can be made for an INSERT or a DROP", "folded not in BATCH_TABLES and (name in written or any(", "(name in written or any(",
+    ("493: the batch's own #variants and #results can be made for an INSERT or a DROP", "not is_batch_table(name) and (name in written or any(", "(name in written or any(",
      "an-insert-into-the-batchs-variants-table-after-a-make-that-may-not-run-is-refused"),
-    ("493: the batch's own tables are excused after a make and a DROP", "folded not in BATCH_TABLES and (name in written or any(", "(name in written or any(",
+    ("493: the batch's own tables are excused after a make and a DROP", "not is_batch_table(name) and (name in written or any(", "(name in written or any(",
      "a-drop-of-the-batchs-results-table-after-a-make-is-refused"),
     ("493: the letter case of a batch table is read as it is written", 'ASCII_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")',
      'ASCII_FOLD = str.maketrans("", "")', "an-insert-into-a-batch-table-made-in-the-same-letter-case-is-refused"),
@@ -5058,8 +5096,8 @@ PLANTS = [
      "a-variant-that-keeps-the-originals-temp-table-drop-is-allowed"),
     ("493: the original's DROP is not one of the names that it writes", 'if word in ("DROP", "INSERT") and held_word(m, text):',
      'if word == "INSERT" and held_word(m, text):', "a-variant-that-keeps-the-originals-temp-table-drop-is-allowed"),
-    ("493: the batch's own table is kept when the original writes it", "folded not in BATCH_TABLES and (name in written or any(",
-     "(name in written or folded not in BATCH_TABLES and any(",
+    ("493: the batch's own table is kept when the original writes it", "not is_batch_table(name) and (name in written or any(",
+     "(name in written or not is_batch_table(name) and any(",
      "a-variant-never-keeps-the-batchs-variants-table-that-the-original-writes"),
     ("493: a make anywhere before the use counts, whatever the scope", "regions = visible_regions(scopes or [(0, len(text), None, 0)], where)",
      "regions = [(0, where)]", "an-insert-under-exec-is-refused-for-a-table-the-text-makes-after-the-exec"),
@@ -5076,20 +5114,20 @@ PLANTS = [
      "(folded in {w.translate(ASCII_FOLD) for w in written} or any(", "582-a-drop-of-the-originals-temp-table-in-other-letter-case-is-refused"),
     ("582: a DROP ends a made table only in its own letter case", "dropped.translate(ASCII_FOLD) == folded", "dropped == name",
      "582-a-drop-in-other-letter-case-ends-a-made-table"),
-    ("582: the batch's own tables are refused only in lower case", "folded not in BATCH_TABLES", "name not in BATCH_TABLES",
+    ("582: the batch's own tables are refused only in lower case", "not is_batch_table(name)", "name not in BATCH_TABLES",
      "an-insert-into-a-batch-table-made-in-the-same-letter-case-is-refused"),
-    ("582: a name outside ASCII is excused for an INSERT into the batch's #variants", "return name.isascii() and folded",
-     "return folded", "582-an-insert-into-the-batchs-variants-table-in-fullwidth-letters-is-refused"),
-    ("582: a name outside ASCII is excused for an INSERT and a DROP of the batch's #results", "return name.isascii() and folded",
-     "return folded", "582-an-insert-and-a-drop-of-the-batchs-results-table-in-fullwidth-letters-are-refused"),
-    ("582: a name outside ASCII that the original drops is excused", "return name.isascii() and folded", "return folded",
+    ("582: a name outside ASCII is excused for an INSERT into the batch's #variants", "return name.isascii() and not is_batch_table(name)",
+     "return not is_batch_table(name)", "582-an-insert-into-the-batchs-variants-table-in-fullwidth-letters-is-refused"),
+    ("582: a name outside ASCII is excused for an INSERT and a DROP of the batch's #results", "return name.isascii() and not is_batch_table(name)",
+     "return not is_batch_table(name)", "582-an-insert-and-a-drop-of-the-batchs-results-table-in-fullwidth-letters-are-refused"),
+    ("582: a name outside ASCII that the original drops is excused", "return name.isascii() and not is_batch_table(name)", "return not is_batch_table(name)",
      "582-a-drop-of-the-originals-temp-table-outside-ascii-is-refused"),
-    ("582: a fullwidth name that the original drops is excused", "return name.isascii() and folded", "return folded",
+    ("582: a fullwidth name that the original drops is excused", "return name.isascii() and not is_batch_table(name)", "return not is_batch_table(name)",
      "582-a-drop-of-the-originals-fullwidth-temp-table-is-refused"),
-    ("582: a name outside ASCII is excused for an index", "    if not name.isascii() or name.translate(ASCII_FOLD) in BATCH_TABLES:",
-     "    if name.translate(ASCII_FOLD) in BATCH_TABLES:",
+    ("582: a name outside ASCII is excused for an index", "    if not name.isascii() or is_batch_table(name):",
+     "    if is_batch_table(name):",
      "582-an-index-on-the-batchs-variants-table-in-fullwidth-letters-is-refused"),
-    ("582: the batch's own tables are excused for an index", "    if not name.isascii() or name.translate(ASCII_FOLD) in BATCH_TABLES:",
+    ("582: the batch's own tables are excused for an index", "    if not name.isascii() or is_batch_table(name):",
      "    if not name.isascii():", "582-an-index-on-the-batchs-variants-table-after-a-make-that-may-not-run-is-refused"),
     # #601: the refusal of every #temp name outside ASCII letters, digits and _ $ # @, and of a mark that follows a name.
     ("601: the odd #temp name rule is never run", ODD_CALL, "    odd = []",
@@ -5261,6 +5299,17 @@ PLANTS = [
      "611-a-write-to-fix-test-checks-is-refused"),
     ("611: #fix_test_objects is not one of the harness's tables", '    "#fix_test_objects",\n', "",
      "611-a-write-to-fix-test-objects-is-refused"),
+    # #384: every #temp name with the prefix of sp_CompareQueryVariants is the harness's, each part taken out alone.
+    ("384: the #cqv_ prefix is no harness prefix", 'BATCH_PREFIX = "#cqv_"', 'BATCH_PREFIX = "#zzz_"',
+     "384-a-read-of-a-cqv-name-that-the-procedure-does-not-name-is-refused"),
+    ("384: the case fold is dropped for the prefix", "folded.startswith(BATCH_PREFIX)", "name.startswith(BATCH_PREFIX)",
+     "384-an-insert-into-a-cqv-table-made-in-capitals-is-refused"),
+    ("384: the prefix is read for writes only", "    return _harness_tables(_names_in(named_text(sql)))",
+     "    return [table for table in BATCH_TABLES if table in _names_in(named_text(sql))]",
+     "384-a-read-of-a-cqv-name-that-the-procedure-does-not-name-is-refused"),
+    ("384: the prefix is read for reads only", "        names |= _names_in(named)\n    return _harness_tables(names)",
+     "        names |= _names_in(named)\n    return [table for table in BATCH_TABLES if table in names]",
+     "384-a-delete-of-an-unlisted-name-of-a-cqv-table-is-refused"),
     # PR 625, round 1: the wide read, the read of each harness name that follows a write word, each part taken out alone.
     ("611: the wide read of a text with a write word is off", WIDE_GATE, WIDE_OFF,
      "611-an-update-through-an-alias-of-the-batchs-timings-table-is-refused"),
