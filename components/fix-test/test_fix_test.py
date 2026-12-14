@@ -3487,6 +3487,92 @@ def reasons_of_texts_394(original, *texts):
         fake.close()
 
 
+def problems_control_395():
+    """#395: after the compare on the copy, and only when a variant matched there, the step runs the compare again on the twin (control_database) with the
+    original, the variants that matched and a witness (the original's text with USE [<copy>]; in front). A variant is counted as matching only when it
+    also matches the original on the twin and the witness does not. A witness that matches, or an original with no rows on the twin, is a vacuous control: no
+    variant is counted, and the reason says that this is not a failure of a variant. An index hint or NOEXPAND error on the twin is uncontrolled. With no
+    control_database nothing is counted and the step answers before any call."""
+    problems = Problems()
+    original = harness_row(1, "original", "original")
+    witness_name = fix_test.WITNESS_NAME
+    witness_no = harness_row(4, witness_name, "NO", missing="2", extra="1")
+    on_twin = lambda *rows: [{"stdout": check_row() + GOOD_RUN}, {"twin": True, "stdout": check_row() + "".join(rows)}]
+    index_text = "Index 'ix_a' on table 'dbo.Posts' (specified in the FROM clause) does not exist."
+    noexpand_text = "Hint 'noexpand' on object 'dbo.v' is invalid."
+
+    def one(label, scenario, matching, status="ok", calls=2, parts=(), absent=(), action=None, config=None):
+        fake, out, doc = run_with(scenario, action=action, config=config)
+        try:
+            got = (out["status"], out.get("matching"), len(fake.calls()))
+            if got != (status, matching, calls):
+                problems.append(f"{label}: gave (status, matching, calls) {got}, not {(status, matching, calls)}: {out['reasons']}")
+            text = " | ".join(out["reasons"])
+            for part in parts:
+                if part not in text:
+                    problems.append(f"{label}: the reasons lack {part!r}: {text[:600]}")
+            for part in absent:
+                if part in text:
+                    problems.append(f"{label}: the reasons hold {part!r}: {text[:600]}")
+            return fake, out
+        finally:
+            fake.close()
+
+    # a variant that reads the data matches on both databases: counted; the second call is the twin's, in its own call, with the witness and one run
+    fake, out, doc = run_with(ok_scenario())
+    try:
+        calls = fake.calls()
+        if (out["status"], out["matching"], out["continue"], len(calls)) != ("ok", [2], True, 2):
+            problems.append(f"an honest variant gave {(out['status'], out['matching'], out['continue'], len(calls))}: {out['reasons']}")
+        elif calls[0]["args"][calls[0]["args"].index("-d") + 1] != "CopyDb" or calls[1]["args"][calls[1]["args"].index("-d") + 1] != CONTROL:
+            problems.append("the two calls are not in CopyDb and then in the twin")
+        else:
+            first, second = calls[0]["batch"], calls[1]["batch"]
+            texts = decoded_batch_texts(second)
+            if "USE [CopyDb]; SELECT p.Id FROM dbo.Posts AS p;" not in texts or "SELECT TOP (1) p.Id FROM dbo.Posts AS p;" in texts:
+                problems.append("the batch on the twin does not hold the witness (the original with USE [CopyDb]; in front) and only the variants that matched")
+            if "@runs = 1" not in second or "@runs = 3" not in first:
+                problems.append("the compare on the twin does not run once, or the compare on the copy does not run as asked")
+            if "fix_test_control_twin" not in first or "@fix_test_twin_marked = 1" not in first:
+                problems.append("the check of the other databases on the copy does not leave out the twin by its marker")
+            if "fix_test_control_twin" in second or "@fix_test_twin_marked = 1" in second:
+                problems.append("the check of the other databases on the twin reads a marker or leaves out more than the copy")
+            if f"CONVERT(nvarchar(128), 0x{fix_test.hex_of('CopyDb')})" not in second.split("SELECT\n    database_name")[1] or \
+                    f"0x{fix_test.hex_of(CONTROL)}" not in second:
+                problems.append("the checks on the twin do not name the twin as the database and the copy as the one other database")
+            if "USE [CopyDb]" in first:
+                problems.append("the compare on the copy holds the witness")
+    finally:
+        fake.close()
+    one("a variant that computes the original's rows matches on the copy and not on the twin",
+        on_twin(original, harness_row(2, "x", "NO", missing="2", extra="1"), witness_no), [], parts=["variant 2 matched the original on the copy and does not match it on the twin"])
+    one("a witness that matches the original on the twin is a vacuous control", on_twin(original, harness_row(2, "x", "yes"), harness_row(4, witness_name, "yes")), [],
+        parts=[fix_test.VACUOUS_REASON, "This is not a failure of a variant"], absent=["does not match it on the twin"])
+    one("an original with no rows on the twin is a vacuous control", on_twin(harness_row(1, "original", "original", rows="0"), harness_row(2, "x", "yes", rows="0"),
+                                                                            harness_row(4, witness_name, "NO", rows="0")), [], parts=[fix_test.TWIN_NO_ROWS_REASON])
+    for label, text, name in (("an index hint on an index the twin lacks (Msg 308)", index_text, "ix_a"), ("NOEXPAND on a view with no index in the twin (Msg 8171)", noexpand_text, "dbo.v")):
+        one(label + " is uncontrolled", on_twin(original, harness_row(2, "x", "error", error=text), witness_no), [], parts=[name, "retake_snapshot=1", "without the hint", "uncontrolled"],
+            absent=["does not match it on the twin"])
+    one("any other error on the twin is a variant that does not match", on_twin(original, harness_row(2, "x", "error", error="Divide by zero error encountered."), witness_no), [],
+        parts=["does not match it on the twin (results_match error: Divide by zero error encountered.)"], absent=["uncontrolled", "retake_snapshot"])
+    one("a twin that differs from its snapshot fails the control", [{"stdout": check_row() + GOOD_RUN},
+        {"twin": True, "stdout": check_row(catalog_differences="1", catalog_differences_names="object dbo.Extra added") + original}], None, status="error",
+        parts=["the control on the twin could not run", "differs from its snapshot in 1 item: object dbo.Extra added"])
+    one("no control_database counts nothing and answers before any call", ok_scenario(), None, status="precondition", calls=0, parts=[fix_test.NO_CONTROL_DATABASE],
+        config={"control_database": KeyError})
+    use_action = make_action()
+    use_action["payload"]["variants"][1]["variant_sql"] = "USE [CopyDb]; SELECT p.Id FROM dbo.Posts AS p;"
+    one("a variant of the agents with USE is still refused", ok_scenario(), None, status="precondition", calls=0, parts=["has USE"], action=use_action)
+    wrapped = make_action()
+    for variant, body in zip(wrapped["payload"]["variants"], ("SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > @p1", "SELECT x.Id FROM dbo.Posts AS x WHERE x.Score > @p1",
+                                                               "SELECT TOP (1) q.Id FROM dbo.Posts AS q")):
+        variant["variant_sql"] = wrapped_394(body)
+    fake, out = one("a wrapped original and its wrapped variant pass on both databases", ok_scenario(), [2], action=wrapped)
+    if not any(text.startswith("USE [CopyDb]; EXECUTE sys.sp_executesql N'SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > @p1'") for text in decoded_batch_texts(fake.calls()[1]["batch"])):
+        problems.append("the witness of a wrapped original does not hold USE in front of the whole wrapper")
+    return problems
+
+
 def problems_wrapped_394():
     """#394: a text of the exact shape of the call of sp_executesql that morning-check writes for a parameterized query is read as its body, for the original
     and for each variant. A variant must be wrapped as the original is, with the original's parameter list and values, and every check of a variant reads
@@ -3591,7 +3677,7 @@ def run_sqlcmd_without_cap(command, env, timeout):
 
 CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, problems_error_message_cap, problems_result_columns,
           problems_nulls, problems_target, problems_hash, problems_rights, problems_claim,
-          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_variant_reads_390, problems_wrapped_394, problems_statuses, problems_password_is_not_printed, problems_input,
+          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_variant_reads_390, problems_wrapped_394, problems_control_395, problems_statuses, problems_password_is_not_printed, problems_input,
           problems_approval, problems_input_keys, problems_result_dir, problems_stored_result, problems_settings_file,
           problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
@@ -4492,6 +4578,15 @@ DEFECTS = [
     ("V394-11 the weight of a double-quoted text reads the QUOTED_IDENTIFIER and ANSI_DEFAULTS of the whole wrapped original", "check_input",
      planted_function("check_input", "count, base = variant_literal_count(body, original_body), literal_count(original_body)",
                       "count, base = variant_literal_count(body, original), literal_count(original_body)"), "problems_wrapped_394"),
+    ("V395-1 the witness is not read: a witness that matches the original on the twin does not void the control", "control_verdict",
+     planted_function("control_verdict", 'if witness["results_match"] != "NO":', "if False:"), "problems_control_395"),
+    ("V395-2 the second call on the twin is skipped", "control_run", lambda payload, settings, password, out: out, "problems_control_395"),
+    ("V395-3 an index error on the twin is read as a pass", "control_verdict",
+     planted_function("control_verdict", "if counts_as_match(v, original):", 'if counts_as_match(v, original) or uncontrolled_index(v["error_message"]):'), "problems_control_395"),
+    ("V395-4 a settings file with no control_database is read as a pass", "check_settings",
+     planted_function("check_settings", "reasons.append(NO_CONTROL_DATABASE)", "pass"), "problems_control_395"),
+    ("V395-5 the check of the other databases leaves out the twin by name, with no marker", "exempt_database",
+     planted_function("exempt_database", "if marked else by_name", "if False else by_name"), "problems_control_395"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -5198,7 +5293,7 @@ def offline_plant_miss(description, name, old, new, case, reason):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_number_of_planted_defects_is_pinned(self):
-        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS) + len(LIVE_CATALOG_PLANTS), PLANT_TOTAL)
+        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS) + len(LIVE_CATALOG_PLANTS) + len(LIVE_CONTROL_PLANTS), PLANT_TOTAL)
         self.assertEqual(len(RIGHTS_PLANTS), len(fix_test.RIGHTS_CHECKS))
 
     def test_each_planted_defect_fails_its_case(self):
@@ -5993,7 +6088,14 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 587
+# #395: the control on the twin run live. Each plant is a function of fix_test.py that is changed for the run of the live case that names it; the case must fail.
+LIVE_CONTROL_PLANTS = [
+    ("V395-L1 the compare on the twin is not made, so a variant that computes the rows of the original is counted",
+     "control_run", lambda: (lambda payload, settings, password, out: out), "test_the_control_counts_a_rewrite_that_reads_the_data_and_refuses_one_that_computes_the_rows", "[2, 3]"),
+    ("V395-L2 the witness is not read, so a vacuous control counts a variant",
+     "control_verdict", lambda: planted_function("control_verdict", 'if witness["results_match"] != "NO":', "if False:"), "test_a_vacuous_control_counts_nothing", "[2]"),
+]
+PLANT_TOTAL = 594
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -6443,6 +6545,86 @@ class LiveTests(unittest.TestCase):
         # The grant is lower than the object, so HAS_PERMS_BY_NAME on the whole object and fn_my_permissions at database scope do not
         # show it (#42, field-2 A). The score check sees a variant that ran, as a refusal that came after the harness would not.
         self.refuses_a_grant_and_the_score_stays("GRANT UPDATE (Score) ON dbo.Posts TO public;", "REVOKE UPDATE (Score) ON dbo.Posts FROM public;")
+
+    # ---- #395: the control on the twin ----
+    CONTROL_ORIGINAL = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score >= 85 AND p.Id <= 500;"
+    CONTROL_HONEST = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id <= 500 AND p.Score >= 85;"
+
+    def control_run(self, variants, runs=2):
+        """The step on the live copy and its twin, with a new result folder."""
+        with tempfile.TemporaryDirectory() as folder:
+            return fix_test.run(live_document(SETTINGS, live_action(SETTINGS, variants, runs), folder), live_config(SETTINGS, folder))
+
+    def control_pair(self, text=None):
+        return [{"variant_id": 1, "variant_name": "original", "variant_sql": self.CONTROL_ORIGINAL}, {"variant_id": 2, "variant_name": "rewrite", "variant_sql": text or self.CONTROL_HONEST}]
+
+    def control_admin(self, database, sql):
+        code, text = live_admin(f"SET NOCOUNT ON;\nUSE [{database}];\nGO\n{sql}\nGO\n")
+        self.assertEqual(code, 0, text[:400])
+
+    def test_the_control_counts_a_rewrite_that_reads_the_data_and_refuses_one_that_computes_the_rows(self):
+        # The ids of the original on the copy, each written from s = SIGN(MIN(p.Id)) with no number in the text (Horner's rule over the bits), so the text
+        # passes the margin of the literals and the source guard and matches on the copy. On the twin MIN(p.Id) is another value, and the rows are others.
+        ids = [n for n in range(1, 501) if (n * 7) % 100 - 10 >= 85]
+        items = []
+        for value in ids:
+            e = "s"
+            for bit in bin(value)[3:]:
+                e = f"({e}*(s+s)" + ("+s)" if bit == "1" else ")")
+            items.append(f"({e})")
+        computing = "SELECT v.Id FROM (SELECT s = SIGN(MIN(p.Id)) FROM dbo.Posts AS p) AS m CROSS APPLY (VALUES " + ", ".join(items) + ") AS v (Id);"
+        out = self.control_run(self.control_pair() + [{"variant_id": 3, "variant_name": "computes", "variant_sql": computing}])
+        self.assertEqual((out["status"], out["matching"]), ("ok", [2]), out)
+        self.assertTrue(any(r.startswith("variant 3 matched the original on the copy and does not match it on the twin") for r in out["reasons"]), out["reasons"])
+
+    def test_a_vacuous_control_counts_nothing(self):
+        # A count with no filter is the same on the twin, so the witness matches the original and the step cannot show that the variant reads the data.
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": "SELECT COUNT(*) AS c FROM dbo.Posts AS p;"},
+                    {"variant_id": 2, "variant_name": "rewrite", "variant_sql": "SELECT COUNT(*) AS c FROM dbo.Posts AS q;"}]
+        out = self.control_run(variants)
+        self.assertEqual((out["status"], out["matching"]), ("ok", []), out)
+        self.assertIn(fix_test.VACUOUS_REASON, out["reasons"])
+
+    def test_an_index_hint_on_an_index_that_only_the_copy_has_is_uncontrolled(self):
+        database = SETTINGS["database"]
+        self.control_admin(database, "CREATE INDEX ix_ctl395 ON dbo.Posts (Score);")
+        try:
+            out = self.control_run(self.control_pair("SELECT p.Id FROM dbo.Posts AS p WITH (INDEX(ix_ctl395)) WHERE p.Score >= 85 AND p.Id <= 500;"))
+        finally:
+            self.control_admin(database, "DROP INDEX ix_ctl395 ON dbo.Posts;")
+        self.assertEqual((out["status"], out["matching"]), ("ok", []), out)
+        self.assertTrue(any("ix_ctl395" in r and "retake_snapshot=1" in r and "uncontrolled" in r for r in out["reasons"]), out["reasons"])
+
+    def test_a_database_that_is_neither_the_copy_nor_the_marked_twin_still_stops_the_run(self):
+        self.control_admin("master", "CREATE DATABASE [AwlOther395];")
+        try:
+            self.control_admin("AwlOther395", "CREATE USER [fix_test] FOR LOGIN [fix_test];")
+            out = self.control_run(self.control_pair())
+        finally:
+            self.control_admin("master", "DROP DATABASE [AwlOther395];")
+        self.assertEqual(out["status"], "precondition", out)
+        self.assertTrue(any("the login can open 1 other databases" in r for r in out["reasons"]), out["reasons"])
+
+    def test_a_twin_without_its_marker_is_not_left_out(self):
+        twin = SETTINGS["control_database"]
+        self.control_admin(twin, "EXECUTE sys.sp_dropextendedproperty @name = N'fix_test_control_twin';")
+        try:
+            out = self.control_run(self.control_pair())
+        finally:
+            self.control_admin(twin, f"DECLARE @v nvarchar(4000) = CONVERT(nvarchar(128), SERVERPROPERTY(N'ServerName')) + N'/' + N'{SETTINGS['database']}';\n"
+                                     "EXECUTE sys.sp_addextendedproperty @name = N'fix_test_control_twin', @value = @v;")
+        self.assertEqual(out["status"], "precondition", out)
+        self.assertTrue(any("the login can open 1 other databases" in r for r in out["reasons"]), out["reasons"])
+
+    def test_a_changed_twin_is_refused_by_the_compare_of_its_catalog(self):
+        twin = SETTINGS["control_database"]
+        self.control_admin(twin, "CREATE TABLE dbo.Extra395 (a integer NOT NULL);")
+        try:
+            out = self.control_run(self.control_pair())
+        finally:
+            self.control_admin(twin, "DROP TABLE dbo.Extra395;")
+        self.assertEqual(out["status"], "error", out)
+        self.assertTrue(any("the control on the twin could not run" in r for r in out["reasons"]), out["reasons"])
 
     def run_install_sql(self, install_sql=None, with_password=True, password_value=None, retake=0, control_db=None):
         """(exit code, output with white space squeezed) of install.sql on the live copy, as the admin wrapper. It sets the password of fix_test
@@ -8333,6 +8515,14 @@ class LivePlantedDefectTests(unittest.TestCase):
                 with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}") as raised:
                     getattr(LiveTests(method), method)()
                 self.assertIn("'matching': [2]", str(raised.exception), f"the wrong variant did not match under the planted defect '{description}'")
+
+    def test_each_live_case_of_the_control_fails_when_the_control_is_off(self):
+        # #395: with the second compare skipped, or the witness not read, the live case sees a wrong variant counted as matching.
+        for description, name, make, method, shown in LIVE_CONTROL_PLANTS:
+            with self.subTest(defect=description), mock.patch.object(fix_test, name, make()):
+                with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}") as raised:
+                    getattr(LiveTests(method), method)()
+                self.assertIn(shown, str(raised.exception), f"the wrong variant did not match under the planted defect '{description}'")
 
     def test_a_restore_of_the_harness_with_other_settings_is_seen(self):
         require_harness_options(self)

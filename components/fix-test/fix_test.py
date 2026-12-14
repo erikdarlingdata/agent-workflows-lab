@@ -2638,10 +2638,9 @@ def control_verdict(matched, twin, witness_id):
     witness = by_id[witness_id]
     if not original["result_rows"]:
         return [], [TWIN_NO_ROWS_REASON]
-    if witness["results_match"] == "yes":
-        return [], [VACUOUS_REASON]
     if witness["results_match"] != "NO":
-        return [], [f"the witness could not be compared with the original on the twin (results_match {witness['results_match']}), so the control shows nothing "
+        return [], [VACUOUS_REASON if witness["results_match"] == "yes" else
+                    f"the witness could not be compared with the original on the twin (results_match {witness['results_match']}), so the control shows nothing "
                     "and no variant is counted as matching"]
     matching, reasons = [], []
     for vid in matched:
