@@ -6658,6 +6658,28 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_the_agents_login_cannot_take_the_ownership_of_a_schema_or_a_table_of_dbo(self):
+        """#391 round 2: without CREATE SCHEMA the agents' login could still own a schema or a table if it could take one that the admin made. ALTER AUTHORIZATION
+        needs TAKE OWNERSHIP, which db_ddladmin does not hold, so it fails for a schema owned by dbo and for a table of dbo (Msg 15151, as field-2 measured)."""
+        use = f"USE [{SETTINGS['database']}];\nGO\n"
+        as_agents = "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
+        drop = use + "DROP TABLE IF EXISTS dbo.awl_own_t3;\nIF SCHEMA_ID(N'awl_own3') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_own3;\nEND;\nGO\n"
+        try:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + "CREATE SCHEMA awl_own3;\nGO\nCREATE TABLE dbo.awl_own_t3 (a integer NOT NULL);\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            for label, change in (("a schema owned by dbo", "ALTER AUTHORIZATION ON SCHEMA::awl_own3 TO awl_agents;"),
+                                  ("a table of dbo", "ALTER AUTHORIZATION ON OBJECT::dbo.awl_own_t3 TO awl_agents;")):
+                with self.subTest(taken=label):
+                    code, text = live_admin(use + as_agents + change + "\nGO\n")
+                    self.assertNotEqual(code, 0, f"the agents' login took {label}: " + text[:300])
+                    self.assertIn("Msg 15151", text)
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
     def test_install_sql_denies_create_schema_and_ddl_triggers_to_the_agents_login(self):
         self.install_sql_denies_create_schema_and_ddl_triggers(INSTALL_SQL)
 
