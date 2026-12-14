@@ -990,7 +990,8 @@ def main():
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--refusals"]:
-        sys.exit(run_and_clean(refusals, Path(sys.argv[2]), keep_failed=False))
+        # A planted copy fails on purpose, so its folders go; a failure of the shipped engine keeps them, to be read.
+        sys.exit(run_and_clean(refusals, Path(sys.argv[2]), keep_failed=Path(sys.argv[2]).resolve() == ENGINE_FILE.resolve()))
     if sys.argv[1:2] == ["--launch"]:
         sys.exit(launch(Path(sys.argv[2]), sys.argv[3:]))
     sys.exit(run_and_clean(main))

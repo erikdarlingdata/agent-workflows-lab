@@ -17,6 +17,13 @@ def lab_folder(prefix):
     return made
 
 
+def remove_folder(made):
+    """Removes a temp folder. When some of it stays (a file that is still open on Windows), a FLAG line names it."""
+    shutil.rmtree(made, ignore_errors=True)
+    if made.exists():
+        print(f"FLAG could not remove the folder: {made}", file=sys.stderr)
+
+
 def run_and_clean(run, *args, keep_failed=True):
     """Runs run(*args) and removes the folders that lab_folder made once it ends. With keep_failed False the folders go after a
     failed run too (a child whose failure is the expected answer of a plant)."""
@@ -30,5 +37,5 @@ def run_and_clean(run, *args, keep_failed=True):
             if keep:
                 print(f"FLAG kept the folder of the failed run: {made}", file=sys.stderr)
             else:
-                shutil.rmtree(made, ignore_errors=True)
+                remove_folder(made)
         MADE_FOLDERS.clear()

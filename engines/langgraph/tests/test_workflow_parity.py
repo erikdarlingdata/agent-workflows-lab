@@ -348,6 +348,8 @@ def run_case(name, plant, resume):
     finally:
         if made:
             shutil.rmtree(d, ignore_errors=True)
+            if d.exists():
+                print(f"FLAG could not remove the folder: {d}", file=sys.stderr)
         else:
             print(f"FLAG kept the folder of the failed case: {d}", file=sys.stderr)
 
