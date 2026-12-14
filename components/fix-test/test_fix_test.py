@@ -125,6 +125,29 @@ GOOD_CHECKS = {
     "catalog_snapshot_present": "1", "catalog_differences": "0", "catalog_differences_names": "NULL"}
 
 
+CONTROL = "CopyDbCtl"  # the twin of the offline settings (control_database)
+
+
+def twin_rows(batch, witness="NO", **changes):
+    """The rows of the compare on the twin for the variants of `batch`: the lowest id is the original, the witness has the answer `witness`, and every other
+    variant matches. `changes` maps a variant_id to a row of harness_row_set cells."""
+    rows = []
+    found = re.findall(r"\((-?\d+), CONVERT\(nvarchar\(100\), 0x([0-9a-fA-F]*)\)", batch)
+    first = min(int(i) for i, _ in found)
+    for vid, name_hex in found:
+        vid, name = int(vid), bytes.fromhex(name_hex).decode("utf-16-le")
+        if vid == first:
+            row = harness_row(vid, name, "original")
+        elif name == fix_test.WITNESS_NAME:
+            row = harness_row(vid, name, witness, missing="2", extra="1") if witness == "NO" else harness_row(vid, name, witness)
+        else:
+            row = harness_row(vid, name, "yes")
+        if vid in changes:
+            row = harness_row_set(row, **changes[vid])
+        rows.append(row)
+    return "".join(rows)
+
+
 def check_row(**changes):
     """The first row of the output of the run batch: the checks, named as fix_test.CHECK_COLUMNS names them."""
     values = dict(GOOD_CHECKS, **changes)
@@ -282,9 +305,14 @@ class FakeSqlcmd:
         path = command[command.index("-i") + 1]
         with open(path, encoding="ascii") as f:
             batch = f.read()
-        self.recorded.append({"args": command[1:], "batch": batch, "password": (env or {}).get("SQLCMDPASSWORD"), "timeout": timeout,
+        twin = "-d" in command and command[command.index("-d") + 1] == CONTROL
+        self.recorded.append({"args": command[1:], "batch": batch, "password": (env or {}).get("SQLCMDPASSWORD"), "timeout": timeout, "twin": twin,
                               "sqlcmd_variables": sorted(k for k in (env or {}) if k.upper().startswith("SQLCMD"))})
-        step = self.scenario[min(len(self.recorded) - 1, len(self.scenario) - 1)]
+        # A scenario step marked "twin" answers the call on the twin (#395), in order; a scenario with none gives the call on the twin the answer of a
+        # control that works: every variant that was sent matches, except the witness. The other steps answer the calls on the copy, in order.
+        steps = [s for s in self.scenario if bool(s.get("twin")) == twin]
+        seen = len([r for r in self.recorded if r["twin"] == twin])
+        step = steps[min(seen - 1, len(steps) - 1)] if steps else {"stdout": check_row() + twin_rows(batch)}
         if step.get("sleep") and timeout is not None and step["sleep"] > timeout:
             # The output of a killed call is cut like the output of one that returns (the process fake cuts on both paths).
             shown = SQLCMD_WIDTH.cut_check_row(batch, step.get("stdout", "")) if self.cut_at_the_limit else step.get("stdout", "")
@@ -304,7 +332,7 @@ class FakeSqlcmd:
 
     def settings(self, **changes):
         """The settings file as a dict. A value of KeyError removes the key."""
-        base = {"server": "test-server", "database": "CopyDb", "copy_of": "Source", "login": "fix_test",
+        base = {"server": "test-server", "database": "CopyDb", "control_database": CONTROL, "copy_of": "Source", "login": "fix_test",
                 "password_file": self.password_file, "timeout_seconds": 20, "harness_sha256": HARNESS_HASH,
                 "approver_public_key": self.key_file, "approver_key_owner": OWNER, "result_dir": self.result_dir}
         base.update(changes)
