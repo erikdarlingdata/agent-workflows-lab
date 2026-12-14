@@ -3129,7 +3129,7 @@ def cases():
     ev("386-a-three-part-name-in-another-case-is-refused", unnamed(
         "SELECT p.Id FROM MASTER.dbo.Posts AS p WHERE p.Id > 0", "MASTER.dbo.Posts", original="SELECT p.Id FROM master.dbo.Posts AS p"))
     ev("386-a-bracketed-name-in-another-case-than-the-original-is-refused", unnamed(
-        "SELECT p.Id FROM [posts] AS p WHERE p.OwnerUserId = 22656", "[posts]", original="SELECT p.Id FROM [Posts] AS p WHERE p.OwnerUserId = 22656"))
+        "SELECT p.Id FROM [posts] AS p WHERE p.OwnerUserId = 22656", "[posts]", original="SELECT p.Id FROM [Posts] AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC"))
     ev("386-a-four-part-name-that-the-original-names-is-allowed", named(
         'SELECT t.c1 FROM [srv].db."dbo".t AS t WHERE t.c1 > 0', original="SELECT t.c1 FROM srv.db.dbo.t AS t"))
     ev("386-a-three-part-name-of-the-originals-table-is-refused", unnamed(
