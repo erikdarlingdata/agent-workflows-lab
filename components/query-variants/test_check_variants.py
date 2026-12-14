@@ -3375,7 +3375,8 @@ def cases():
     # #390: a variant must read an object of its original and may hold at most the original's literals plus LITERAL_MARGIN. The older cases write
     # variants that read nothing, or that read an object of their own, and most of them are about a word rule. A case whose variants all read none of the
     # objects of ORIGINAL gets an original that reads none (the source guard does not apply); a variant of another case that reads none gets a read of one
-    # of the original's objects after its text, in the case and in the answer that it expects; and an original with fewer literals than a variant needs
+    # of the original's objects after its text, in the case and in the answer that it expects (a case of rule 30 without limits keeps an original that
+    # reads dbo.Posts, so that its spelling of the name still decides); and an original with fewer literals than a variant needs
     # gets a statement of literals after its text. The cases of #390 keep their own.
     for name, (kind, args, expected) in list(c.items()):
         if kind != "eval" or name.startswith("390-") or name in OWN_READ_CASES or not isinstance(args[0], dict) or not isinstance(args[1], dict):
@@ -3390,7 +3391,7 @@ def cases():
         sources = sorted(check_variants.table_sources(original))
         silent = [t for t in texts if check_variants.reads_none_of_the_originals(t, original)]
         changes = {}
-        if silent and len(silent) == len(texts) and original == ORIGINAL and not name.startswith("386-"):
+        if silent and len(silent) == len(texts) and original == ORIGINAL and not (name.startswith("386-") and args[2] is None):
             original = "SELECT 12345 AS cqv_no_object"
         elif silent:
             changes = {t: t + "\n;SELECT 1 FROM " + ".".join(sources[0]) for t in silent}
