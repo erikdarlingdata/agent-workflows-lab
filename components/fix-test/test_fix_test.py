@@ -2250,7 +2250,7 @@ CHECK_FRAGMENTS = {
     "is_db_ddladmin": ["IS_MEMBER(N'db_ddladmin')"],
     "server_permissions_extra": ["sys.fn_my_permissions(NULL, N'SERVER')", "NOT IN (N'CONNECT SQL', N'VIEW ANY DATABASE')"],
     "database_permissions_extra": ["sys.fn_my_permissions(NULL, N'DATABASE')",
-                                   "NOT IN (N'CONNECT', N'SELECT', N'VIEW DEFINITION', N'VIEW ANY COLUMN ENCRYPTION KEY DEFINITION', N'VIEW ANY COLUMN MASTER KEY DEFINITION')"],
+                                   "NOT IN (N'CONNECT', N'SELECT', N'VIEW DEFINITION', N'VIEW SECURITY DEFINITION', N'VIEW PERFORMANCE DEFINITION', N'VIEW ANY COLUMN ENCRYPTION KEY DEFINITION', N'VIEW ANY COLUMN MASTER KEY DEFINITION')"],
     "objects_with_changing_rights": ["FROM #fix_test_objects AS m"],
     "objects_with_changing_rights_names": ["FROM #fix_test_objects AS m"],
     "schemas_with_changing_rights": [f"HAS_PERMS_BY_NAME(QUOTENAME(s.name), N'SCHEMA', N'{right}') = 1"
@@ -3645,6 +3645,10 @@ DEFECTS = [
      checks_replacing("database_permissions_extra", "N'SELECT'", "N'SELECT', N'EXECUTE'"), "problems_check_text"),
     ("the database allow list leaves VIEW DEFINITION out, so the grant of install.sql is a refusal of every run (#391)", "CHECKS",
      checks_replacing("database_permissions_extra", "N'VIEW DEFINITION', ", ""), "problems_check_text"),
+    ("the database allow list leaves VIEW SECURITY DEFINITION out, so a server of 2022 or later refuses the grant of install.sql (#391)", "CHECKS",
+     checks_replacing("database_permissions_extra", "N'VIEW SECURITY DEFINITION', ", ""), "problems_check_text"),
+    ("the database allow list leaves VIEW PERFORMANCE DEFINITION out, so a server of 2022 or later refuses the grant of install.sql (#391)", "CHECKS",
+     checks_replacing("database_permissions_extra", "N'VIEW PERFORMANCE DEFINITION', ", ""), "problems_check_text"),
     ("the object count leaves out UPDATE", "OBJECT_MATCHES",
      fix_test.OBJECT_MATCHES.replace("\n        OR HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'UPDATE') = 1", ""), "problems_check_text"),
     ("the schema count leaves out UPDATE", "CHECKS",
@@ -5267,7 +5271,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 510
+PLANT_TOTAL = 512
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",

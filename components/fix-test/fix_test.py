@@ -151,7 +151,9 @@ HARNESS_SHA256 = re.compile(r"[0-9A-Fa-f]{64}")
 # What fn_my_permissions gives the login on a fresh lab copy, after install.sql. Anything else is refused.
 ALLOWED_SERVER_PERMISSIONS = ("CONNECT SQL", "VIEW ANY DATABASE")
 # VIEW DEFINITION on the copy is metadata only: install.sql grants it so that the compare with the snapshot of the catalog sees every kind of object (#391).
-ALLOWED_DATABASE_PERMISSIONS = ("CONNECT", "SELECT", "VIEW DEFINITION", "VIEW ANY COLUMN ENCRYPTION KEY DEFINITION", "VIEW ANY COLUMN MASTER KEY DEFINITION")
+# From SQL Server 2022 fn_my_permissions also lists VIEW SECURITY DEFINITION and VIEW PERFORMANCE DEFINITION, which VIEW DEFINITION implies and which are metadata only too.
+ALLOWED_DATABASE_PERMISSIONS = ("CONNECT", "SELECT", "VIEW DEFINITION", "VIEW SECURITY DEFINITION", "VIEW PERFORMANCE DEFINITION",
+                                "VIEW ANY COLUMN ENCRYPTION KEY DEFINITION", "VIEW ANY COLUMN MASTER KEY DEFINITION")
 # The rights that let a login change something, or give the login a way to.
 CHANGING_RIGHTS = ("INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL", "TAKE OWNERSHIP")
 INSTANCE_SETTINGS = ("xp_cmdshell", "Ole Automation Procedures", "clr enabled", "Ad Hoc Distributed Queries")
