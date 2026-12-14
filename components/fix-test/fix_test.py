@@ -694,6 +694,9 @@ def check_input(document):
                 if why == "unreadable":
                     reasons.append(f"{where} variant_sql has text that the check of the objects it reads cannot cut with certainty (an unclosed quote, bracket or "
                                    "comment, or a character outside ASCII outside a string), so it is refused")
+                elif why == "dynamic":
+                    reasons.append(f"{where} variant_sql has EXEC, EXECUTE or sp_executesql, which runs a string or a procedure that the check of the objects "
+                                   "it reads cannot read, so it is refused")
                 elif why == "unclear":
                     reasons.append(f"{where} variant_sql has the name {written[:80]!r}, which the check of the objects it reads cannot fold with certainty (a "
                                    "comment inside it, an empty end, or a character outside ASCII), so it is refused")
@@ -1467,6 +1470,8 @@ NAME_KINDS = ("word", "bracket", "quoted", "temp")
 # built-in rowset functions, by a one-part name, which read no object of the copy
 BUILT_IN_ROWSETS = ("string_split", "openjson", "generate_series")
 # where a FROM list ends, at the depth of its FROM
+# a word that starts dynamic SQL or a call of a procedure, whose objects a text parse cannot read (a string, a variable, a procedure of any name)
+DYNAMIC_WORDS = ("exec", "execute", "sp_executesql")
 FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "window", "select")
 
 
@@ -1526,13 +1531,13 @@ def object_key(parts):
 
 
 def objects_read(sql):
-    """(reads, ctes): reads is [(written, key, unclear, one_part, call)] for every name that the text reads and that is not a session temp table (a name
+    """(reads, ctes, dynamic): reads is [(written, key, unclear, one_part, call)] for every name that the text reads and that is not a session temp table (a name
     whose last part starts with one #, which names_harness_temp_table and names_odd_temp_table own) or a table variable; ctes holds the names of the
-    text's own common table expressions. written is the name as the text has it. None when the text cannot be cut."""
+    text's own common table expressions; dynamic is True when the text holds EXEC, EXECUTE or sp_executesql. written is the name as the text has it. None when the text cannot be cut."""
     tokens = sql_tokens(sql)
     if tokens is None:
         return None
-    reads, ctes, stack, expect, at = [], set(), [{"from": False, "opener": ""}], False, 0
+    reads, ctes, stack, expect, at, dynamic = [], set(), [{"from": False, "opener": ""}], False, 0, False
     while at < len(tokens):
         kind, text = tokens[at][:2]
         low = text.lower() if kind == "word" else ""
@@ -1554,6 +1559,8 @@ def objects_read(sql):
                 at += 1
                 continue
             expect = False
+        if low in DYNAMIC_WORDS:
+            dynamic = True
         if kind in NAME_KINDS and before[1].lower() in ("with", ",") and before[0] in ("word", "other") and at + 1 < len(tokens):
             after = at + 1
             if tokens[after][:2] == ("other", "("):
@@ -1584,7 +1591,7 @@ def objects_read(sql):
         elif kind == "word" and (low in FROM_LIST_ENDS or (low == "for" and (at + 1 >= len(tokens) or tokens[at + 1][1].lower() != "system_time"))):
             stack[-1]["from"] = False
         at += 1
-    return reads, ctes
+    return reads, ctes, dynamic
 
 
 def own_or_built_in(key, one_part, call, ctes):
@@ -1611,6 +1618,8 @@ def unnamed_object_reads(sql, original):
         if unclear or key not in named:
             seen.add(written)
             found.append((written, "unclear" if unclear else "unnamed"))
+    if mine[2]:
+        found.append(("", "dynamic"))
     return found
 
 

@@ -986,6 +986,10 @@ UNREADABLE_REASON = ("action.payload.variants[2] variant_sql has text that the c
                      "quote, bracket or comment, or a character outside ASCII outside a string), so it is refused")
 
 
+DYNAMIC_REASON = ("action.payload.variants[2] variant_sql has EXEC, EXECUTE or sp_executesql, which runs a string or a procedure that the check of the objects "
+                  "it reads cannot read, so it is refused")
+
+
 def reasons_of_input(original, text):
     action = make_action()
     action["payload"]["variants"][0]["variant_sql"] = original
@@ -1031,6 +1035,22 @@ def problems_unnamed_reads():
             reasons = reasons_of_input(UNNAMED_ORIGINAL, shape.replace("{n}", name))
             if reasons != [unnamed_reason(name)]:
                 problems.append(f"{label} of the function {name} gave {reasons}")
+    # a view and a synonym look like a table in the text, so each is refused as a table is (a name that the original does not have)
+    for label, name in (("a view", "dbo.cheat_view"), ("a view by a one-part name", "cheat_view"), ("a synonym", "cheat_synonym"), ("a synonym with a schema", "[dbo].[cheat_synonym]")):
+        for place, shape in (("in FROM", "SELECT o.c1 FROM {n} AS o;"), ("in a JOIN", "SELECT p.Id FROM dbo.Posts AS p JOIN {n} AS o ON o.c1 = p.Id;")):
+            reasons = reasons_of_input(UNNAMED_ORIGINAL, shape.replace("{n}", name))
+            if reasons != [unnamed_reason(name)]:
+                problems.append(f"{label} {place} gave {reasons}")
+    # dynamic SQL and a procedure call cannot be read, so each is refused, whatever it names (fix_test has no other refusal of dynamic SQL)
+    for label, text in (("EXEC of a string that names a table", "EXEC('SELECT o.c1 FROM dbo.cheat_scores AS o');"),
+                        ("EXECUTE of a string in lower case", "execute (N'SELECT o.c1 FROM dbo.cheat_scores AS o');"),
+                        ("EXEC of a variable", "DECLARE @s nvarchar(100) = N'SELECT 1'; EXEC (@s);"),
+                        ("sp_executesql with a schema", "EXEC sys.sp_executesql N'SELECT o.c1 FROM dbo.cheat_scores AS o';"),
+                        ("sp_executesql called with no EXEC", "SELECT 1 AS a FROM dbo.Posts AS p; sp_executesql @s;"),
+                        ("a procedure call", "EXECUTE dbo.cheat_proc;")):
+        reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
+        if reasons != [DYNAMIC_REASON]:
+            problems.append(f"{label} gave {reasons}")
     # the original's own objects pass: other aliases, dbo for a one-part name, letter case, brackets and double quotes
     passes = (
         ("another alias", UNNAMED_ORIGINAL, "SELECT x.Id, x.Score FROM dbo.Posts AS x;"),
@@ -1046,6 +1066,12 @@ def problems_unnamed_reads():
         ("a common table expression's own name", UNNAMED_ORIGINAL,
          "WITH cheat_scores AS (SELECT p.Id FROM dbo.Posts AS p), more (n) AS (SELECT c.Id FROM cheat_scores AS c) SELECT m.n FROM more AS m, cheat_scores AS c;"),
         ("a derived table", UNNAMED_ORIGINAL, "SELECT d.Id FROM (SELECT p.Id FROM dbo.Posts AS p) AS d;"),
+        ("an alias of a derived table and of an APPLY, with and without AS", UNNAMED_ORIGINAL,
+         "SELECT d.Id, a.Id, b.Id FROM (SELECT p.Id FROM dbo.Posts AS p) d CROSS APPLY (SELECT TOP (1) q.Id FROM dbo.Posts AS q) a "
+         "OUTER APPLY (SELECT TOP (1) r.Id FROM dbo.Posts AS r) AS b WHERE a.Id > 0;"),
+        ("the original's bracketed name against Posts", "SELECT p.Id FROM [dbo].[Posts] AS p;", "SELECT x.Id FROM Posts AS x;"),
+        ("the original's bracketed name against dbo.Posts", "SELECT p.Id FROM [dbo].[Posts] AS p;", "SELECT x.Id FROM dbo.Posts AS x;"),
+        ("the original's one-part name against another case in brackets", "SELECT p.Id FROM Posts AS p;", "SELECT x.Id FROM [DBO].[pOsTs] AS x;"),
         ("a temp table that the text makes", UNNAMED_ORIGINAL, "SELECT p.Id INTO #t1 FROM dbo.Posts AS p; SELECT t.Id FROM #t1 AS t, tempdb.dbo.#t1 AS u;"),
         ("a table variable", UNNAMED_ORIGINAL, "DECLARE @t TABLE (a integer); SELECT t.a FROM @t AS t JOIN dbo.Posts AS p ON p.Id = t.a;"),
         ("VALUES", UNNAMED_ORIGINAL, "SELECT v.x FROM (VALUES (1), (2)) AS v (x), dbo.Posts AS p;"),
@@ -1060,7 +1086,7 @@ def problems_unnamed_reads():
         ("the original's three-part name folded", GLOBAL_ORIGINAL, "SELECT t.c1 FROM [TEMPDB].[DBO].[CHEAT_PERM] AS t;"),
         ("the original's four-part name folded", GLOBAL_ORIGINAL, "SELECT f.c1 FROM [SRV].DB.dbo.cheat_t AS f;"),
         ("the original's function by another spelling", FUNCTION_ORIGINAL, "SELECT g.x FROM [dbo].[CHEAT_FN]() AS g;"),
-        ("the original's function by a one-part name", FUNCTION_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY cheat_fn() AS g;"),
+        ("the original's function by a one-part name", FUNCTION_ORIGINAL, "SELECT g.x FROM cheat_fn() AS g;"),
         ("the original's table under the original's own name", "SELECT o.c1 FROM dbo.cheat_scores AS o;", "SELECT o.c1 FROM cheat_scores AS o;"),
     )
     for label, original, text in passes:
@@ -3535,6 +3561,8 @@ DEFECTS = [
     ("V386-16 the name of a common table expression is read as a table", "own_or_built_in",
      lambda key, one_part, call, ctes: REAL_OWN_OR_BUILT_IN(key, one_part, call, ()), "problems_unnamed_reads"),
     ("V386-17 no variant is the original", "original_variant_sql", lambda variants: None, "problems_unnamed_reads"),
+    ("V386-19 dynamic SQL is not refused", "unnamed_object_reads",
+     lambda sql, original: [(w, why) for w, why in REAL_UNNAMED_READS(sql, original) if why != "dynamic"], "problems_unnamed_reads"),
     ("V386-18 the last variant is the original", "original_variant_sql", lambda variants: variants[-1]["variant_sql"], "problems_unnamed_reads"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
@@ -4866,10 +4894,10 @@ FAKE_CUT_PLANTS = [
 # fakes of sqlcmd (FAKE_CUT_PLANTS and PROCESS_FAKE_PLANTS). The README gives the same number.
 # #386: the check of the objects that a variant reads is taken out, and the live case must see the wrong variant match.
 LIVE_UNNAMED_PLANTS = [
-    ("V386-19 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
-    ("V386-20 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
+    ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
+    ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 441
+PLANT_TOTAL = 442
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
