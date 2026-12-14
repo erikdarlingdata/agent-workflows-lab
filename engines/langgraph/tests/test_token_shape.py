@@ -86,6 +86,7 @@ from pathlib import Path
 from typing import TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import test_offline as t  # noqa: E402
 import test_checkpoints as c  # noqa: E402
 
@@ -279,7 +280,7 @@ def free_port():
 def refusals(engine):
     """The refusal cases against the engine file `engine`; exit 0 only when all REFUSAL_CASES pass."""
     mc = load(engine)
-    d = Path(tempfile.mkdtemp(prefix="lg-token-shape-"))
+    d = lab_folder("lg-token-shape-")
     (d / "key").write_text("test-runner-key", encoding="utf-8")
     (d / "request.json").write_text(json.dumps({"window_end": "2026-12-02T06:00:00Z"}), encoding="utf-8")
     (d / "approval.json").write_text("{}", encoding="utf-8")
@@ -533,7 +534,7 @@ def changed(changes, text):
 
 def plants_caught():
     source = ENGINE_FILE.read_text(encoding="utf-8")
-    d = Path(tempfile.mkdtemp(prefix="lg-token-plants-"))
+    d = lab_folder("lg-token-plants-")
     missed, wrong = [], []
     for kind, items, want_fail in (("plant", PLANTS, True), ("control", CONTROLS, False)):
         for i, (description, changes) in enumerate(items):
@@ -940,7 +941,7 @@ def split_cases(mc, path, only="", quiet=False):
 
 def split_plants_caught():
     source = ENGINE_FILE.read_text(encoding="utf-8")
-    d = Path(tempfile.mkdtemp(prefix="lg-token-split-plants-"))
+    d = lab_folder("lg-token-split-plants-")
     missed = []
     for i, (description, changes, case) in enumerate(SPLIT_PLANTS):
         name, _, only = case.partition(":")
@@ -969,7 +970,7 @@ def main():
         print(line, flush=True)
     results = [flag("refusal-cases", rc == 0 and passed == REFUSAL_CASES and failed == 0,
                     f"{passed} of {REFUSAL_CASES} pass, {failed} fail, exit {rc}"), rule_of_read_token()]
-    d = Path(tempfile.mkdtemp(prefix="lg-token-night-"))
+    d = lab_folder("lg-token-night-")
     runner, port = c.start(d)
     if runner is None:
         results.append(flag("good-token-runs-the-night", False, "the runner did not answer /health"))
@@ -989,7 +990,8 @@ def main():
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--refusals"]:
-        sys.exit(refusals(Path(sys.argv[2])))
+        # A planted copy fails on purpose, so its folders go; a failure of the shipped engine keeps them, to be read.
+        sys.exit(run_and_clean(refusals, Path(sys.argv[2]), keep_failed=Path(sys.argv[2]).resolve() == ENGINE_FILE.resolve()))
     if sys.argv[1:2] == ["--launch"]:
         sys.exit(launch(Path(sys.argv[2]), sys.argv[3:]))
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

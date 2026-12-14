@@ -48,6 +48,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import interpreter  # noqa: E402
 import morning_check as mc  # noqa: E402
 
@@ -223,7 +224,7 @@ def main():
         results.append((name, ok))
         print(f"FLAG {name} {'PASS' if ok else 'FAIL'}: {detail}")
 
-    d = tempfile.mkdtemp(prefix="lg-listen-")
+    d = str(lab_folder("lg-listen-"))
 
     # The approver's status, with a 3 second client timeout, and a fix test of 5 seconds behind it.
     steps = Steps()
@@ -418,4 +419,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

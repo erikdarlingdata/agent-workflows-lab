@@ -65,6 +65,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import test_offline as t  # noqa: E402
 import test_checkpoints as c  # noqa: E402
 
@@ -694,7 +695,7 @@ CASES = {"gate-error-finding": gate_error_finding, "build-stops": build_stops,
 
 
 def main():
-    d = Path(tempfile.mkdtemp(prefix="lg-wiring-"))
+    d = lab_folder("lg-wiring-")
     runner, port = c.start(d)
     if runner is None:
         print("FLAG setup FAIL: the runner did not answer /health")
@@ -710,4 +711,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

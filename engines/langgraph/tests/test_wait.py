@@ -106,6 +106,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import test_offline as t  # noqa: E402
 sys.path.insert(0, str(t.ROOT / "engines" / "morning-check"))
 import write_report as wr  # noqa: E402
@@ -482,7 +483,7 @@ def call_log_self_check():
     A's first, and the order must be Lsls (B found the lock held). With no lock B writes its longer line at A's offset,
     over A's: the log holds B's line only, as wait-end lost its fixes write (steps=[check-resume, decide] with rc 0 and
     next [])."""
-    d = Path(tempfile.mkdtemp(prefix="lg-calllog-"))
+    d = lab_folder("lg-calllog-")
     srv = socket.create_server(("127.0.0.1", 0))
     srv.settimeout(120)
     env = {**os.environ, "STUB_DIR": str(d)}
@@ -1128,7 +1129,7 @@ def listener_end(d, thread):
 
 def main():
     t.NIGHTS.update(MINE)
-    d = Path(tempfile.mkdtemp(prefix="lg-wait-"))
+    d = lab_folder("lg-wait-")
     repo = t.copy_runner_root(d)
     # The runner's cap on runs of one step at once (1 in config.json) is not what this file tests: the short nights' wakes
     # come in one short burst, and a second call of a step that is still running would get the runner's 429.
@@ -1538,4 +1539,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))
