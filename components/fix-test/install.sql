@@ -38,6 +38,9 @@ What it does:
        dbo.sp_CompareQueryVariants (a procedure, a renamed procedure or a synonym that the agents' principal, which holds db_ddladmin,
        made): the name would be found in the copy before master, and a DENY beats every grant, whenever it was made. The refusal of a
        copy that holds an object of that name, in the batch after the first DENY, is the readable early stop and not the guarantee.
+       The same batch denies CREATE SYNONYM to the agents' principal in the copy, so that no synonym can be made after the checks of the step's
+       batch, which run once before the harness: a synonym for a #cqv_ temp table of the harness would let a wrong variant match. The proof in
+       step 6 reads CREATE SYNONYM in the copy as each agents' login.
     2. Creates the login fix_test, or sets its password again when it exists. The password is only the value of PASSWORD in a
        plain CREATE LOGIN or ALTER LOGIN, so that no batch that SQL Server records holds it (#472). The batch after it refuses an
        empty password, and the text of an unset variable that the Go sqlcmd leaves in the script, with error 50008: it compares
@@ -51,8 +54,8 @@ What it does:
        agents_principal (a user: its login; a role: the logins of its members, nested roles included), so that the agents cannot replace
        the procedure. The agents' principal is a user of the copy only, and its login reaches master as guest, so each of these logins
        gets a user in master when it has none. Then it proves the DENY: it runs HAS_PERMS_BY_NAME on the procedure as each login
-       (EXECUTE AS LOGIN) for ALTER, CONTROL and TAKE OWNERSHIP, and stops with error 50011 when any is 1 (a login that is a sysadmin, or one
-       that a DENY does not reach).
+       (EXECUTE AS LOGIN) for ALTER, CONTROL and TAKE OWNERSHIP, CONTROL on master and CREATE SYNONYM in the copy, and stops with error 50011
+       when any is 1 (a login that is a sysadmin, or one that a DENY does not reach).
        Then it refuses (after steps 2 to 6, which stay in place) when fix_test holds a right that
        changes something on an object that a DENY VIEW DEFINITION hides from it, because the step
        finds objects through sys.objects, which shows the login only what it can see. Before it
@@ -279,6 +282,22 @@ BEGIN
     EXECUTE [master].sys.sp_executesql
         N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';
 END;
+GO
+
+/*
+CREATE SYNONYM is denied to the agents' principal in the copy, also before any grant, so that a stop later leaves it in place. The checks at
+the top of the step's batch run once, before the harness, and the harness keeps the original's rows in temp tables of the session (#cqv_). The
+agents' login can see those tables in tempdb while the harness runs, so a synonym that it made after the checks would read them through a
+normal name and let a wrong variant match. A DENY to a role reaches its members, also a member that is added later, and a REVOKE by the
+agents changes nothing. The synonyms that the agents made before this runs are refused by the checks of the batch (no_temp_synonym, no_other_deny). The proof of the
+agents' logins below stops the install with error 50011 when a login still holds CREATE SYNONYM in the copy (a sysadmin passes every DENY).
+A rerun denies it again, which changes nothing.
+*/
+DECLARE
+    @deny_synonym nvarchar(max) = N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';
+
+EXECUTE [$(copy_db)].sys.sp_executesql
+    @deny_synonym;
 GO
 
 /*
@@ -575,7 +594,9 @@ GO
 The proof: each of those logins asks for its own rights on the procedure in master, as itself. Any 1, or no answer, stops the install with
 error 50011 before the GRANT of the last batch: a login that is a sysadmin, or one whose rights come in a way that a DENY to its
 user does not reach. A DENY on the procedure lowers the three rights on it to 0 even for a member of db_owner of master, so the login
-also reads CONTROL on master itself, which a DENY on the procedure does not touch and which db_owner and sysadmin hold.
+also reads CONTROL on master itself, which a DENY on the procedure does not touch and which db_owner and sysadmin hold. The batches since the
+USE above run in the copy, so the read of CREATE SYNONYM names no database and answers for the copy: it is 1 for a login that the DENY of
+CREATE SYNONYM above does not reach (a sysadmin, or the owner of the copy).
 */
 DECLARE
     @i integer = 1,
@@ -585,6 +606,7 @@ DECLARE
     @control integer,
     @take integer,
     @master_control integer,
+    @synonym integer,
     @message nvarchar(2048);
 
 WHILE @i <= @max
@@ -600,7 +622,8 @@ BEGIN
         @alter = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER'), 1),
         @control = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'CONTROL'), 1),
         @take = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'TAKE OWNERSHIP'), 1),
-        @master_control = ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL'), 1);
+        @master_control = ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL'), 1),
+        @synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1);
 
     REVERT;
 
@@ -613,12 +636,13 @@ BEGIN
     FROM #fix_test_agents AS a
     WHERE a.id = @i;
 
-    IF @alter + @control + @take + @master_control > 0
+    IF @alter + @control + @take + @master_control + @synonym > 0
     BEGIN
         SELECT
-            @message = N'The login ' + @login + N', which maps to $(agents_principal), holds a right on sp_CompareQueryVariants in master that the DENY does not remove (ALTER '
+            @message = N'The login ' + @login + N', which maps to $(agents_principal), holds a right that the DENY does not remove (on sp_CompareQueryVariants in master: ALTER '
                      + CONVERT(nvarchar(1), @alter) + N', CONTROL ' + CONVERT(nvarchar(1), @control) + N', TAKE OWNERSHIP ' + CONVERT(nvarchar(1), @take)
-                     + N', CONTROL on master ' + CONVERT(nvarchar(1), @master_control) + N'). It could replace the procedure. Take the right from that login (a sysadmin passes every DENY) and run this again.';
+                     + N', CONTROL on master ' + CONVERT(nvarchar(1), @master_control) + N'; in $(copy_db): CREATE SYNONYM ' + CONVERT(nvarchar(1), @synonym)
+                     + N'). It could replace the procedure, or make a synonym for a table of the harness. Take the right from that login (a sysadmin passes every DENY) and run this again.';
 
         THROW 50011, @message, 1;
     END;
