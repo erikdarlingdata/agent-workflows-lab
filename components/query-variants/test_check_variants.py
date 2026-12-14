@@ -3264,6 +3264,20 @@ def cases():
     ev("386-a-call-of-another-metadata-function-than-the-original-holds-is-refused", unnamed(
         "SELECT p.Id, OBJECT_NAME(1) AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656",
         "OBJECT_NAME", original="SELECT p.Id, OBJECT_ID(N'dbo.Posts') AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656"))
+    # field-2 round 2, finding 1: the metadata, security and cryptographic functions that read by a name or an id are one list. SCHEMA_NAME reads
+    # the names of the schemas that the user of the fix test made, so a name that holds the rows of the original reaches the variant.
+    schema_original = "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656"
+    schema_rows = (
+        "SELECT j.c1, j.c2 FROM OPENJSON((SELECT STRING_AGG(CONVERT(nvarchar(max), STUFF(SCHEMA_NAME(v.n), 1, 5, N'')), N'') "
+        "WITHIN GROUP (ORDER BY SCHEMA_NAME(v.n)) FROM (SELECT n = d.n + 10 * t.n FROM (VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9)) "
+        "AS d (n) CROSS JOIN (VALUES (0), (1), (2), (3)) AS t (n)) AS v WHERE SCHEMA_NAME(v.n) LIKE N'awl[0-9][0-9]%')) "
+        "WITH (c1 integer, c2 bigint) AS j;")
+    ev("386-schema-name-over-a-list-of-numbers-is-refused", unnamed(schema_rows, "SCHEMA_NAME", original=schema_original))
+    ev("386-a-call-of-schema-name-that-the-original-holds-is-allowed", named(
+        schema_rows, original=schema_original.replace("SELECT p.Id", "SELECT p.Id, SCHEMA_NAME(1) AS f")))
+    for fn in ("TYPE_NAME", "SUSER_SNAME"):
+        ev(f"386-a-call-of-{fn.lower().replace('_', '-')}-is-refused", unnamed(
+            f"SELECT p.Id, {fn}(1) AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656", fn))
     # field-2 finding 4: the FROM of a FETCH is the only one that is skipped, and a column method is a call and no table source.
     ev("386-a-from-after-the-fetch-from-of-a-cursor-is-read", refused(
         "DECLARE k CURSOR LOCAL FOR SELECT p.Id, p.Score FROM dbo.Posts AS p WHERE 1 = 0; OPEN k; "
@@ -5819,6 +5833,10 @@ PLANTS.extend([
            "OBJECT_ID", "OBJECT_NAME", "OBJECT_SCHEMA_NAME", "OBJECT_DEFINITION", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "COL_NAME",
            "COL_LENGTH", "COLUMNPROPERTY", "INDEX_COL", "INDEXPROPERTY", "INDEXKEY_PROPERTY", "IDENT_CURRENT", "IDENT_SEED",
            "IDENT_INCR", "TYPE_ID")],
+    ("386 field-2 round 2, 1: schema_name is no metadata function", '"schema_name"', '"zz_not_a_function"',
+     "386-schema-name-over-a-list-of-numbers-is-refused"),
+    *[(f"386 field-2 round 2, 1: {fn} is no metadata function", f'"{fn.lower()}"', '"zz_not_a_function"',
+       f"386-a-call-of-{fn.lower().replace('_', '-')}-is-refused") for fn in ("TYPE_NAME", "SUSER_SNAME")],
     # F5: WINDOW ends the list of tables only as the start of a WINDOW clause.
     ("386 F5: WINDOW always ends the list of tables", '\n                    and not (word == "WINDOW" and not OBJECT_WINDOW.match(text, pos))):', "):",
      "386-window-as-an-alias-with-as-does-not-end-the-list-of-tables-is-refused"),
@@ -5925,7 +5943,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 1481)
+        self.assertGreaterEqual(len(CASES), 1485)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
@@ -5963,7 +5981,7 @@ def catch_problem(description, case, problem, marks):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_number_of_planted_defects(self):
-        self.assertGreaterEqual(len(PLANTS), 1011)
+        self.assertGreaterEqual(len(PLANTS), 1014)
 
     def test_every_plant_is_in_the_source_and_changes_it(self):
         for description, old, new, *_ in PLANTS:
