@@ -1650,7 +1650,7 @@ def objects_read(sql):
                 if not (last_text.startswith("#") and not last_text.startswith("##")):
                     key = object_key(parts)
                     written = " ".join(sql[tokens[at][3]:tokens[end - 1][4]].split())
-                    call = end < len(tokens) and tokens[end][:2] == ("other", "(")
+                    call = end < len(tokens) and tokens[end][:2] == ("other", "(") and not (len(parts) == 1 and parts[0][0] != "word")
                     own = len(parts) == 1 and key is not None and key[0] == "dbo" and key[1] in ctes
                     reads.append((written, key, unclear or key is None, len(parts) == 1, call, own))
                 stack[-1]["from"], expect, at = True, False, end

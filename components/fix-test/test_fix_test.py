@@ -1260,6 +1260,11 @@ def problems_unnamed_reads():
             ("a read after a -- comment that a CR ends (F1)", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- note\r, cheat_scores AS o;", "cheat_scores"),
             ("a read after a block comment of three levels (F1)", UNNAMED_ORIGINAL,
              "SELECT p.Id FROM dbo.Posts AS p /* a /* b /* c */ d */ e */ , cheat_scores AS o;", "cheat_scores"),
+            ("a bracketed GENERATE_SERIES is the name dbo.GENERATE_SERIES (field-2 finding 6)", UNNAMED_ORIGINAL,
+             "SELECT g.value FROM [GENERATE_SERIES](1, 3) AS g;", "[GENERATE_SERIES]"),
+            ("a double-quoted string_split is the name dbo.string_split (field-2 finding 6)", UNNAMED_ORIGINAL,
+             "SELECT s.value FROM \"string_split\"(N'a,b', N',') AS s;", '"string_split"'),
+            ("a bracketed openjson is the name dbo.openjson (field-2 finding 6)", UNNAMED_ORIGINAL, "SELECT j.value FROM [openjson](N'[1]') AS j;", "[openjson]"),
             ("a join after a nested block comment that holds a quote, as field-2 ran it (field-2 finding 3)", UNNAMED_ORIGINAL,
              "SELECT p.Id FROM dbo.Posts AS p /* /* */ ' */ JOIN dbo.cheat AS c ON c.c1 = p.OwnerUserId /* ' */ WHERE p.Id > 0;", "dbo.cheat")):
         reasons = reasons_of_input(original, text)
@@ -3823,6 +3828,8 @@ DEFECTS = [
      planted_function("unnamed_object_reads", "called = {low for low, _ in metadata_calls(original)}", "called = set()"), "problems_unnamed_reads"),
     ("V386-48 a bracketed or double-quoted call of such a function is not refused (field-2 finding 2)", "metadata_calls",
      planted_function("metadata_calls", 'if kind not in ("word", "bracket", "quoted")', 'if kind != "word"'), "problems_unnamed_reads"),
+    ("V386-49 a bracketed or double-quoted name before a ( is a built-in rowset function (field-2 finding 6)", "objects_read",
+     planted_function("objects_read", 'and not (len(parts) == 1 and parts[0][0] != "word")', ""), "problems_unnamed_reads"),
     # F2: a character that the parse does not model makes the text unreadable
     ("V386-31 any character that stands alone is read as punctuation (F2)", "SQL_PUNCTUATION", "".join(chr(i) for i in range(1, 128)), "problems_unnamed_reads"),
 ]
