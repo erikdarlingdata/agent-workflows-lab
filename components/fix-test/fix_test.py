@@ -1483,7 +1483,25 @@ STATEMENT_WORDS = ("select", "insert", "update", "delete", "merge", "declare", "
                    "while", "begin", "waitfor", "print", "throw")
 # the statement words that a first word's own statement holds once at depth 0: the first SELECT of an INSERT, the first SET of an UPDATE
 FIRST_INNER_WORDS = {"insert": ("select",), "update": ("set",)}
-FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "window", "select")
+FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "select")
+
+
+def ends_from_list(tokens, at):
+    """True when the word at tokens[at] ends the FROM list at its depth: a word of FROM_LIST_ENDS, FOR (except FOR SYSTEM_TIME), and WINDOW when a name, AS and
+    ( follow it, which is a WINDOW clause. WINDOW is not reserved, so SQL Server takes it as a table alias, with or without AS, and the FROM list goes on
+    after the next comma."""
+    kind, text = tokens[at][:2]
+    if kind != "word":
+        return False
+    low = text.lower()
+    if low in FROM_LIST_ENDS:
+        return True
+    if low == "for":
+        return at + 1 >= len(tokens) or tokens[at + 1][1].lower() != "system_time"
+    if low == "window":
+        return at + 3 < len(tokens) and tokens[at + 1][0] in NAME_KINDS and tokens[at + 2][0] == "word" and tokens[at + 2][1].lower() == "as" \
+            and tokens[at + 3][:2] == ("other", "(")
+    return False
 
 
 def comment_end(sql, start):
@@ -1674,7 +1692,7 @@ def objects_read(sql):
                 stack.pop()
         elif (kind, text) == ("other", ";"):
             stack[-1]["from"] = False
-        elif kind == "word" and (low in FROM_LIST_ENDS or (low == "for" and (at + 1 >= len(tokens) or tokens[at + 1][1].lower() != "system_time"))):
+        elif ends_from_list(tokens, at):
             stack[-1]["from"] = False
         at += 1
     return reads, dynamic

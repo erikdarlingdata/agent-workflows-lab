@@ -1110,6 +1110,10 @@ def problems_unnamed_reads():
         ("a block comment that holds a quote and a --", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p /* it's -- [x */ ;"),
         ("a line comment that holds a /*", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- /* open\n;"),
         ("a line comment that a CR and a LF end", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- FROM dbo.cheat_scores\r\n;"),
+        ("a WINDOW clause with two windows", UNNAMED_ORIGINAL,
+         "SELECT p.Id, SUM(p.Score) OVER w1 AS a, SUM(p.Score) OVER w2 AS b FROM dbo.Posts AS p WINDOW w1 AS (ORDER BY p.Id), w2 AS (ORDER BY p.Score);"),
+        ("a table aliased window and then a WINDOW clause", UNNAMED_ORIGINAL,
+         "SELECT w.Id, SUM(w.Score) OVER w1 AS a FROM dbo.Posts AS window WINDOW w1 AS (ORDER BY w.Id), w2 AS (ORDER BY w.Score);"),
         ("leading ; and comments before a statement word", UNNAMED_ORIGINAL, "/* c */ ;; -- d\n; select p.Id FROM dbo.Posts AS p;"),
         ("a WITH after a ;", UNNAMED_ORIGINAL, ";WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id FROM c;"),
         ("a DECLARE, an IF and a parenthesis as the first token", UNNAMED_ORIGINAL,
@@ -1159,6 +1163,11 @@ def problems_unnamed_reads():
              "cheat"),
             ("a name in a second WITH list that is read in its first statement", UNNAMED_ORIGINAL,
              "WITH a AS (SELECT 1 AS x) SELECT x FROM a; SELECT o.c1 FROM cheat AS o; WITH cheat AS (SELECT 2 AS c1) SELECT c1 FROM cheat;", "cheat"),
+            ("a table aliased window, with AS, and a table after the next comma (F5)", UNNAMED_ORIGINAL,
+             "SELECT w.Id FROM dbo.Posts AS window, cheat_scores AS o;", "cheat_scores"),
+            ("a table aliased window with no AS, in upper case (F5)", UNNAMED_ORIGINAL, "SELECT w.Id FROM dbo.Posts WINDOW, cheat_scores AS o;", "cheat_scores"),
+            ("a table aliased window with a join after it (F5)", UNNAMED_ORIGINAL,
+             "SELECT w.Id FROM dbo.Posts AS window JOIN cheat_scores AS o ON o.c1 = window.Id;", "cheat_scores"),
             ("a name that changes only the letter case of a part (F4)", UNNAMED_ORIGINAL, "SELECT x.Id FROM DBO.POSTS AS x;", "DBO.POSTS"),
             ("a one-part name in another case (F4)", UNNAMED_ORIGINAL, "SELECT x.Id FROM posts AS x;", "posts"),
             ("a name in double quotes in another case (F4)", UNNAMED_ORIGINAL, 'SELECT x.Id FROM "dbo"."posts" AS x;', '"dbo"."posts"'),
@@ -3256,6 +3265,7 @@ def sql_tokens_with_no_refusal(sql):
 
 
 REAL_COMMENT_END = fix_test.comment_end
+REAL_ENDS_FROM_LIST = fix_test.ends_from_list
 
 
 def token_pattern_with(old, new):
@@ -3702,6 +3712,8 @@ DEFECTS = [
      planted_function("objects_read", 'key[0] == "dbo" and key[1] in ctes', 'key[0] == "dbo" and key[1].lower() in {c.lower() for c in ctes}'), "problems_unnamed_reads"),
     ("V386-36 a built-in rowset function is read in lower case only (F4)", "own_or_built_in",
      planted_function("own_or_built_in", "key[1].lower() in BUILT_IN_ROWSETS", "key[1] in BUILT_IN_ROWSETS"), "problems_unnamed_reads"),
+    ("V386-37 WINDOW always ends a FROM list (F5)", "ends_from_list",
+     lambda tokens, at: (tokens[at][0] == "word" and tokens[at][1].lower() == "window") or REAL_ENDS_FROM_LIST(tokens, at), "problems_unnamed_reads"),
     # F2: a character that the parse does not model makes the text unreadable
     ("V386-31 any character that stands alone is read as punctuation (F2)", "SQL_PUNCTUATION", "".join(chr(i) for i in range(1, 128)), "problems_unnamed_reads"),
 ]
