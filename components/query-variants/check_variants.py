@@ -1079,6 +1079,18 @@ def named_text(sql):
     return "\n".join(texts)
 
 
+@functools.lru_cache(maxsize=4)
+def named_batches(sql):
+    r"""The text of named_text(sql), and then of each quoted part that runs, as one text each: a quoted part is its own batch, so a
+    reader that follows brackets and statements (objects_read) starts over in each (#386)."""
+    parts = []
+    texts = [_scan(sql, False, False, parts, True)]
+    if runs_parts(sql, _scan(sql, False, False)):
+        for part in parts:
+            texts.extend(named_batches(part))
+    return tuple(texts)
+
+
 def odd_temp_name_characters(sql):
     """The characters, in order of first appearance and with no repeat, that a #temp table name holds outside ASCII letters, digits and
     _ $ # @, or that follow a name at once and are outside ASCII (a combining mark, U+203F, U+FF3F). The name is read bare, up to the first
@@ -1131,6 +1143,125 @@ def batch_table_writes(sql):
     if HARNESS_WRITE_WORD.search(named):
         names |= _names_in(named)
     return _harness_tables(names)
+
+
+OBJECT_PIECE = r"(?:\x01[^\x02]*\x02|(?:[\w$#@]|[^\x00-\x7f\s])+)"
+OBJECT_TOKEN = re.compile(r"\s*(?:(?P<name>(?:::\s*)?" + OBJECT_PIECE + r"(?:\s*\.\s*(?:" + OBJECT_PIECE + r")?)*)|(?P<other>\S))")
+OBJECT_PIECE_OR_DOT = re.compile(OBJECT_PIECE + r"|\.")
+OBJECT_CALL = re.compile(r"\s*\(")
+OBJECT_CTE = re.compile(r"\s*(?:\([^()]*\)\s*)?as\s*\(", re.IGNORECASE)
+OBJECT_SYSTEM_TIME = re.compile(r"\s*system_time\b", re.IGNORECASE)
+# The rowset functions of SQL Server that a variant may call without the original: they read the values that they are given and no
+# object. Any other call in a FROM list is an object (OPENROWSET, OPENQUERY, CONTAINSTABLE, a system function).
+BUILT_IN_ROWSETS = frozenset(("string_split", "openjson", "generate_series"))
+# The words that start a table source, the words that start a list of them (a comma in the list starts the next one), and the words
+# that end the list or that cannot be a table.
+OBJECT_SOURCE_WORDS = frozenset(("FROM", "JOIN", "APPLY", "USING"))
+OBJECT_LIST_WORDS = frozenset(("FROM", "USING"))
+OBJECT_LIST_ENDS = frozenset((
+    "WHERE", "GROUP", "HAVING", "ORDER", "UNION", "EXCEPT", "INTERSECT", "OPTION", "FOR", "WINDOW", "SELECT", "INSERT", "UPDATE",
+    "DELETE", "MERGE", "DECLARE", "SET", "EXEC", "EXECUTE", "IF", "WHILE", "BEGIN", "RETURN", "PRINT", "WITH"))
+OBJECT_NOT_A_TABLE = frozenset(("SELECT", "VALUES", "WITH"))
+OBJECT_MAX_REASONS = 10
+
+
+def object_pieces(token):
+    """The pieces of a name token as (folded text, as written, quoted). A bracketed or double-quoted piece keeps its text, with the
+    white space at its end cut and each white space inside it U+0000, and is written back in brackets. The ASCII letters are folded.
+    A piece that is empty (tempdb..t) is ('', '', False), and so is the last piece of a name with a dot at its end (t.*)."""
+    pieces, need = [], True
+    for m in OBJECT_PIECE_OR_DOT.finditer(token[2:] if token.startswith("::") else token):
+        text = m.group(0)
+        if text == ".":
+            if need:
+                pieces.append(("", "", False))
+            need = True
+        elif text.startswith("\x01"):
+            inner = text[1:-1].rstrip("\x00")
+            pieces.append((inner.translate(ASCII_FOLD), "[" + inner.replace("\x00", " ") + "]", True))
+            need = False
+        else:
+            pieces.append((text.translate(ASCII_FOLD), text, False))
+            need = False
+    if need and pieces:
+        pieces.append(("", "", False))
+    return pieces
+
+
+@functools.lru_cache(maxsize=8)
+def objects_read(sql):
+    """The objects that the text reads, in order of first appearance and with no repeat, as (key, as written). The objects are the
+    names after FROM, JOIN, APPLY and USING, and after a comma in the list that FROM or USING starts, and a name of two parts or more
+    that a ( follows anywhere (a function call, such as dbo.f()). A name of one part is dbo.<name>, as the user of the fix test has no
+    default schema, so [dbo].[Posts], dbo.Posts and Posts are one key. A name of three or four parts is its own key and is never read
+    as a name of fewer. The ASCII letters are folded, brackets and double quotes are no part of a key, and a name with a letter outside
+    ASCII is read as it is written. Left out: a #temp table (the last part starts with one #: rules 25 and 27 read it), a variable, a
+    common table expression that the text defines before (NAME [(columns)] AS (), a derived table, VALUES, and a call of STRING_SPLIT,
+    OPENJSON or GENERATE_SERIES. Each quoted part under EXEC is its own batch. A comment is white space, as SQL Server reads it."""
+    found = {}
+    for text in named_batches(sql):
+        # frames: [in a list of tables, expects a table, the word before the bracket that opened the frame], one for each (
+        frames, ctes, previous, pos = [[False, False, ""]], set(), "", 0
+        while (m := OBJECT_TOKEN.match(text, pos)) is not None:
+            pos = m.end()
+            frame = frames[-1]
+            other = m.group("other")
+            if other is not None:
+                if other == "(":
+                    frames.append([False, frame[1], previous])
+                    frame[1] = False
+                elif other == ")":
+                    if len(frames) > 1:
+                        frames.pop()
+                    frames[-1][1] = False
+                elif other == ",":
+                    frame[1] = frame[0]
+                elif other == ";":
+                    frame[0] = frame[1] = False
+                    if len(frames) == 1:
+                        ctes.clear()
+                else:
+                    frame[1] = False
+                previous = other
+                continue
+            token = m.group("name")
+            pieces = object_pieces(token)
+            first, final = pieces[0], pieces[-1]
+            word = token.upper() if len(pieces) == 1 and not first[2] and token.isascii() else ""
+            call = OBJECT_CALL.match(text, pos) is not None
+            expected, frame[1] = frame[1], False
+            if word in OBJECT_SOURCE_WORDS:
+                if not (previous == "DISTINCT" or (word == "FROM" and frame[2] == "TRIM")):
+                    frame[0] = frame[0] or word in OBJECT_LIST_WORDS
+                    expected = True
+                frame[1] = expected
+                previous = word
+                continue
+            if word in OBJECT_LIST_ENDS and not (word == "WITH" and call) and not (word == "FOR" and OBJECT_SYSTEM_TIME.match(text, pos)):
+                frame[0] = False
+                previous = word
+                continue
+            previous = word or token
+            one_part = len(pieces) == 1 and not token.startswith("::")
+            if one_part and OBJECT_CTE.match(text, pos):
+                ctes.add(first[0])
+            if not (expected or (len(pieces) > 1 and call)):
+                continue
+            if (word in OBJECT_NOT_A_TABLE or token[0].isdigit() or not final[0] or (not first[2] and first[0].startswith("@"))
+                    or (final[0].startswith("#") and not final[0].startswith("##"))):
+                continue
+            if expected and one_part and (first[0] in ctes or (call and not first[2] and first[0] in BUILT_IN_ROWSETS)):
+                continue
+            key = tuple(piece[0] for piece in pieces)
+            found.setdefault(key if len(key) > 1 else ("dbo",) + key, ".".join(piece[1] for piece in pieces))
+    return tuple(found.items())
+
+
+@functools.lru_cache(maxsize=8)
+def unnamed_objects(sql, original_sql):
+    """The objects that the text reads and the original does not, as written in the text, in order of first appearance."""
+    named = {key for key, _ in objects_read(original_sql)}
+    return tuple(shown for key, shown in objects_read(sql) if key not in named)
 
 
 def held_word(match, text):
@@ -1637,6 +1768,16 @@ def variant_problems(variant, original_sql, max_chars, earlier_names, parameters
             problems.append("the text names a #temp table that the harness holds while it runs a variant (" + ", ".join(read) + "), "
                             "and the original does not name it, so a variant could read the rows that the harness compares it "
                             "against, and the check refuses it")
+    # Refused always when the original does not name the object, and not read on a text over the limit. The check runs on a copy where the
+    # user of the fix test can fill a table of its own or a ## table with the rows of the original, so a variant that reads only that
+    # object gets the right rows from the wrong query. A rewrite that needs another object is another query (#386).
+    if not too_long:
+        unnamed = unnamed_objects(sql, original_sql)
+        problems.extend(f"the text reads {shown}, an object that the original does not name, and a variant may read only the objects that "
+                        "the original names, so the check refuses it" for shown in unnamed[:OBJECT_MAX_REASONS])
+        if len(unnamed) > OBJECT_MAX_REASONS:
+            problems.append(f"the text reads {len(unnamed) - OBJECT_MAX_REASONS} more objects that the original does not name, and a variant "
+                            "may read only the objects that the original names, so the check refuses it")
     return problems
 
 
