@@ -1123,12 +1123,12 @@ def problems_unnamed_reads():
             problems.append(f"{label} gave {reasons}")
     # the original is the variant with the lowest variant_id, wherever it stands in the list, and it is not checked against itself
     action = make_action()
-    action["payload"]["variants"][0].update({"variant_id": 9, "variant_sql": "SELECT o.c1 FROM dbo.cheat_scores AS o;"})
-    action["payload"]["variants"][1].update({"variant_id": 1, "variant_sql": UNNAMED_ORIGINAL})
+    action["payload"]["variants"][0].update({"variant_id": 9, "variant_sql": "SELECT o.c1 FROM dbo.cheat_scores AS o WHERE o.c2 > 0;"})
+    action["payload"]["variants"][1].update({"variant_id": 1, "variant_sql": "SELECT o.c1 FROM dbo.cheat_scores AS o;"})
     fake = FakeSqlcmd([{}])
     try:
         reasons = fix_test.check_input(fake.document(action))[0]
-        if reasons != [unnamed_reason("dbo.cheat_scores", 1)]:
+        if reasons != [unnamed_reason("dbo.Posts", 3)]:
             problems.append(f"the lowest variant_id as the original, with the original second in the list, gave {reasons}")
     finally:
         fake.close()
