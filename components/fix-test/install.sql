@@ -1473,7 +1473,7 @@ The batches of the twin come after the snapshot of the copy, so a twin is always
 
 The first batch refuses a stranger: a database of the name of the twin that does not hold the extended property fix_test_control_twin with the
 value <this instance>/<the copy> (set by this script on a twin that it made) is not touched, because RESTORE ... WITH REPLACE over it would destroy
-it (error 50016, before any RESTORE). The temp tables of the twin (#ctl_state, #ctl_cols, #ctl_groups, #ctl_keys, #ctl_w, #ctl_pairs, #ctl_fkdef and #ctl_trg) are made
+it (error 50016, before any RESTORE). The temp tables of the twin (#ctl_state, #ctl_cols, #ctl_groups, #ctl_keys, #ctl_w, #ctl_pairs, #ctl_fkdef, #ctl_trg and #ctl_mod) are made
 here and live to the end of the session. #ctl_keys holds the round keys of the permutations: they come from CRYPT_GEN_RANDOM in this session
 and are never in a literal, a parameter of sp_executesql or a statement with OPTION (RECOMPILE), because a cached plan keeps the values of its
 parameters and the agents' login can hold VIEW SERVER STATE. Each statement of the change reads them from the temp table at run time.
@@ -1569,6 +1569,20 @@ CREATE TABLE
     schema_name sysname NOT NULL,
     table_name sysname NOT NULL,
     trigger_name sysname NOT NULL
+);
+
+CREATE TABLE
+    #ctl_mod
+(
+    module_id integer NOT NULL,
+    schema_name sysname NOT NULL,
+    module_name sysname NOT NULL,
+    kind char(1) NOT NULL,
+    depth integer NOT NULL,
+    definition nvarchar(max) NULL,
+    uses_quoted_identifier bit NOT NULL,
+    uses_ansi_nulls bit NOT NULL,
+    made bit NOT NULL DEFAULT 0
 );
 
 INSERT
@@ -2276,11 +2290,33 @@ property: SELECT <the columns>, with Id = CONVERT(<its type>, Id + 0), INTO a ne
 new one is renamed, and the primary key and the unique constraints (with their columns, their order and their clustering) and the check constraints
 (with their text and whether they were trusted) are made again, then the computed columns, which come last in the column list. Not made again: the
 indexes other than those keys, the default constraints, the statistics, the permissions on the table, the extended properties of the table and of
-its columns, the sparse and rowguidcol settings, and the DML triggers. The twin is read for rows, not for speed. A table that cannot be made again
-(an error in the transaction: the table is rolled back whole) is named in a printed line and left as it is, and its group is left out.
+its columns, the sparse and rowguidcol settings, and the DML triggers. The twin is read for rows, not for speed.
+A module WITH SCHEMABINDING on the table (a view, and every indexed view is one, or a function, found through sys.sql_expression_dependencies with
+is_schema_bound_reference = 1 and sys.sql_modules.is_schema_bound, a schema-bound module on a schema-bound module included) makes DROP TABLE fail (Msg 3729), and
+the agents build indexed views in the copy, which the twin holds after a restore. So before the table is made again its schema-bound modules are read into the
+session's temp table #ctl_mod with their definitions and their QUOTED_IDENTIFIER and ANSI_NULLS settings, and dropped inside the same transaction as the table,
+dependents first. After the commit each is made again from its definition, in dependency order (the module that the others read first), under its own settings.
+What is made again is the module with its text and its name. Not made again: its indexes (the twin lags the copy on indexes by design, so a variant with
+NOEXPAND on such a view gets Msg 8171 in the twin, which the step reads as uncontrolled), its permissions, its extended properties and its triggers.
+A module that cannot be made again is named in a printed line with the error number and text, and the rebuild of the table stands. That happens when its
+text needs what the twin lacks: an index hint (INDEX(name)) of an index other than a key of the table, or NOEXPAND on a module whose index was not made
+again, or a module in its dependents that was named in an earlier line. A module with no readable definition (WITH ENCRYPTION) is not dropped: the table is left as it is.
+A table that cannot be made again for any other reason (an error in the transaction: the table and the modules are rolled back whole) is named in a printed line
+with the error number and its text, and left as it is, and its group is left out.
 */
 DECLARE
     @build bit = (SELECT s.build FROM #ctl_state AS s),
+    @drops nvarchar(max),
+    @rebuilt bit,
+    @err_number integer,
+    @err_message nvarchar(2048),
+    @mod_schema sysname,
+    @mod_name sysname,
+    @mod_text nvarchar(max),
+    @mod_qi bit,
+    @mod_an bit,
+    @session_qi bit = CONVERT(bit, SESSIONPROPERTY(N'QUOTED_IDENTIFIER')),
+    @session_an bit = CONVERT(bit, SESSIONPROPERTY(N'ANSI_NULLS')),
     @sql nvarchar(max),
     @oid integer = 0,
     @schema sysname,
@@ -2523,15 +2559,118 @@ BEGIN
             WHERE cmp.object_id = @oid
         ) AS x;
 
+        /*
+        The modules WITH SCHEMABINDING on the table, the nested ones too: their definitions are kept and the statements that drop them, dependents first.
+        */
+        TRUNCATE TABLE #ctl_mod;
+
+        WITH
+            deps
+        (
+            module_id,
+            depth
+        ) AS
+        (
+            SELECT
+                d.referencing_id,
+                1
+            FROM [$(control_db)].sys.sql_expression_dependencies AS d
+            WHERE d.referenced_id = @oid
+            AND   d.is_schema_bound_reference = 1
+            AND   d.referencing_class = 1
+
+            UNION ALL
+
+            SELECT
+                d.referencing_id,
+                x.depth + 1
+            FROM deps AS x
+            JOIN [$(control_db)].sys.sql_expression_dependencies AS d
+              ON  d.referenced_id = x.module_id
+              AND d.is_schema_bound_reference = 1
+              AND d.referencing_class = 1
+        )
+        INSERT
+            #ctl_mod
+        (
+            module_id,
+            schema_name,
+            module_name,
+            kind,
+            depth,
+            definition,
+            uses_quoted_identifier,
+            uses_ansi_nulls
+        )
+        SELECT
+            o.object_id,
+            s.name,
+            o.name,
+            CASE WHEN o.type = 'V' THEN 'V' ELSE 'F' END,
+            l.depth,
+            m.definition,
+            m.uses_quoted_identifier,
+            m.uses_ansi_nulls
+        FROM
+        (
+            SELECT
+                d.module_id,
+                depth = MAX(d.depth)
+            FROM deps AS d
+            GROUP BY
+                d.module_id
+        ) AS l
+        JOIN [$(control_db)].sys.objects AS o
+          ON o.object_id = l.module_id
+        JOIN [$(control_db)].sys.schemas AS s
+          ON s.schema_id = o.schema_id
+        JOIN [$(control_db)].sys.sql_modules AS m
+          ON m.object_id = o.object_id
+        WHERE m.is_schema_bound = 1
+        AND   o.type IN ('V', 'FN', 'IF', 'TF');
+
+        SELECT
+            @drops = NULL;
+
+        SELECT
+            @drops =
+                STRING_AGG
+                (
+                    CONVERT
+                    (
+                        nvarchar(max),
+                        N'DROP ' + CASE WHEN x.kind = 'V' THEN N'VIEW ' ELSE N'FUNCTION ' END + QUOTENAME(x.schema_name) + N'.' + QUOTENAME(x.module_name) + N';'
+                    ),
+                    N' '
+                )
+                WITHIN GROUP (ORDER BY x.depth DESC, x.module_id)
+        FROM #ctl_mod AS x;
+
         SELECT
             @script =
                 N'BEGIN TRY BEGIN TRANSACTION; SELECT ' + @columns + N' INTO ' + QUOTENAME(@schema) + N'.' + QUOTENAME(@new) + N' FROM ' + QUOTENAME(@schema) + N'.' + QUOTENAME(@table) + N'; '
-                + ISNULL(@identity, N'') + N' DROP TABLE ' + QUOTENAME(@schema) + N'.' + QUOTENAME(@table) + N'; '
+                + ISNULL(@identity, N'') + ISNULL(@drops, N'') + N' DROP TABLE ' + QUOTENAME(@schema) + N'.' + QUOTENAME(@table) + N'; '
                 + N'EXECUTE sys.sp_rename @old, @newn, N''OBJECT''; '
                 + ISNULL(@constraints, N'') + N' COMMIT TRANSACTION; END TRY BEGIN CATCH IF @@TRANCOUNT > 0 BEGIN ROLLBACK TRANSACTION; END; THROW; END CATCH;';
 
+        /*
+        A module with no readable definition (WITH ENCRYPTION) could not be made again: the transaction stops at once and the table is left as it is.
+        */
+        IF EXISTS
+        (
+            SELECT
+                1/0
+            FROM #ctl_mod AS x
+            WHERE x.definition IS NULL
+        )
+        BEGIN
+            SELECT
+                @script = N'THROW 50000, N''a module WITH SCHEMABINDING on the table has no readable definition (it is encrypted), so it could not be made again'', 1;';
+        END;
+
         SELECT
-            @old = N'[' + @schema + N'].[' + @new + N']';
+            @old = N'[' + @schema + N'].[' + @new + N']',
+            @rebuilt = 0;
 
         BEGIN TRY
             EXECUTE [$(control_db)].sys.sp_executesql
@@ -2539,12 +2678,21 @@ BEGIN
                 N'@old nvarchar(517), @newn sysname',
                 @old = @old,
                 @newn = @table;
+
+            SELECT
+                @rebuilt = 1;
         END TRY
         BEGIN CATCH
+            SELECT
+                @err_number = ERROR_NUMBER(),
+                @err_message = ERROR_MESSAGE();
+
+            PRINT N'fix-test twin: ' + @schema + N'.' + @table + N' has an identity column and is left as it is, with its modules: Msg ' + CONVERT(nvarchar(20), @err_number) + N', ' + LEFT(@err_message, 400);
+
             UPDATE
                 c
             SET
-                c.left_out = N'its table has an identity column and cannot be made again: ' + LEFT(ERROR_MESSAGE(), 150)
+                c.left_out = N'its table has an identity column and cannot be made again: Msg ' + CONVERT(nvarchar(20), @err_number) + N', ' + LEFT(@err_message, 150)
             FROM #ctl_cols AS c
             WHERE c.group_id IN
                   (
@@ -2556,6 +2704,85 @@ BEGIN
                   )
             AND   c.left_out IS NULL;
         END CATCH;
+
+        /*
+        The table is made again: its schema-bound modules are made again from their definitions, the base first, each in its own try and under the
+        QUOTED_IDENTIFIER and ANSI_NULLS settings that it was made with. The settings of the session are put back after the last one.
+        */
+        IF @rebuilt = 1
+        BEGIN
+            WHILE 1 = 1
+            BEGIN
+                SELECT TOP (1)
+                    @mod_schema = x.schema_name,
+                    @mod_name = x.module_name,
+                    @mod_text = x.definition,
+                    @mod_qi = x.uses_quoted_identifier,
+                    @mod_an = x.uses_ansi_nulls
+                FROM #ctl_mod AS x
+                WHERE x.made = 0
+                ORDER BY
+                    x.depth,
+                    x.module_id;
+
+                IF ROWCOUNT_BIG() = 0
+                BEGIN
+                    BREAK;
+                END;
+
+                UPDATE
+                    x
+                SET
+                    x.made = 1
+                FROM #ctl_mod AS x
+                WHERE x.schema_name = @mod_schema
+                AND   x.module_name = @mod_name;
+
+                IF @mod_qi = 1
+                BEGIN
+                    SET QUOTED_IDENTIFIER ON;
+                END;
+                ELSE
+                BEGIN
+                    SET QUOTED_IDENTIFIER OFF;
+                END;
+
+                IF @mod_an = 1
+                BEGIN
+                    SET ANSI_NULLS ON;
+                END;
+                ELSE
+                BEGIN
+                    SET ANSI_NULLS OFF;
+                END;
+
+                BEGIN TRY
+                    EXECUTE [$(control_db)].sys.sp_executesql
+                        @mod_text;
+                END TRY
+                BEGIN CATCH
+                    PRINT N'fix-test twin: ' + @mod_schema + N'.' + @mod_name + N' (WITH SCHEMABINDING on ' + @schema + N'.' + @table + N') could not be made again: Msg ' + CONVERT(nvarchar(20), ERROR_NUMBER()) + N', ' + LEFT(ERROR_MESSAGE(), 400);
+                END CATCH;
+            END;
+
+            IF @session_qi = 1
+            BEGIN
+                SET QUOTED_IDENTIFIER ON;
+            END;
+            ELSE
+            BEGIN
+                SET QUOTED_IDENTIFIER OFF;
+            END;
+
+            IF @session_an = 1
+            BEGIN
+                SET ANSI_NULLS ON;
+            END;
+            ELSE
+            BEGIN
+                SET ANSI_NULLS OFF;
+            END;
+        END;
     END;
 END;
 GO
