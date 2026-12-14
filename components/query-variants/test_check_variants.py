@@ -3054,6 +3054,23 @@ def cases():
     ev("386-a-scalar-call-that-the-original-names-is-allowed", named(
         "SELECT p.Id, dbo.cheat_fn(p.Id) AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 AND p.Id > 0",
         original="SELECT p.Id, dbo.cheat_fn(p.Id) AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656"))
+    # The shapes of the second review (F1, F2, F3, F7) that the fix test passed and that this check refuses.
+    ev("386-a-read-after-a-nested-comment-that-holds-a-quote-is-refused", unnamed(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (SELECT 1 /* /* */ ' */ UNION ALL SELECT o.c1 FROM dbo.cheat_scores AS o -- '\n)",
+        "dbo.cheat_scores"))
+    ev("386-a-read-after-a-line-comment-that-a-carriage-return-ends-is-refused", refused(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (SELECT 1 -- note\r UNION ALL SELECT o.c1 FROM dbo.cheat_scores AS o\n)",
+        R_CR, r_object("dbo.cheat_scores")))
+    ev("386-a-control-character-before-a-name-in-a-from-is-refused", refused(
+        "SELECT o.c1 FROM \x01dbo.cheat_scores AS o", r_sql_control("U+0001"), r_object("dbo.cheat_scores")))
+    ev("386-an-odbc-outer-join-escape-in-a-from-is-refused", refused(
+        "SELECT p.Id FROM {oj dbo.cheat_scores AS o LEFT OUTER JOIN dbo.Posts AS p ON o.c1 = p.Id}", R_BRACE, r_object("dbo.cheat_scores")))
+    ev("386-a-bracketed-sp-executesql-with-no-exec-is-refused", refused(
+        "[sp_executesql] N'SELECT o.c1 FROM dbo.cheat_scores AS o'", R_FIRST))
+    ev("386-a-double-quoted-sp-executesql-with-no-exec-is-refused", refused(
+        "\"sp_executesql\" N'SELECT o.c1 FROM dbo.cheat_scores AS o'", R_FIRST))
+    ev("386-a-name-after-with-xmlnamespaces-is-read-as-a-table-and-is-refused", unnamed(
+        "WITH XMLNAMESPACES ('urn:x' AS ns) SELECT o.c1 FROM xmlnamespaces AS o", "xmlnamespaces"))
     # Passed.
     posts = "WHERE p.OwnerUserId = 22656"
     ev("386-the-originals-table-under-another-alias-is-allowed", named(f"SELECT q.Id FROM dbo.Posts AS q {posts.replace('p.', 'q.')}"))
