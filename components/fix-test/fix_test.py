@@ -1467,6 +1467,10 @@ SQL_TOKEN = re.compile(
     r"(?P<space>[ \t\r\n\f\v]+)|(?P<comment>--[^\r\n]*)|(?P<open>/\*)|(?P<string>[Nn]?'(?:[^']|'')*')|(?P<bracket>\[(?:[^\]]|\]\])*\])"
     r"|(?P<quoted>\"(?:[^\"]|\"\")*\")|(?P<variable>@+[\w$#@]*)|(?P<temp>#+[\w$#@]*)|(?P<word>[\w$][\w$#@]*)|(?P<other>.)", re.S)
 NAME_KINDS = ("word", "bracket", "quoted", "temp")
+# the punctuation that T-SQL uses outside a name, a string and a variable, which the parse models. Any other character that stands alone makes the text
+# unreadable: SQL Server reads a control character as white space and runs an ODBC escape such as {oj t1 LEFT OUTER JOIN t2 ON ...}, so a name after one
+# would not be read as the name after FROM, JOIN, APPLY or a comma of a FROM list.
+SQL_PUNCTUATION = ".,;()=<>!+-*/%&|^~:@"
 # built-in rowset functions, by a one-part name, which read no object of the copy
 BUILT_IN_ROWSETS = ("string_split", "openjson", "generate_series")
 # where a FROM list ends, at the depth of its FROM
@@ -1515,7 +1519,7 @@ def sql_tokens(sql):
         if kind == "comment":
             comment = True
             continue
-        if kind == "other" and (text in "'\"[" or ord(text) > 127):
+        if kind == "other" and (text in "'\"[" or ord(text) > 127 or text not in SQL_PUNCTUATION):
             return None
         tokens.append((kind, text, comment, found.start(), found.end()))
         comment = False

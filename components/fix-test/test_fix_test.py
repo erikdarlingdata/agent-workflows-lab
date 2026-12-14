@@ -1109,6 +1109,11 @@ def problems_unnamed_reads():
         ("a block comment that holds a quote and a --", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p /* it's -- [x */ ;"),
         ("a line comment that holds a /*", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- /* open\n;"),
         ("a line comment that a CR and a LF end", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- FROM dbo.cheat_scores\r\n;"),
+        ("the punctuation of T-SQL outside a name", UNNAMED_ORIGINAL,
+         "SELECT p.Id + p.Score * 2 - 1 AS a, p.Id % 3 AS b, p.Id & 1 AS c, p.Id | 2 AS d, p.Id ^ 3 AS e, ~p.Id AS f FROM dbo.Posts AS p "
+         "WHERE p.Id >= 1 AND p.Id <> 2 AND p.Id != 3 AND p.Id <= 9 AND p.Score / 2 < 5 AND p.Score > 0;"),
+        ("a variable, a ::, # and $ in names and a string with a brace", UNNAMED_ORIGINAL,
+         "DECLARE @n int = 1; SELECT p.Id AS a$1, geography::Point(1, 2, 4326) AS g, N'{oj ? \\ `' AS s INTO #t$1 FROM dbo.Posts AS p WHERE p.Id > @n; SELECT t.a$1 FROM #t$1 AS t;"),
     )
     for label, original, text in passes:
         reasons = reasons_of_input(original, text)
@@ -1170,6 +1175,13 @@ def problems_unnamed_reads():
             ("an unclosed string", "SELECT 'open FROM dbo.Posts AS o;", [UNREADABLE_REASON]),
             ("an unclosed double quote", 'SELECT o.c1 FROM "dbo.Posts AS o;', [UNREADABLE_REASON]),
             ("a no-break space outside a string", "SELECT o.c1 FROM\u00a0dbo.cheat_scores AS o;", [UNREADABLE_REASON]),
+            ("a control character between FROM and the name (F2)", "SELECT o.c1 FROM\x01dbo.cheat_scores AS o;", [UNREADABLE_REASON]),
+            ("a NUL between FROM and the name (F2)", "SELECT o.c1 FROM\x00cheat_scores AS o;", [UNREADABLE_REASON]),
+            ("a control character after a comma of the FROM list (F2)", "SELECT p.Id FROM dbo.Posts AS p,\x1fcheat_scores AS o;", [UNREADABLE_REASON]),
+            ("an ODBC outer join escape (F2)", "SELECT o.c1 FROM {oj dbo.cheat_scores AS o LEFT OUTER JOIN dbo.Posts AS p ON p.Id = o.c1};", [UNREADABLE_REASON]),
+            ("a closing brace (F2)", "SELECT p.Id FROM dbo.Posts AS p};", [UNREADABLE_REASON]),
+            ("a question mark outside a string (F2)", "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id = ?;", [UNREADABLE_REASON]),
+            ("a backslash outside a string (F2)", "SELECT p.Id FROM dbo.Posts AS p \\ ;", [UNREADABLE_REASON]),
             ("a nested block comment that is not closed (F1)", "SELECT o.c1 FROM dbo.Posts AS o /* a /* b */", [UNREADABLE_REASON])):
         reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
         if reasons != want:
@@ -3651,6 +3663,8 @@ DEFECTS = [
     ("V386-29 a text that ends inside a block comment is read as it is (F1)", "comment_end", lambda sql, start: REAL_COMMENT_END(sql, start) or len(sql),
      "problems_unnamed_reads"),
     ("V386-30 a block comment nests one level only (F1)", "comment_end", comment_end_at_the_first_close, "problems_unnamed_reads"),
+    # F2: a character that the parse does not model makes the text unreadable
+    ("V386-31 any character that stands alone is read as punctuation (F2)", "SQL_PUNCTUATION", "".join(chr(i) for i in range(1, 128)), "problems_unnamed_reads"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
