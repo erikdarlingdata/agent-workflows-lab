@@ -1187,14 +1187,24 @@ OBJECT_SUBQUERY_BEFORE = frozenset((
     "AND", "OR", "NOT", "THEN", "ELSE", "WHEN", "CASE", "BETWEEN", "LIKE", "SELECT", "TOP", "BY", "SET", "VALUES", "RETURN", "IF",
     "WHILE", "PRINT", "INTO", "WITH", "OUTPUT", "USING", "DISTINCT", "(", ",", "=", "<", ">", "!", "+", "-", "*", "/", "%", "&", "|",
     "^", "~", ":"))
-OBJECT_SUBSELECT = re.compile(r"\s*(?ai:select|with)(?![\w$#@]|[^\x00-\x7f\s])", re.IGNORECASE)
-# The functions that read an object by its name or its id, so a text that calls one reads an object that no name in the text shows:
+# The ( signs that follow the first one are skipped: ((SELECT ...)) opens a SELECT as ( (SELECT ...) does.
+OBJECT_SUBSELECT = re.compile(r"(?:\s*\()*\s*(?ai:select|with)(?![\w$#@]|[^\x00-\x7f\s])", re.IGNORECASE)
+# The signs after which ALL takes a subquery (x > ALL (SELECT ...)); after UNION it takes one too (UNION ALL (SELECT ...)), and after any
+# other word it does not (FOR SYSTEM_TIME ALL (SELECT ...)).
+OBJECT_QUERY_SIGNS = frozenset(",=<>!+-*/%&|^~:(")
+# The metadata, security and cryptographic functions of the SQL Server documentation that read a name, a property or the existence of
+# something by a name or an id (a schema, a type, a file, a database, a principal, a key), so a text that calls one reads an object that no name in the text shows:
 # OBJECT_NAME over a VALUES list, or COL_NAME(OBJECT_ID(N'dbo.t'), n) reads the column names of a table that the user of the fix test
 # made. A call is an object like a table is: it passes only when the original holds a call of the same function (#386).
 OBJECT_METADATA_FUNCTIONS = frozenset((
     "object_id", "object_name", "object_schema_name", "object_definition", "objectproperty", "objectpropertyex", "col_name",
     "col_length", "columnproperty", "index_col", "indexproperty", "indexkey_property", "ident_current", "ident_seed", "ident_incr",
-    "type_id"))
+    "type_id", "schema_name", "schema_id", "type_name", "typeproperty", "xml_schema_namespace", "stats_date", "file_id", "file_idex",
+    "file_name", "filegroup_id", "filegroup_name", "fileproperty", "filepropertyex", "filegroupproperty", "fulltextcatalogproperty",
+    "assemblyproperty", "db_id", "db_name", "databasepropertyex", "applock_mode", "applock_test", "user_name", "user_id",
+    "database_principal_id", "suser_name", "suser_sname", "suser_id", "suser_sid", "has_perms_by_name", "is_member", "is_rolemember",
+    "is_srvrolemember", "permissions", "cert_id", "certproperty", "certencoded", "key_id", "key_name", "key_guid", "asymkey_id",
+    "asymkeyproperty", "symkeyproperty"))
 # At one of these words of an INSERT, at the top level, the SELECT that the INSERT may hold (INSERT ... SELECT) can no longer come, so a
 # SELECT after it is a statement of its own (#386).
 OBJECT_INSERT_SOURCES = frozenset(("VALUES", "DEFAULT", "EXEC", "EXECUTE"))
@@ -1251,7 +1261,9 @@ def objects_read(sql):
             other = m.group("other")
             if other is not None:
                 if other == "(":
-                    if len(frames) == 1 and previous not in OBJECT_SUBQUERY_BEFORE and OBJECT_SUBSELECT.match(text, pos):
+                    if (len(frames) == 1 and (previous not in OBJECT_SUBQUERY_BEFORE
+                                              or (previous == "ALL" and prior != "UNION" and prior not in OBJECT_QUERY_SIGNS))
+                            and OBJECT_SUBSELECT.match(text, pos)):
                         ctes.clear()
                     frames.append([False, frame[1], previous])
                     frame[1] = False
