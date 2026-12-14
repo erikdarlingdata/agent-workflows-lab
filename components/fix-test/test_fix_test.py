@@ -3209,9 +3209,9 @@ INSTALL_PLANTS = [
      "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n",
      "            N'REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM [fix_test] CASCADE;';\n    END;\n", "denies"),
     ("EXECUTE is granted before the check of the hidden objects, not in the last batch",
-     ("GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\n", LAST_GRANT),
+     ("GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "EXECUTE [master].sys.sp_executesql\n    N'GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';\nGO\n"),
      ("GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];\nGRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "SET NOCOUNT ON;\nGO\n"), "hidden"),
-    ("a clean install never grants EXECUTE", LAST_GRANT, "SET NOCOUNT ON;\nGO\n", "denies"),
+    ("a clean install never grants EXECUTE", "EXECUTE [master].sys.sp_executesql\n    N'GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';\nGO\n", "SET NOCOUNT ON;\nGO\n", "denies"),
     # #384 D2: the database-level DENY EXECUTE in the copy, at the start of the changes and at the refusal of 50006, and the early refusal of a local object
     ("the start of the changes does not deny EXECUTE to fix_test in the copy (#384 D2)",
      "        N'DENY EXECUTE TO [fix_test] CASCADE;';\nEND;\n\nIF EXISTS", "        N'SET NOCOUNT ON;';\nEND;\n\nIF EXISTS", "denies"),
