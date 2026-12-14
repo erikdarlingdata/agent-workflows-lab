@@ -1160,6 +1160,9 @@ OBJECT_PIECE_OR_DOT = re.compile(OBJECT_PIECE + r"|\.")
 OBJECT_CALL = re.compile(r"\s*\(")
 OBJECT_CTE = re.compile(r"\s*(?:\([^()]*\)\s*)?as\s*\(", re.IGNORECASE)
 OBJECT_SYSTEM_TIME = re.compile(r"\s*system_time\b", re.IGNORECASE)
+# WINDOW is no reserved word: it starts a WINDOW clause only when a name, AS and ( follow it, and any other WINDOW is a table or an alias,
+# so a comma after it goes on with the list of tables (#386).
+OBJECT_WINDOW = re.compile(r"\s*(?:\x01[^\x02]*\x02\s*|(?:[\w$#@]|[^\x00-\x7f\s])+\s+)(?ai:as)\s*\(", re.IGNORECASE)
 # The rowset functions of SQL Server that a variant may call without the original: they read the values that they are given and no
 # object. Any other call in a FROM list is an object (OPENROWSET, OPENQUERY, CONTAINSTABLE, a system function).
 BUILT_IN_ROWSETS = frozenset(("string_split", "openjson", "generate_series"))
@@ -1175,48 +1178,70 @@ OBJECT_TARGET_WORDS = frozenset(("INTO", "TABLE", "INSERT", "UPDATE", "MERGE", "
 OBJECT_STATEMENT_WORDS = frozenset(("SELECT", "INSERT", "UPDATE", "DELETE", "MERGE"))
 OBJECT_SAME_STATEMENT = frozenset(("UNION", "ALL", "EXCEPT", "INTERSECT"))
 OBJECT_MERGE_ACTIONS = frozenset(("INSERT", "UPDATE", "DELETE"))
+# A ( that opens a SELECT or a WITH at the top level, after a word or a sign that takes no subquery there, starts a statement of its own
+# (SELECT ... WHERE 1 = 0 (SELECT ...), OPTION (MAXDOP 1) (SELECT ...)), so the common table expressions of the statement before are
+# out of scope in it. These are the words and the signs that take a subquery: the reader reads any other as the end of a statement, and
+# a name that a common table expression held is then read as dbo.<name> (#386).
+OBJECT_SUBQUERY_BEFORE = frozenset((
+    "", "FROM", "JOIN", "APPLY", "IN", "EXISTS", "UNION", "EXCEPT", "INTERSECT", "ALL", "ANY", "SOME", "AS", "ON", "WHERE", "HAVING",
+    "AND", "OR", "NOT", "THEN", "ELSE", "WHEN", "CASE", "BETWEEN", "LIKE", "SELECT", "TOP", "BY", "SET", "VALUES", "RETURN", "IF",
+    "WHILE", "PRINT", "INTO", "WITH", "OUTPUT", "USING", "DISTINCT", "(", ",", "=", "<", ">", "!", "+", "-", "*", "/", "%", "&", "|",
+    "^", "~", ":"))
+OBJECT_SUBSELECT = re.compile(r"\s*(?ai:select|with)(?![\w$#@]|[^\x00-\x7f\s])", re.IGNORECASE)
+# The functions that read an object by its name or its id, so a text that calls one reads an object that no name in the text shows:
+# OBJECT_NAME over a VALUES list, or COL_NAME(OBJECT_ID(N'dbo.t'), n) reads the column names of a table that the user of the fix test
+# made. A call is an object like a table is: it passes only when the original holds a call of the same function (#386).
+OBJECT_METADATA_FUNCTIONS = frozenset((
+    "object_id", "object_name", "object_schema_name", "object_definition", "objectproperty", "objectpropertyex", "col_name",
+    "col_length", "columnproperty", "index_col", "indexproperty", "indexkey_property", "ident_current", "ident_seed", "ident_incr",
+    "type_id"))
+# At one of these words of an INSERT, at the top level, the SELECT that the INSERT may hold (INSERT ... SELECT) can no longer come, so a
+# SELECT after it is a statement of its own (#386).
+OBJECT_INSERT_SOURCES = frozenset(("VALUES", "DEFAULT", "EXEC", "EXECUTE"))
 OBJECT_OTHER_STATEMENTS = frozenset((
     "DECLARE", "IF", "WHILE", "BEGIN", "PRINT", "RETURN", "EXEC", "EXECUTE", "THROW", "WAITFOR", "TRUNCATE", "CREATE", "ALTER", "DROP"))
 OBJECT_MAX_REASONS = 10
+OBJECT_FUNCTION_KEY = "(function)"
 
 
 def object_pieces(token):
-    """The pieces of a name token as (folded text, as written, quoted). A bracketed or double-quoted piece keeps its text, with the
-    white space at its end cut and each white space inside it U+0000, and is written back in brackets. The ASCII letters are folded.
-    A piece that is empty (tempdb..t) is ('', '', False), and so is the last piece of a name with a dot at its end (t.*)."""
+    """The pieces of a name token as (folded text, as written, quoted, exact text). A bracketed or double-quoted piece keeps its text,
+    with the white space at its end cut and each white space inside it U+0000, and is written back in brackets. The folded text has the
+    ASCII letters folded, and the exact text keeps the letters as they are written: the key of an object is made of the exact texts (#386).
+    A piece that is empty (tempdb..t) is ('', '', False, ''), and so is the last piece of a name with a dot at its end (t.*)."""
     pieces, need = [], True
     for m in OBJECT_PIECE_OR_DOT.finditer(token[2:] if token.startswith("::") else token):
         text = m.group(0)
         if text == ".":
             if need:
-                pieces.append(("", "", False))
+                pieces.append(("", "", False, ""))
             need = True
         elif text.startswith("\x01"):
             inner = text[1:-1].rstrip("\x00")
-            pieces.append((inner.translate(ASCII_FOLD), "[" + inner.replace("\x00", " ") + "]", True))
+            pieces.append((inner.translate(ASCII_FOLD), "[" + inner.replace("\x00", " ") + "]", True, inner))
             need = False
         else:
-            pieces.append((text.translate(ASCII_FOLD), text, False))
+            pieces.append((text.translate(ASCII_FOLD), text, False, text))
             need = False
     if need and pieces:
-        pieces.append(("", "", False))
+        pieces.append(("", "", False, ""))
     return pieces
 
 
 @functools.lru_cache(maxsize=8)
 def objects_read(sql):
-    """The objects that the text reads, in order of first appearance and with no repeat, as (key, as written). The objects are the
+    """The objects that the text reads, in order of first appearance and with no repeat, as (key, as written, a table source). The objects are the
     names after FROM, JOIN, APPLY and USING, and after a comma in the list that FROM or USING starts, and a name of two parts or more
     that a ( follows anywhere (a function call, such as dbo.f()). A name of one part is dbo.<name>, as the user of the fix test has no
     default schema, so [dbo].[Posts], dbo.Posts and Posts are one key. A name of three or four parts is its own key and is never read
-    as a name of fewer. The ASCII letters are folded, brackets and double quotes are no part of a key, and a name with a letter outside
-    ASCII is read as it is written. Left out: a #temp table (the last part starts with one #: rules 25 and 27 read it), a variable, a
+    as a name of fewer. Brackets and double quotes are no part of a key, and each part is compared as it is written, in the case that it
+    is written: on a copy with a case-sensitive collation, dbo.posts and dbo.Posts are two tables (#386). Left out: a #temp table (the last part starts with one #: rules 25 and 27 read it), a variable, a
     common table expression that the text defines before (NAME [(columns)] AS (), a derived table, VALUES, and a call of STRING_SPLIT,
     OPENJSON or GENERATE_SERIES. Each quoted part under EXEC is its own batch. A comment is white space, as SQL Server reads it."""
-    found = {}
+    found, sources = {}, set()
     for text in named_batches(sql):
         # frames: [in a list of tables, expects a table, the word before the bracket that opened the frame], one for each (
-        frames, ctes, previous, statement, pos = [[False, False, ""]], set(), "", "", 0
+        frames, ctes, previous, prior, statement, pos = [[False, False, ""]], set(), "", "", "", 0
         # A common table expression is named only in the list of a WITH that opens the statement, and it holds up to the end of that
         # statement. cte_open: the list is being read; cte_name: a name of the list comes next; main: the first statement word after it.
         cte_open, cte_name, main, set_seen, select_seen = False, False, "", False, False
@@ -1226,6 +1251,8 @@ def objects_read(sql):
             other = m.group("other")
             if other is not None:
                 if other == "(":
+                    if len(frames) == 1 and previous not in OBJECT_SUBQUERY_BEFORE and OBJECT_SUBSELECT.match(text, pos):
+                        ctes.clear()
                     frames.append([False, frame[1], previous])
                     frame[1] = False
                 elif other == ")":
@@ -1243,7 +1270,7 @@ def objects_read(sql):
                         cte_open = cte_name = set_seen = select_seen = False
                 else:
                     frame[1] = False
-                previous = other
+                prior, previous = previous, other
                 continue
             token = m.group("name")
             pieces = object_pieces(token)
@@ -1254,18 +1281,24 @@ def objects_read(sql):
             if word in OBJECT_SOURCE_WORDS:
                 # The FROM of TRIM and of IS DISTINCT FROM holds an expression, DELETE FROM names the table that it writes, and FETCH ... FROM
                 # names a cursor: none of them is a table that the text reads.
+                fetch_from = word == "FROM" and statement == "FETCH"
+                if fetch_from:
+                    statement = "FETCH FROM"
                 if not (previous == "DISTINCT" or (word == "FROM" and frame[2] == "TRIM")
-                        or (word == "FROM" and (previous == "DELETE" or statement == "FETCH"))):
+                        or (word == "FROM" and (previous == "DELETE" or fetch_from))):
                     frame[0] = frame[0] or word in OBJECT_LIST_WORDS
                     expected = True
                 frame[1] = expected
-                previous = word
+                prior, previous = previous, word
                 continue
+            if word in OBJECT_INSERT_SOURCES and len(frames) == 1 and main == "INSERT":
+                select_seen = True
             if word in OBJECT_OTHER_STATEMENTS and len(frames) == 1:
                 # These words start a statement of their own, so the scope of a common table expression ends before them.
                 cte_open = cte_name = False
                 ctes.clear()
-            if word in OBJECT_LIST_ENDS and not (word == "WITH" and call) and not (word == "FOR" and OBJECT_SYSTEM_TIME.match(text, pos)):
+            if (word in OBJECT_LIST_ENDS and not (word == "WITH" and call) and not (word == "FOR" and OBJECT_SYSTEM_TIME.match(text, pos))
+                    and not (word == "WINDOW" and not OBJECT_WINDOW.match(text, pos))):
                 frame[0] = False
                 if len(frames) == 1:
                     if word == "WITH" and not statement:
@@ -1281,7 +1314,7 @@ def objects_read(sql):
                         else:
                             # A second statement word holds the same statement after UNION, ALL, EXCEPT or INTERSECT, once for the first
                             # SELECT of an INSERT, and in a MERGE for the INSERT, UPDATE or DELETE right after THEN.
-                            kept = (previous in OBJECT_SAME_STATEMENT or (main == "INSERT" and word == "SELECT" and not select_seen)
+                            kept = (previous in OBJECT_SAME_STATEMENT and (previous != "ALL" or prior == "UNION") or (main == "INSERT" and word == "SELECT" and not select_seen)
                                     or (main == "MERGE" and word in OBJECT_MERGE_ACTIONS and previous == "THEN"))
                             select_seen = select_seen or word == "SELECT"
                         if not kept:
@@ -1289,34 +1322,43 @@ def objects_read(sql):
                             # a common table expression held is read as dbo.<name> from here on.
                             ctes.clear()
                 statement = statement or word
-                previous = word
+                prior, previous = previous, word
                 continue
-            before, previous = previous, word or token
+            before, prior, previous = previous, previous, word or token
             statement = statement or previous
             # The name of a table that a statement writes or makes is no read, and a ( after it holds its columns (INSERT INTO dbo.t (a),
             # CREATE TABLE dbo.t (a int), CREATE INDEX ix ON dbo.t (a)): the write rules read it.
             target = before in OBJECT_TARGET_WORDS or (before == "ON" and statement in ("CREATE", "ALTER", "DROP"))
             one_part = len(pieces) == 1 and not token.startswith("::")
             if cte_open and cte_name and len(frames) == 1 and one_part and OBJECT_CTE.match(text, pos):
-                ctes.add(first[0])
+                ctes.add(first[3])
                 cte_name = False
+            if one_part and call and not target and first[0] in OBJECT_METADATA_FUNCTIONS:
+                found.setdefault((OBJECT_FUNCTION_KEY, first[0]), first[1])
+                continue
             if not (expected or (len(pieces) > 1 and call and not target)):
                 continue
             if (word in OBJECT_NOT_A_TABLE or token[0].isdigit() or not final[0] or (not first[2] and first[0].startswith("@"))
                     or (final[0].startswith("#") and not final[0].startswith("##"))):
                 continue
-            if expected and one_part and (first[0] in ctes or (call and not first[2] and first[0] in BUILT_IN_ROWSETS)):
+            if expected and one_part and (first[3] in ctes or (call and not first[2] and first[0] in BUILT_IN_ROWSETS)):
                 continue
-            key = tuple(piece[0] for piece in pieces)
+            key = tuple(piece[3] for piece in pieces)
             found.setdefault(key if len(key) > 1 else ("dbo",) + key, ".".join(piece[1] for piece in pieces))
-    return tuple(found.items())
+            if expected:
+                sources.add(key if len(key) > 1 else ("dbo",) + key)
+    return tuple((key, shown, key in sources) for key, shown in found.items())
 
 
 @functools.lru_cache(maxsize=8)
 def unnamed_objects(sql, original_sql):
     """The objects that the text reads and the original does not, as written in the text, in order of first appearance."""
-    named = {key for key, _ in objects_read(original_sql)}
-    return tuple(shown for key, shown in objects_read(sql) if key not in named)
+    sources, calls = set(), set()
+    for key, _, source in objects_read(original_sql):
+        (sources if source else calls).add(key)
+    # A table source of the text must be a table source of the original: a call in the select list of the original (Payload.value(...))
+    # does not name the table source FROM Payload.value(...).
+    return tuple(shown for key, shown, source in objects_read(sql) if key not in sources and (source or key not in calls))
 
 
 def held_word(match, text):
