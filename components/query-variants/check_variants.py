@@ -1413,7 +1413,7 @@ def literal_list(sql, quoted=False):
     for kind, at, chars, written in literals:
         if kind == "double" and not reads_quoted:
             continue  # a name, as QUOTED_IDENTIFIER is ON unless the text turns it OFF
-        inside = literal_list(parts[at], quoted) if kind in ("string", "double") and runs else ()
+        inside = literal_list(parts[at], quoted) if kind in ("string", "double") and runs and at < len(parts) else ()
         found.extend(inside or ((written, literal_weight(chars)),))
     return tuple(found)
 
