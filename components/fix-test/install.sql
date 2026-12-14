@@ -1,7 +1,7 @@
 /*
 Install the login that fix-test runs as.
 
-Run it as a login that can create logins and users and read password hashes, on the instance that holds the copy:
+Run it as a login that can create logins and users, read password hashes and change rights in master and in the copy (a sysadmin), on the instance that holds the copy:
 
     set fix_test_password=<a password you generated, with no single quote and no dollar sign>
     sqlcmd -S <your test instance> -E -b -i components/fix-test/install.sql -v copy_db=<the copy> agents_principal=<user or role>
@@ -9,55 +9,70 @@ Run it as a login that can create logins and users and read password hashes, on 
 The password is a sqlcmd variable. Pass it in the environment, as above, and not with -v, so
 that it is never on a command line. agents_principal is the database user or role in the copy
 that the agents' own login works as. It is the principal that must not be able to change the
-harness.
+procedure.
+
+The procedure is sp_CompareQueryVariants of the DarlingData repository, installed in master with sqlcmd -I (QUOTED_IDENTIFIER and
+ANSI_NULLS on). The step calls it as dbo.sp_CompareQueryVariants from the copy: SQL Server finds a procedure named sp_ in master from any
+database and runs it in the context of the caller, so the variants run in the copy. It has no database parameter, so a three-part call
+would run them in master.
 
 What it does:
     1. Refuses to run unless the copy has the extended property agent_workflows_copy, with the
        value <this instance>/<the copy> that the README gives, and agents_principal exists in
-       the copy, and dbo.CompareQueryVariants (course 1, module 06a) is installed in it, and it
-       names no server, no database (any database name) and no user object of the copy (by a
-       one-part or a two-part name) in sys.sql_expression_dependencies. The hash of the harness
-       covers only its own text, so an object that it calls could be changed by the agents'
-       principal (db_ddladmin) and would run through the ownership chain.
-       Deny first, grant last (#111): when the copy has the user fix_test, a DENY EXECUTE on the
-       harness to it comes before anything else is changed, and also in the refusal of step 1 for
-       a harness that names an object, and again at the end of the batch that makes the user (a user
+       the copy, and master.dbo.sp_CompareQueryVariants is installed with QUOTED_IDENTIFIER and ANSI_NULLS on, and it
+       names no server, no database (any database name) and no user object (by a
+       one-part or a two-part name) in sys.sql_expression_dependencies. The hash of the procedure
+       covers only its own text, so an object that it calls could be changed and
+       would run through the ownership chain. The procedure has two rows there, for the aliases r and t, with no object behind them. The
+       fourth case of the check below matches such a name against the user objects of the copy, so a copy that holds a user object named r or t
+       is refused.
+       Deny first, grant last (#111): when the copy has the user fix_test, a database-level DENY EXECUTE to it in the copy and a DENY
+       EXECUTE on the procedure to its user in master come before anything else is changed, and also in the refusal of step 1 for
+       a procedure that names an object, and again at the end of the batch that makes the user (a user
        made by this run was not there to deny at the start, and is a member of public, #137). The
        GRANT of EXECUTE is the last batch of the script. So
        an install that stops anywhere in between, or is refused, leaves the step refused by its
-       own check 11, whatever an earlier install, a grant WITH GRANT OPTION or a grant to public
+       own check on the right to execute the procedure, whatever an earlier install, a grant WITH GRANT OPTION or a grant to public
        gave. A DENY to the user wins over a grant to public or to a role.
+       The database-level DENY EXECUTE in the copy is the guarantee that fix_test cannot run a local object named
+       dbo.sp_CompareQueryVariants (a procedure, a renamed procedure or a synonym that the agents' principal, which holds db_ddladmin,
+       made): the name would be found in the copy before master, and a DENY beats every grant, whenever it was made. The refusal of a
+       copy that holds an object of that name, in the batch after the first DENY, is the readable early stop and not the guarantee.
     2. Creates the login fix_test, or sets its password again when it exists. The password is only the value of PASSWORD in a
        plain CREATE LOGIN or ALTER LOGIN, so that no batch that SQL Server records holds it (#472). The batch after it refuses an
        empty password, and the text of an unset variable that the Go sqlcmd leaves in the script, with error 50008: it compares
        the password hash of the login (PWDCOMPARE), disables the login and sets a random password (#148). So the login that runs
        this script needs CONTROL SERVER (or, from SQL Server 2022, VIEW ANY CRYPTOGRAPHICALLY SECURED DEFINITION) to read the hash.
-    3. Creates the user fix_test in the copy, or points an existing user at the login.
-    4. Adds the user to db_datareader.
-    5. Grants VIEW DEFINITION on dbo.CompareQueryVariants to fix_test, and denies ALTER to it.
+    3. Creates the user fix_test in the copy and in master, or points an existing user at the login.
+    4. Adds the user to db_datareader in the copy.
+    5. Grants VIEW DEFINITION on the procedure to fix_test in master, and denies ALTER to it.
        The EXECUTE comes in the last batch, after every check.
-    6. Denies ALTER, CONTROL and TAKE OWNERSHIP on dbo.CompareQueryVariants to
-       agents_principal, so that the agents cannot replace the harness.
+    6. Denies ALTER, CONTROL and TAKE OWNERSHIP on the procedure in master to a user of every login that maps to
+       agents_principal (a user: its login; a role: the logins of its members, nested roles included), so that the agents cannot replace
+       the procedure. The agents' principal is a user of the copy only, and its login reaches master as guest, so each of these logins
+       gets a user in master when it has none. Then it proves the DENY: it runs HAS_PERMS_BY_NAME on the procedure as each login
+       (EXECUTE AS LOGIN) for ALTER, CONTROL and TAKE OWNERSHIP, and stops with error 50011 when any is 1 (a login that is a sysadmin, or one
+       that a DENY does not reach).
        Then it refuses (after steps 2 to 6, which stay in place) when fix_test holds a right that
        changes something on an object that a DENY VIEW DEFINITION hides from it, because the step
        finds objects through sys.objects, which shows the login only what it can see. Before it
-       refuses, EXECUTE on the harness stays denied to fix_test, so the step's own check 11 refuses
+       refuses, EXECUTE on the procedure stays denied to fix_test, so the step's own check refuses
        every run until an install that finishes grants it.
-    7. Prints the SHA-256 of the harness. Put it in config.harness_sha256: the step refuses a
-       harness whose text has changed since this run. Next to it, prints whether the harness was
+    7. Prints the SHA-256 of the procedure, read from master.sys.sql_modules. Put it in config.harness_sha256: the step refuses a
+       procedure whose text has changed since this run. Next to it, prints whether the procedure was
        made with QUOTED_IDENTIFIER and ANSI_NULLS on (yes or no): the live cases need both on, and
        the hash does not cover them (#221).
     8. Prints what it found for fix_test: whether the login is disabled, its CHECK_POLICY, its
        server roles and server permissions other than CONNECT SQL, the roles of the user and
-       every grant other than EXECUTE on the harness, by object, schema or column.
-    9. Grants EXECUTE on dbo.CompareQueryVariants to fix_test, in the last batch.
+       every grant other than EXECUTE on the procedure, by object, schema or column, in the copy and in master.
+    9. Grants EXECUTE on dbo.sp_CompareQueryVariants in master to fix_test, in the last batch.
 
 It sets nothing on any other database, and it gives the login no server permission and no
 right to change data. A rerun makes those states true again, and it does not undo anything
 else: a role or a grant that fix_test got earlier stays. The step refuses a login that has
-one, so remove it by hand.
+one, so remove it by hand. A login that is added to agents_principal after this runs is not covered until it runs again.
 The login is created with CHECK_POLICY ON, so the password must pass the Windows password
-policy of the instance. Run it again after a fresh install of the harness, because a dropped
+policy of the instance. Run it again after a fresh install of the procedure, because a dropped
 procedure takes its grants with it, and put the new hash in the config.
 */
 :on error exit
@@ -107,9 +122,30 @@ BEGIN
 END;
 GO
 
-IF OBJECT_ID(N'[$(copy_db)].dbo.CompareQueryVariants', N'P') IS NULL
+IF OBJECT_ID(N'master.dbo.sp_CompareQueryVariants', N'P') IS NULL
 BEGIN
-    THROW 50003, N'dbo.CompareQueryVariants is not in $(copy_db). Install it from course 1, module 06a, on the copy first.', 1;
+    THROW 50003, N'sp_CompareQueryVariants is not in master. Install it from the DarlingData repository in master, with sqlcmd -I, first.', 1;
+END;
+GO
+
+/*
+The procedure runs its variants with the settings it was made with, and its text needs QUOTED_IDENTIFIER and ANSI_NULLS on: sqlcmd -I.
+The hash covers neither (#221).
+*/
+IF EXISTS
+(
+    SELECT
+        1/0
+    FROM [master].sys.sql_modules AS m
+    WHERE m.object_id = OBJECT_ID(N'master.dbo.sp_CompareQueryVariants', N'P')
+    AND
+    (
+        m.uses_quoted_identifier = 0
+        OR m.uses_ansi_nulls = 0
+    )
+)
+BEGIN
+    THROW 50009, N'sp_CompareQueryVariants in master was made with QUOTED_IDENTIFIER or ANSI_NULLS off. Install it again with sqlcmd -I.', 1;
 END;
 GO
 
@@ -126,9 +162,9 @@ END;
 GO
 
 /*
-The hash that the step compares is the hash of the text of the harness only. A function or a view that the
-harness calls is not in it, and the agents' principal holds db_ddladmin, so it could change that object and
-the change would run with the harness. The harness contract is that it calls no object of the copy.
+The hash that the step compares is the hash of the text of the procedure only. A function or a view that the
+procedure calls is not in it, and the agents' principal holds db_ddladmin, so it could change that object and
+the change would run with the procedure. The contract is that it calls no object of the copy and none of master.
 A row of sys.sql_expression_dependencies is refused in four cases (#93 N1):
   1. it names a server (a four-part name),
   2. it names a database (a three-part name), whatever the database,
@@ -136,11 +172,13 @@ A row of sys.sql_expression_dependencies is refused in four cases (#93 N1):
   4. it has no database name and no referenced_id, and its referenced_entity_name is the name of a user object of
      the copy. A one-part name after EXECUTE (EXECUTE awl_helper;) is this row, with is_caller_dependent 1: at run
      time the call finds dbo.awl_helper through the ownership chain, and the agents' principal can change it.
-The fourth case matches the name alone, in any schema, so it can refuse a harness that has a row for a name that
-only looks like an object of the copy. The course harness has one row, for a name that is no object of the copy.
-Not seen, because they have no row there: dynamic SQL in the harness and a procedure name in a variable
+The fourth case matches the name alone, in any schema, so it can refuse a procedure that has a row for a name that
+only looks like an object of the copy. sp_CompareQueryVariants has two rows, for the aliases r and t of its DELETE statements, which are
+no object, so a copy that holds a user object named r or t is refused (rename it). The third case reads the objects of master.
+Not seen, because they have no row there: dynamic SQL in the procedure (the variants run through sys.sp_executesql with the caller's
+rights) and a procedure name in a variable
 (EXECUTE @name;, measured on the SQL Server 2025 that the live cases ran on: no row, #111), which run with the
-login's own rights or through the ownership chain, where the approver's reading of the harness text is the guard,
+login's own rights or through the ownership chain, where the approver's reading of the procedure text is the guard,
 a four-part name through a linked server (no row on the
 SQL Server 2025 that the live cases ran on, and check 10 of the step refuses an instance with a linked server),
 and a two-part name of an object that is made after this runs.
@@ -149,10 +187,10 @@ IF EXISTS
 (
     SELECT
         1/0
-    FROM [$(copy_db)].sys.sql_expression_dependencies AS d
-    LEFT JOIN [$(copy_db)].sys.objects AS o
+    FROM [master].sys.sql_expression_dependencies AS d
+    LEFT JOIN [master].sys.objects AS o
       ON o.object_id = d.referenced_id
-    WHERE d.referencing_id = OBJECT_ID(N'[$(copy_db)].dbo.CompareQueryVariants')
+    WHERE d.referencing_id = OBJECT_ID(N'master.dbo.sp_CompareQueryVariants', N'P')
     AND
     (
         d.referenced_server_name IS NOT NULL
@@ -191,18 +229,32 @@ BEGIN
     )
     BEGIN
         EXECUTE [$(copy_db)].sys.sp_executesql
-            N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';
+            N'DENY EXECUTE TO [fix_test] CASCADE;';
     END;
 
-    THROW 50006, N'dbo.CompareQueryVariants names a user object of $(copy_db), or an object in another database or on another server, in sys.sql_expression_dependencies. A change to that object would run with the harness, and the hash covers only the harness. Make the harness call no object of the copy and run this again.', 1;
+    IF EXISTS
+    (
+        SELECT
+            1/0
+        FROM [master].sys.database_principals AS dp
+        WHERE dp.name = N'fix_test'
+    )
+    BEGIN
+        EXECUTE [master].sys.sp_executesql
+            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';
+    END;
+
+    THROW 50006, N'sp_CompareQueryVariants in master names a user object of $(copy_db), or an object in another database or on another server, in sys.sql_expression_dependencies. A change to that object would run with the procedure, and the hash covers only the procedure. A user object of the copy named r or t has the name of an alias of the procedure and is refused too: rename it and run this again.', 1;
 END;
 GO
 
 /*
-Deny first, grant last (#111). From here the script changes things, so EXECUTE on the harness is denied to fix_test before any of
-them, when the user exists. A stop anywhere before the GRANT in the last batch (a password that the policy refuses, a failed
-EXECUTE AS, the refusal below) then leaves check 11 of the step refusing every run. CASCADE is needed when the user holds the
-right WITH GRANT OPTION, and a DENY to the user wins over a grant to public or to a role. The GRANT of the last batch replaces it.
+Deny first, grant last (#111). From here the script changes things, so EXECUTE on the procedure is denied to fix_test before any of
+them, when the user exists: in the copy, a database-level DENY (the guarantee against a local object named dbo.sp_CompareQueryVariants,
+see step 1), and in master, a DENY on the procedure. A stop anywhere before the GRANT in the last batch (a password that the policy
+refuses, a failed EXECUTE AS, the refusal below) then leaves the step refusing every run. CASCADE is needed when the user holds the
+right WITH GRANT OPTION, and a DENY to the user wins over a grant to public or to a role. The GRANT of the last batch replaces the one
+in master.
 */
 IF EXISTS
 (
@@ -213,7 +265,31 @@ IF EXISTS
 )
 BEGIN
     EXECUTE [$(copy_db)].sys.sp_executesql
-        N'DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;';
+        N'DENY EXECUTE TO [fix_test] CASCADE;';
+END;
+
+IF EXISTS
+(
+    SELECT
+        1/0
+    FROM [master].sys.database_principals AS dp
+    WHERE dp.name = N'fix_test'
+)
+BEGIN
+    EXECUTE [master].sys.sp_executesql
+        N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';
+END;
+GO
+
+/*
+The early, readable stop for a local object of the name that the step calls. A procedure, a procedure that was renamed to it, or a
+synonym that the agents' principal made (db_ddladmin allows each) would be found in the copy before the procedure of master. The
+DENY above is what keeps fix_test from running it, whenever it is made, so this is not the guarantee: an object made after this
+batch is stopped by the DENY, and by the step's own proof that the DENY is there.
+*/
+IF OBJECT_ID(N'[$(copy_db)].dbo.sp_CompareQueryVariants') IS NOT NULL
+BEGIN
+    THROW 50010, N'$(copy_db) has an object named dbo.sp_CompareQueryVariants, which the step would find before the procedure of master. Drop it and run this again.', 1;
 END;
 GO
 
@@ -325,7 +401,7 @@ END;
 GO
 
 /*
-The user, the read role and the harness grants, in the copy only
+The user and the read role in the copy
 */
 USE [$(copy_db)];
 GO
@@ -342,24 +418,221 @@ END;
 /*
 A user that was made just now is a member of public, and the start of the changes had no user to deny (the user was not there, or was dropped
 and is made again here). So a grant of EXECUTE to public would reach it from this point on, and an install that stops after this batch (the 50007
-refusal) would leave the step able to run. The DENY comes before anything else of the user is set up, and the GRANT of the last batch replaces it (#137).
+refusal) would leave the step able to run a local object of the name of the procedure. The DENY comes before anything else of the user is set up,
+and it stays: nothing grants EXECUTE in the copy (#137).
 */
-DENY EXECUTE ON dbo.CompareQueryVariants TO [fix_test] CASCADE;
+DENY EXECUTE TO [fix_test] CASCADE;
 GO
 
 ALTER ROLE db_datareader ADD MEMBER [fix_test];
 GO
 
 /*
-fix_test reads the definition of the harness, so that the step can check it, and it cannot alter it. It runs the harness
-only after the last batch of this script, which grants EXECUTE (#111).
-The agents' principal cannot alter, take or control it, so the text that the hash names is the text that runs.
+The user in master. fix_test reads the definition of the procedure, so that the step can check it, and it cannot alter it. It runs the
+procedure only after the last batch of this script, which grants EXECUTE (#111). It gets no other right in master. A user made now is a
+member of public, so the DENY of EXECUTE comes first here too.
 */
-GRANT VIEW DEFINITION ON dbo.CompareQueryVariants TO [fix_test];
-DENY ALTER ON dbo.CompareQueryVariants TO [fix_test];
-DENY ALTER ON dbo.CompareQueryVariants TO [$(agents_principal)];
-DENY CONTROL ON dbo.CompareQueryVariants TO [$(agents_principal)];
-DENY TAKE OWNERSHIP ON dbo.CompareQueryVariants TO [$(agents_principal)];
+EXECUTE [master].sys.sp_executesql
+    N'
+IF USER_ID(N''fix_test'') IS NULL
+BEGIN
+    CREATE USER [fix_test] FOR LOGIN [fix_test];
+END;
+ELSE
+BEGIN
+    ALTER USER [fix_test] WITH LOGIN = [fix_test];
+END;
+
+DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;
+GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];
+DENY ALTER ON dbo.sp_CompareQueryVariants TO [fix_test];
+';
+GO
+
+/*
+The agents' principal is a user or a role of the copy only. Its login reaches master as guest, so a DENY to the principal reaches nobody in
+master. The logins that map to it are found here (a user: its login by sid; a role: the logins of its members, a role in a role
+included), each gets a user in master when it has none, and each user is denied ALTER, CONTROL and TAKE OWNERSHIP on the procedure, so that
+the agents cannot replace the text that the hash names. A DENY holds after a later grant, and a sysadmin passes it: the proof after this
+batch refuses a login that it does not hold for. A user of the copy with no login cannot connect to master and is not listed.
+A login that is added to the principal later is not covered until this runs again.
+*/
+CREATE TABLE
+    #fix_test_agents
+(
+    id integer IDENTITY(1, 1) NOT NULL,
+    login_name sysname NOT NULL,
+    login_sid varbinary(85) NOT NULL,
+    master_user sysname NULL,
+    alter_right integer NULL,
+    control_right integer NULL,
+    take_ownership_right integer NULL
+);
+
+WITH
+    members
+(
+    principal_id,
+    type,
+    sid
+)
+AS
+(
+    SELECT
+        dp.principal_id,
+        dp.type,
+        dp.sid
+    FROM [$(copy_db)].sys.database_principals AS dp
+    WHERE dp.name = N'$(agents_principal)'
+
+    UNION ALL
+
+    SELECT
+        m.principal_id,
+        m.type,
+        m.sid
+    FROM members AS x
+    JOIN [$(copy_db)].sys.database_role_members AS drm
+      ON drm.role_principal_id = x.principal_id
+    JOIN [$(copy_db)].sys.database_principals AS m
+      ON m.principal_id = drm.member_principal_id
+    WHERE x.type = 'R'
+)
+INSERT
+    #fix_test_agents
+(
+    login_name,
+    login_sid
+)
+SELECT DISTINCT
+    sp.name,
+    sp.sid
+FROM members AS mm
+JOIN sys.server_principals AS sp
+  ON sp.sid = mm.sid
+WHERE mm.type <> 'R'
+AND   sp.type IN ('S', 'U', 'G');
+
+UPDATE
+    a
+SET
+    a.master_user =
+    (
+        SELECT TOP (1)
+            mp.name
+        FROM [master].sys.database_principals AS mp
+        WHERE mp.sid = a.login_sid
+        AND   mp.type IN ('S', 'U', 'G')
+    )
+FROM #fix_test_agents AS a;
+
+DECLARE
+    @i integer = 1,
+    @max integer = (SELECT MAX(a.id) FROM #fix_test_agents AS a),
+    @login sysname,
+    @user sysname,
+    @sql nvarchar(max);
+
+WHILE @i <= @max
+BEGIN
+    SELECT
+        @login = a.login_name,
+        @user = a.master_user
+    FROM #fix_test_agents AS a
+    WHERE a.id = @i;
+
+    IF @user IS NULL
+    BEGIN
+        SELECT
+            @user = @login,
+            @sql = N'CREATE USER ' + QUOTENAME(@login) + N' FOR LOGIN ' + QUOTENAME(@login) + N';';
+
+        EXECUTE [master].sys.sp_executesql
+            @sql;
+
+        UPDATE
+            a
+        SET
+            a.master_user = @user
+        FROM #fix_test_agents AS a
+        WHERE a.id = @i;
+    END;
+
+    SELECT
+        @sql = N'DENY ALTER ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';'
+             + N'DENY CONTROL ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';'
+             + N'DENY TAKE OWNERSHIP ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';';
+
+    EXECUTE [master].sys.sp_executesql
+        @sql;
+
+    SELECT
+        @i += 1;
+END;
+GO
+
+/*
+The proof: each of those logins asks for its own rights on the procedure in master, as itself. Any 1, or no answer, stops the install with
+error 50011 before the GRANT of the last batch: a login that is a sysadmin, or one whose rights come in a way that a DENY to its
+user does not reach.
+*/
+DECLARE
+    @i integer = 1,
+    @max integer = (SELECT MAX(a.id) FROM #fix_test_agents AS a),
+    @login sysname,
+    @alter integer,
+    @control integer,
+    @take integer,
+    @message nvarchar(2048);
+
+WHILE @i <= @max
+BEGIN
+    SELECT
+        @login = a.login_name
+    FROM #fix_test_agents AS a
+    WHERE a.id = @i;
+
+    EXECUTE AS LOGIN = @login;
+
+    SELECT
+        @alter = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER'), 1),
+        @control = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'CONTROL'), 1),
+        @take = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'TAKE OWNERSHIP'), 1);
+
+    REVERT;
+
+    UPDATE
+        a
+    SET
+        a.alter_right = @alter,
+        a.control_right = @control,
+        a.take_ownership_right = @take
+    FROM #fix_test_agents AS a
+    WHERE a.id = @i;
+
+    IF @alter + @control + @take > 0
+    BEGIN
+        SELECT
+            @message = N'The login ' + @login + N', which maps to $(agents_principal), holds a right on sp_CompareQueryVariants in master that the DENY does not remove (ALTER '
+                     + CONVERT(nvarchar(1), @alter) + N', CONTROL ' + CONVERT(nvarchar(1), @control) + N', TAKE OWNERSHIP ' + CONVERT(nvarchar(1), @take)
+                     + N'). It could replace the procedure. Take the right from that login (a sysadmin passes every DENY) and run this again.';
+
+        THROW 50011, @message, 1;
+    END;
+
+    SELECT
+        @i += 1;
+END;
+
+SELECT
+    agents_login = a.login_name,
+    user_in_master = a.master_user,
+    alter_right = a.alter_right,
+    control_right = a.control_right,
+    take_ownership_right = a.take_ownership_right
+FROM #fix_test_agents AS a
+ORDER BY
+    a.id;
 GO
 
 /*
@@ -432,10 +705,7 @@ WHERE NOT EXISTS
 )
 AND
 (
-    (
-        a.object_id <> OBJECT_ID(N'dbo.CompareQueryVariants')
-        AND HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1
-    )
+    HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1
     OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'INSERT') = 1
     OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'UPDATE') = 1
     OR HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'DELETE') = 1
@@ -473,21 +743,23 @@ GO
 
 /*
 The hash to put in config.harness_sha256, and the two settings that the hash does not cover (#221).
-The live cases need both on: a harness made without sqlcmd -I has QUOTED_IDENTIFIER off.
+It is read from master.sys.sql_modules: OBJECT_DEFINITION of a procedure of master is NULL from the copy.
+The live cases need both on: a procedure made without sqlcmd -I has QUOTED_IDENTIFIER off.
 */
 SELECT
-    harness_sha256 = CONVERT(varchar(64), HASHBYTES('SHA2_256', OBJECT_DEFINITION(OBJECT_ID(N'dbo.CompareQueryVariants'))), 2),
+    harness_sha256 = CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2),
     quoted_identifier_on = CASE m.uses_quoted_identifier WHEN 1 THEN 'yes' WHEN 0 THEN 'no' END,
     ansi_nulls_on = CASE m.uses_ansi_nulls WHEN 1 THEN 'yes' WHEN 0 THEN 'no' END
-FROM sys.sql_modules AS m
-WHERE m.object_id = OBJECT_ID(N'dbo.CompareQueryVariants');
+FROM [master].sys.sql_modules AS m
+WHERE m.object_id = OBJECT_ID(N'master.dbo.sp_CompareQueryVariants', N'P');
 GO
 
 /*
 What the run found, because a login or a user named fix_test that was there before is reused as it is.
 The login should not be disabled and should have CHECK_POLICY on, no server role and no server permission (the third and
 fourth result sets are empty). The user should be in db_datareader only.
-Its other grants should be the CONNECT of the database, VIEW DEFINITION on the harness and the DENY ALTER above, and nothing else.
+Its other grants should be, in the copy, the CONNECT of the database and the database-level DENY EXECUTE, and in master (the last result set) the
+CONNECT, VIEW DEFINITION on the procedure and the DENY ALTER above, and nothing else.
 A grant on a schema (class SCHEMA) shows the schema, and a grant on a column shows the object and the column.
 Remove anything else by hand, because the step refuses a login that has it.
 */
@@ -556,18 +828,47 @@ SELECT
 FROM sys.database_permissions AS dp
 JOIN sys.database_principals AS gp
   ON gp.principal_id = dp.grantee_principal_id
+WHERE gp.name = N'fix_test';
+
+SELECT
+    grantee_in_master = gp.name,
+    permission = dp.permission_name,
+    state = dp.state_desc,
+    class = dp.class_desc,
+    object_name =
+        CASE
+            WHEN dp.class = 1
+            THEN QUOTENAME(OBJECT_SCHEMA_NAME(dp.major_id, 1)) + N'.' + QUOTENAME(OBJECT_NAME(dp.major_id, 1))
+            WHEN dp.class = 3
+            THEN QUOTENAME(SCHEMA_NAME(dp.major_id))
+        END
+FROM [master].sys.database_permissions AS dp
+JOIN [master].sys.database_principals AS gp
+  ON gp.principal_id = dp.grantee_principal_id
 WHERE gp.name = N'fix_test'
 AND   NOT
 (
     dp.class = 1
-    AND dp.major_id = OBJECT_ID(N'dbo.CompareQueryVariants')
+    AND dp.major_id = OBJECT_ID(N'master.dbo.sp_CompareQueryVariants', N'P')
     AND dp.permission_name = N'EXECUTE'
+    AND dp.state IN ('G', 'W')
 );
+
+SELECT
+    user_in_master = m.name,
+    role_name = r.name
+FROM [master].sys.database_role_members AS drm
+JOIN [master].sys.database_principals AS m
+  ON m.principal_id = drm.member_principal_id
+JOIN [master].sys.database_principals AS r
+  ON r.principal_id = drm.role_principal_id
+WHERE m.name = N'fix_test';
 GO
 
 /*
-The last batch: fix_test may run the harness only when every check above has passed (#111). It replaces the DENY of the start
-of the changes, with no grant option.
+The last batch: fix_test may run the procedure only when every check above has passed (#111). It replaces the DENY of the start
+of the changes, in master, with no grant option. The database-level DENY in the copy stays.
 */
-GRANT EXECUTE ON dbo.CompareQueryVariants TO [fix_test];
+EXECUTE [master].sys.sp_executesql
+    N'GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';
 GO

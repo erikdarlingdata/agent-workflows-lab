@@ -1,5 +1,5 @@
-"""fix-test: run an approved set of query variants through dbo.CompareQueryVariants on a
-copy of the database, as a login that cannot change data.
+"""fix-test: run an approved set of query variants through sp_CompareQueryVariants (the DarlingData procedure, installed in
+master) on a copy of the database, as a login that cannot change data.
 
 usage:
     python fix_test.py [--settings settings.json] [input.json]
@@ -70,7 +70,10 @@ RSA_MAX_EXPONENT_BITS = 64
 KEY_TOO_SMALL = ("the approver's RSA key is {bits} bits, under the minimum of {minimum} bits for RS256 (RFC 7518 section 3.3), so the "
                  "signature of the token is not checked")
 SETTINGS_TEXT_KEYS = ("server", "database", "copy_of", "login", "password_file", "approver_public_key", "approver_key_owner", "result_dir")
-HARNESS = "dbo.CompareQueryVariants"
+HARNESS = "master.dbo.sp_CompareQueryVariants"  # the three-part name every check reads
+# The call is two-part: a procedure named sp_ in master runs in the context of the database it is called from, so the variants run in the
+# copy. The procedure has no database parameter, so a three-part call would run them in master.
+HARNESS_CALL = "dbo.sp_CompareQueryVariants"
 SEPARATOR = "\x1f"  # a control character, which sqlcmd -k2 replaces with a space in every cell
 RUN_KEY = re.compile(r"[A-Za-z0-9._-]{1,80}")
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -88,11 +91,29 @@ OPENSSL_TIMEOUT_SECONDS = 30
 # The margin of the same entry limit for start-up, the claim and the result file. The step-runner limit of the fix-test entry is the sqlcmd
 # limit (DEFAULT_TIMEOUT_SECONDS), OPENSSL_TIMEOUT_SECONDS and this, so the three parts are named in one place (issue 175).
 START_UP_MARGIN_SECONDS = 15
-# The columns of the one result set of dbo.CompareQueryVariants.
-COLUMNS = ["variant_id", "variant_name", "results_match", "result_rows", "missing_rows", "extra_rows",
-           "cpu_ms_avg", "cpu_ms_min", "duration_ms_avg", "duration_ms_min", "duration_vs_original", "error_message"]
-INTEGER_COLUMNS = ("result_rows", "missing_rows", "extra_rows", "cpu_ms_avg", "cpu_ms_min", "duration_ms_avg", "duration_ms_min")
-RESULTS_MATCH = ("original", "yes", "NO", "error")
+# The columns of the one result set of sp_CompareQueryVariants, in its order.
+COLUMNS = ["variant_id", "variant_name", "results_match", "types_match", "type_differences", "control_caught", "result_rows",
+           "missing_rows", "extra_rows", "counts_differ", "cpu_ms_avg", "cpu_ms_min", "cpu_ms_median", "cpu_ms_max", "duration_ms_avg",
+           "duration_ms_min", "duration_ms_median", "duration_ms_max", "duration_vs_original", "error_message"]
+INTEGER_COLUMNS = ("result_rows", "missing_rows", "extra_rows", "counts_differ")
+# The cpu and duration columns are decimals (sqlcmd prints .50, .000 and 4.057), and so is duration_vs_original.
+DECIMAL_COLUMNS = ("cpu_ms_avg", "cpu_ms_min", "cpu_ms_median", "cpu_ms_max", "duration_ms_avg", "duration_ms_min", "duration_ms_median",
+                   "duration_ms_max", "duration_vs_original")
+RESULTS_MATCH = ("original", "yes", "NO", "types differ", "untrusted", "error")
+TYPES_MATCH = ("original", "yes", "NO", "not checked")
+CONTROL_CAUGHT = ("yes", "NO", "could not run")
+# The refusals of the procedure for its input, with the text it raises (RAISERROR, severity 11, error 50000), before any variant runs. The failure
+# of the original (its shape cannot be worked out, error 50000 too, with the error of SQL Server in the text) is not one of them.
+HARNESS_REFUSALS = (
+    "Don't call me inside a transaction. A variant that errors rolls the transaction back, and my work tables with it. Commit or roll back first.",
+    "Create #variants first: variant_id integer, variant_name nvarchar(100), variant_sql nvarchar(max). The lowest variant_id is the original.",
+    "#variants needs the columns variant_id integer, variant_name nvarchar(100), and variant_sql nvarchar(max).",
+    "@runs has to be between 1 and 20.",
+    "Every row in #variants needs a variant_id, and at least one is NULL.",
+    "variant_id has to be different in every row of #variants. The lowest one is the original, and two rows with it would both run as the original.",
+    "#variants is empty, or the original has no SQL in it.",
+    "The original returns no columns. Pass the columns in @result_columns instead.",
+)
 # sqlcmd's own line when the login did not finish in -l seconds: the run never logged in, so nothing ran. Only the whole line counts, as
 # for QUERY_TIMEOUT. A network error alone is not this line: with -l 5 a client that is still running at the step's limit got past the
 # login, and a network error can come after the variants started (#104 finding 1).
@@ -177,11 +198,7 @@ WHERE o.is_ms_shipped = 0
 AND   o.parent_object_id = 0
 AND
 (
-    (
-        o.object_id <> ISNULL(OBJECT_ID(N'{HARNESS}'), 0)
-        AND HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'EXECUTE') = 1
-    )
-    OR {rights_test("OBJECT", "n.full_name", False)}
+    {rights_test("OBJECT", "n.full_name", True)}
     OR EXISTS
        (
            SELECT
@@ -352,16 +369,36 @@ CHECKS = (
         FROM sys.databases AS d
         WHERE d.database_id = DB_ID()
     )""", "0"),
+    # The procedure is in master and the checks read it with three-part names. OBJECT_DEFINITION from the copy is NULL for it, so the hash
+    # comes from master.sys.sql_modules, which the login reads with VIEW DEFINITION.
     ("harness_exists", f"CASE WHEN OBJECT_ID(N'{HARNESS}', N'P') IS NULL THEN 0 ELSE 1 END", "1"),
     ("harness_executable", f"HAS_PERMS_BY_NAME(N'{HARNESS}', N'OBJECT', N'EXECUTE')", "1"),
     ("harness_definition_visible", f"HAS_PERMS_BY_NAME(N'{HARNESS}', N'OBJECT', N'VIEW DEFINITION')", "1"),
-    ("harness_sha256", f"CONVERT(varchar(64), HASHBYTES('SHA2_256', OBJECT_DEFINITION(OBJECT_ID(N'{HARNESS}'))), 2)", None),
-    ("harness_unchanged", f"CASE WHEN HASHBYTES('SHA2_256', OBJECT_DEFINITION(OBJECT_ID(N'{HARNESS}'))) = 0x{{sha_hex}} THEN 1 ELSE 0 END", "1"),
+    ("harness_sha256", f"""
+    (
+        SELECT
+            CONVERT(varchar(64), HASHBYTES('SHA2_256', sm.definition), 2)
+        FROM master.sys.sql_modules AS sm
+        WHERE sm.object_id = OBJECT_ID(N'{HARNESS}')
+    )""", None),
+    ("harness_unchanged", f"""
+    CASE
+        WHEN EXISTS
+             (
+                 SELECT
+                     1/0
+                 FROM master.sys.sql_modules AS sm
+                 WHERE sm.object_id = OBJECT_ID(N'{HARNESS}')
+                 AND   HASHBYTES('SHA2_256', sm.definition) = 0x{{sha_hex}}
+             )
+        THEN 1
+        ELSE 0
+    END""", "1"),
     ("harness_executes_as", f"""
     (
         SELECT
             COUNT_BIG(*)
-        FROM sys.sql_modules AS sm
+        FROM master.sys.sql_modules AS sm
         WHERE sm.object_id = OBJECT_ID(N'{HARNESS}')
         AND   sm.execute_as_principal_id IS NOT NULL
     )""", "0"),
@@ -369,9 +406,48 @@ CHECKS = (
     (
         SELECT
             COUNT_BIG(*)
-        FROM sys.crypt_properties AS cp
+        FROM master.sys.crypt_properties AS cp
         WHERE cp.class = 1
         AND   cp.major_id = OBJECT_ID(N'{HARNESS}')
+    )""", "0"),
+    # A local object of the name of the call (a procedure, a renamed procedure or a synonym that the agents' principal made, db_ddladmin allows
+    # each) is found in the copy before the procedure of master. The check is the early stop. The guarantee is the database-level DENY EXECUTE
+    # of the next check, which no grant overrides.
+    ("local_object_absent", f"CASE WHEN OBJECT_ID(N'{HARNESS_CALL}') IS NULL THEN 1 ELSE 0 END", "1"),
+    # fix_test's own row in sys.database_permissions: a login sees its own rows, and the effective right alone (0 with or without the
+    # DENY) does not show the DENY.
+    ("deny_execute_in_copy", """CASE
+        WHEN EXISTS
+             (
+                 SELECT
+                     1/0
+                 FROM sys.database_permissions AS dp
+                 WHERE dp.class = 0
+                 AND   dp.permission_name = N'EXECUTE'
+                 AND   dp.state = 'D'
+                 AND   dp.grantee_principal_id = DATABASE_PRINCIPAL_ID()
+             )
+        THEN 1
+        ELSE 0
+    END""", "1"),
+    # The login has a user in master for the call. What it may change there: ALTER, CONTROL and TAKE OWNERSHIP on the procedure, and ALTER,
+    # INSERT, UPDATE, DELETE and CONTROL on master. A right that cannot be read counts as held.
+    ("master_changing_rights", f"""
+    (
+        SELECT
+            SUM(r.held)
+        FROM
+        (
+            VALUES
+                (ISNULL(HAS_PERMS_BY_NAME(N'{HARNESS}', N'OBJECT', N'ALTER'), 1)),
+                (ISNULL(HAS_PERMS_BY_NAME(N'{HARNESS}', N'OBJECT', N'CONTROL'), 1)),
+                (ISNULL(HAS_PERMS_BY_NAME(N'{HARNESS}', N'OBJECT', N'TAKE OWNERSHIP'), 1)),
+                (ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'ALTER'), 1)),
+                (ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'INSERT'), 1)),
+                (ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'UPDATE'), 1)),
+                (ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'DELETE'), 1)),
+                (ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL'), 1))
+        ) AS r (held)
     )""", "0"),
 )
 CHECK_COLUMNS = tuple(name for name, _, _ in CHECKS)
@@ -797,8 +873,8 @@ def build_gate():
 # so a variant could change the text of a later variant or add one. The batch hashes the rows before the harness and
 # after it, and a difference is reported as a FIXTEST_TAMPER row. The hash catches only a change that is still there when
 # the harness returns: a variant that rewrites a later variant with a text that puts the old text back when it runs is not
-# seen (#42, E). The course harness reads #variants through a FAST_FORWARD cursor while the variants run and does not copy
-# it first, so the contract "copy #variants into a table variable before the first variant" is not met as written. What stands
+# seen (#42, E). The step does not rely on the procedure to copy #variants before the first variant, so a change to
+# #variants while a variant runs is only caught here, when it is still there after the procedure returns. What stands
 # in front of this hash is the approver reading the exact text of every variant. The check of query-variants does not parse
 # T-SQL: it refuses an UPDATE of any table, #variants too (UPDATE has no exception), and it lets an INSERT into a session #temp
 # table and a DROP TABLE of one through only when the same text made that table earlier or the original writes it, so an INSERT into #variants or a DROP of
@@ -836,7 +912,7 @@ def build_run_batch(payload, settings):
             f"INSERT #variants WITH (TABLOCK) (variant_id, variant_name, variant_sql) VALUES\n{rows};\n\n"
             f"DECLARE\n    @variants_hash varbinary(32) = {VARIANTS_HASH};\n\n"
             "BEGIN TRY\n"
-            f"    EXECUTE {HARNESS} @runs = {payload['runs']}, @result_columns = {columns_sql};\n"
+            f"    EXECUTE {HARNESS_CALL} @runs = {payload['runs']}, @result_columns = {columns_sql};\n"
             "END TRY\n"
             "BEGIN CATCH\n"
             "    SELECT 'FIXTEST_ERROR', ERROR_NUMBER(), ERROR_SEVERITY(), ERROR_MESSAGE();\n"
@@ -1166,6 +1242,14 @@ RIGHTS_CHECKS = (
                f"{HARNESS} runs with EXECUTE AS, so its variants would not run as this login", when=harness_there),
     flag_check("harness_signatures", lambda cells, settings:
                f"{HARNESS} is signed, so its variants could run with the rights of the signature", when=harness_there),
+    flag_check("local_object_absent", lambda cells, settings:
+               f"the database has an object named {HARNESS_CALL}, which the call would find before the procedure of master"),
+    flag_check("deny_execute_in_copy", lambda cells, settings:
+               "the login has no database-level DENY EXECUTE in the database, so a local object named "
+               f"{HARNESS_CALL} that it may execute would run in place of the procedure of master"),
+    flag_check("master_changing_rights", lambda cells, settings:
+               f"the login holds {cells['master_changing_rights']} rights in master that change something (ALTER, CONTROL or TAKE OWNERSHIP on "
+               f"{HARNESS}, or ALTER, INSERT, UPDATE, DELETE or CONTROL on master)"),
 )
 
 
@@ -1196,20 +1280,24 @@ def check_ids(variants, expected_ids):
 
 
 def row_count_matches(variant, original):
-    """The harness compares the rows with EXCEPT, which drops duplicates, so a variant that loses or adds duplicate rows
-    reads as yes. A variant is counted as matching only when it also returns as many rows as the original. Equal counts
-    do not show equal rows: A, A, B and A, B, B have 3 rows each. The harness would have to compare the count of each distinct
-    row in both directions to see that, and the harness is not in this repository (#63 N5)."""
+    """The procedure compares the rows with EXCEPT, which drops duplicates, so a variant that loses or adds duplicate rows
+    would read as yes by that alone. A variant is counted as matching only when it also returns as many rows as the original (and
+    the procedure's own counts_differ, the distinct rows with another count, is 0). Equal counts do not show equal rows: A, A, B and
+    A, B, B have 3 rows each, which is what counts_differ is for (#63 N5)."""
     return variant["result_rows"] == original["result_rows"]
 
 
 def has_no_difference(variant):
-    """A yes row has no missing and no extra row. The harness gives no other yes row, but the step does not take its word for it (#63 N5)."""
+    """A yes row has no missing and no extra row. The procedure gives no other yes row, but the step does not take its word for it (#63 N5)."""
     return variant["missing_rows"] == 0 and variant["extra_rows"] == 0
 
 
 def counts_as_match(variant, original):
-    return variant["results_match"] == "yes" and row_count_matches(variant, original) and has_no_difference(variant)
+    """The fail-closed reading of "only yes" (issue 384): the variant has results_match yes, the same column types as the original, a check on the
+    comparison that caught a planted difference, the same number of rows, and no missing, extra or recounted row. The procedure gives yes with
+    control_caught `could not run` for an original with no rows and for one that holds only NULL, which proves nothing."""
+    return (variant["results_match"] == "yes" and variant["types_match"] == "yes" and variant["control_caught"] == "yes"
+            and row_count_matches(variant, original) and has_no_difference(variant) and variant["counts_differ"] == 0)
 
 
 def original_of(variants):
@@ -1228,26 +1316,41 @@ def has_match(variants):
 
 
 def row_reasons(variants):
-    """Why a variant that the harness called yes is not counted, and why nothing can be counted when the original has no rows."""
+    """Why a variant is not counted as matching although it is not a plain no: a yes row that fails one of the rules above, a row with
+    types differ or untrusted, and why nothing can be counted when the original has no rows."""
     original = original_of(variants)
-    if not original["result_rows"]:
-        return ["the original returned no rows, so no variant can be shown to match it"]
     reasons = []
+    empty = not original["result_rows"]
+    if empty:
+        reasons.append("the original returned no rows, so no variant can be shown to match it")
     for v in variants:
-        if v["results_match"] != "yes":
+        label = f"variant {v['variant_id']}"
+        if v["results_match"] == "types differ":
+            reasons.append(f"{label} has results_match types differ ({v['type_differences']}), so it is not counted as matching")
+        elif v["results_match"] == "untrusted":
+            reasons.append(f"{label} has results_match untrusted: the check on the comparison failed, so it is not counted as matching")
+        elif v["results_match"] != "yes" or empty:
             continue
-        if not row_count_matches(v, original):
-            reasons.append(f"variant {v['variant_id']} has results_match yes but returned {v['result_rows']} rows, and the original returned "
+        elif not row_count_matches(v, original):
+            reasons.append(f"{label} has results_match yes but returned {v['result_rows']} rows, and the original returned "
                            f"{original['result_rows']}, so it is not counted as matching")
         elif not has_no_difference(v):
-            reasons.append(f"variant {v['variant_id']} has results_match yes but missing_rows {v['missing_rows']} and extra_rows {v['extra_rows']}, "
+            reasons.append(f"{label} has results_match yes but missing_rows {v['missing_rows']} and extra_rows {v['extra_rows']}, "
                            "so it is not counted as matching")
+        elif v["counts_differ"] != 0:
+            reasons.append(f"{label} has results_match yes but counts_differ {v['counts_differ']}, so it is not counted as matching")
+        elif v["types_match"] != "yes":
+            reasons.append(f"{label} has results_match yes but types_match {v['types_match']}, so it is not counted as matching")
+        elif v["control_caught"] != "yes":
+            reasons.append(f"{label} has results_match yes but control_caught {v['control_caught']}, so it is not counted as matching")
     return reasons
 
 
-def is_harness_refusal(number, severity):
-    """The harness refuses its own input with RAISERROR at severity 11 (error 50000). Any other error is the original failing."""
-    return number == "50000" and severity == "11"
+def is_harness_refusal(number, severity, text):
+    """The procedure refuses its own input with RAISERROR at severity 11 (error 50000) and one of its fixed texts, before any variant runs. The
+    original failing is 50000 and 11 too, with `Couldn't work out the result shape of the original:` and the error in the text, so the text
+    decides (the failure of a variant that is not the original comes back in its row). Any other text is the original failing."""
+    return number == "50000" and severity == "11" and text in HARNESS_REFUSALS
 
 
 def parse_variants(stdout, names):
@@ -1269,18 +1372,22 @@ def parse_variants(stdout, names):
         cells = {name: (None if value == "NULL" else value) for name, value in zip(COLUMNS, row)}
         if cells["variant_id"] is None or not re.fullmatch(r"-?\d+", cells["variant_id"]):
             raise ValueError(f"row {number} has no whole-number variant_id")
-        if cells["results_match"] not in RESULTS_MATCH:
-            raise ValueError(f"row {number} has a results_match that the harness does not give")
+        for name, allowed in (("results_match", RESULTS_MATCH), ("types_match", TYPES_MATCH), ("control_caught", CONTROL_CAUGHT)):
+            if cells[name] not in allowed:
+                raise ValueError(f"row {number} has a {name} that the harness does not give")
         for name in INTEGER_COLUMNS:
             if cells[name] is not None and not re.fullmatch(r"\d+", cells[name]):
                 raise ValueError(f"row {number} has a {name} that is not a whole number")
             if cells[name] is not None:
                 cells[name] = int(cells[name])
-        if cells["duration_vs_original"] is not None:
-            # sqlcmd prints a decimal(9,2) of 0.5 as .50
-            if not re.fullmatch(r"-?(\d+(\.\d+)?|\.\d+)", cells["duration_vs_original"]):
-                raise ValueError(f"row {number} has a duration_vs_original that is not a number")
-            cells["duration_vs_original"] = float(cells["duration_vs_original"])
+        for name in DECIMAL_COLUMNS:
+            # sqlcmd prints a decimal of 0.5 as .50 and of 0 as .000
+            if cells[name] is not None:
+                if not re.fullmatch(r"-?(\d+(\.\d+)?|\.\d+)", cells[name]):
+                    raise ValueError(f"row {number} has a {name} that is not a number")
+                cells[name] = float(cells[name])
+        if cells["type_differences"] is not None:
+            cells["type_differences"] = cells["type_differences"][:ERROR_MESSAGE_LIMIT]
         cells["variant_id"] = int(cells["variant_id"])
         if cells["error_message"] is not None:
             cells["error_message"] = cells["error_message"][:ERROR_MESSAGE_LIMIT]
@@ -1371,7 +1478,7 @@ def run_after_claim(run_key, request_id, action, settings):
         if number == "tamper":
             return kept_error("a variant changed the rows of #variants while it ran, so the results are not those of the approved variants"), True
         text = " ".join(text.split())[:300]
-        if is_harness_refusal(number, severity):
+        if is_harness_refusal(number, severity, text):
             return fail("precondition", [f"{HARNESS} refused its input: {text}"]), False
         return kept_error(f"the original variant failed (error {number}, severity {severity}): {text}"), True
     return finish("ok", variants), True
