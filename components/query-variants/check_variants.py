@@ -239,11 +239,14 @@ TEMP_NAME_AT = re.compile(TEMP_NAME + AFTER_NAME + "*")
 # variant makes a second table of that name in the variant's scope, so a later INSERT or DROP could reach the batch's own table: no
 # text makes either name for an INSERT or a DROP to be excused, in any letter case (#493, field-1 review of PR 575).
 #
-# The tables are every #temp table that the harness itself holds while a variant runs (#611). #variants and #results are the batch
-# that the variants run in. #original_results, #variant_results and #timings are the course harness's tables, which it compares
-# each variant against and takes the reported CPU and duration from (field-2 review of PR 610, finding 3, outside this repository).
+# The fix test runs DarlingData's sp_CompareQueryVariants, which keeps every table of its own under the #cqv_ prefix and runs each
+# variant in the same session, so every #temp name that starts with #cqv_ is the harness's: a variant that reads one of them copies
+# the rows that the procedure compares it against. BATCH_PREFIX is that prefix, and BATCH_TABLES lists the names that the check
+# knows (#611, #384): #variants and #results are the batch that the variants run in, and #original_results, #variant_results and
+# #timings are the course harness's tables, which it compares each variant against and takes the reported CPU and duration from.
 # #fix_test_checks and #fix_test_objects are the fix test's own batch, in components/fix-test/fix_test.py (OBJECT_MATCHES holds
-# the INTO #fix_test_objects, and the check SELECT holds the INTO #fix_test_checks).
+# the INTO #fix_test_objects, and the check SELECT holds the INTO #fix_test_checks). The last six are the tables of
+# sp_CompareQueryVariants that the procedure names; a name with the prefix that is not among them is a harness table as well.
 BATCH_TABLES = (
     "#variants",
     "#results",
@@ -252,7 +255,28 @@ BATCH_TABLES = (
     "#timings",
     "#fix_test_checks",
     "#fix_test_objects",
+    "#cqv_original_results",
+    "#cqv_variant_results",
+    "#cqv_original_types",
+    "#cqv_variant_types",
+    "#cqv_results",
+    "#cqv_timings",
 )
+BATCH_PREFIX = "#cqv_"
+
+
+def is_batch_table(name):
+    """True when the #temp name, with its ASCII letters folded, is a table that the harness holds: one of BATCH_TABLES or any name
+    that starts with BATCH_PREFIX."""
+    folded = name.translate(ASCII_FOLD)
+    return folded in BATCH_TABLES or folded.startswith(BATCH_PREFIX)
+
+
+def _harness_tables(names):
+    """The harness tables among the folded #temp names: the ones of BATCH_TABLES in that order, then each other name that starts
+    with BATCH_PREFIX, in the order of the names."""
+    return ([table for table in BATCH_TABLES if table in names]
+            + sorted(name for name in names if is_batch_table(name) and name not in BATCH_TABLES))
 # A write of one of those tables is refused whatever the original holds (rule 27). batch_table_writes reads named_text, where a
 # bracketed or double-quoted name stands between \x01 and \x02, and finds the name that follows each of these starts: the keyword of
 # the write, then white space or nothing before a bracketed name, and TOP (n) [PERCENT] after UPDATE, DELETE, MERGE and INSERT.
@@ -1087,13 +1111,13 @@ def _names_in(named):
 
 
 def harness_names(sql):
-    """The harness's own #temp tables (BATCH_TABLES, in that order) that the text names anywhere, in a read or a write."""
-    names = _names_in(named_text(sql))
-    return [table for table in BATCH_TABLES if table in names]
+    """The harness's own #temp tables (BATCH_TABLES in that order, then any other #cqv_ name) that the text names anywhere, in a read
+    or a write."""
+    return _harness_tables(_names_in(named_text(sql)))
 
 
 def batch_table_writes(sql):
-    """The harness's own #temp tables (BATCH_TABLES, in that order) that the text writes, with no repeat: UPDATE, DELETE, TRUNCATE
+    """The harness's own #temp tables (BATCH_TABLES in that order, then any other #cqv_ name) that the text writes, with no repeat: UPDATE, DELETE, TRUNCATE
     TABLE, MERGE, INSERT, DROP TABLE, CREATE TABLE, ALTER TABLE, an index statement ON the table, SELECT INTO, and the INTO of an
     OUTPUT clause. A name is read from named_text, so a bracketed name, a name after white space or a comment, and a name in a quoted
     part under EXEC are read, in any case of its ASCII letters (#611). A text that holds a write word (HARNESS_WRITE_WORD) anywhere
@@ -1106,7 +1130,7 @@ def batch_table_writes(sql):
     names = {item.strip("\x01\x02").rstrip("\x00").translate(ASCII_FOLD) for item in items}
     if HARNESS_WRITE_WORD.search(named):
         names |= _names_in(named)
-    return [table for table in BATCH_TABLES if table in names]
+    return _harness_tables(names)
 
 
 def held_word(match, text):
@@ -1168,7 +1192,7 @@ def index_on_a_made_temp_table(text, create):
     # ASCII and the batch's own #variants and #results in any letter case are never excused: a make that does not run leaves the
     # index on the batch's table (#582).
     name = index.group(1)
-    if not name.isascii() or name.translate(ASCII_FOLD) in BATCH_TABLES:
+    if not name.isascii() or is_batch_table(name):
         return False
     return any(not loads and made == name and stop <= create.start() for stop, loads, made in made_temp_tables(text))
 
@@ -1220,7 +1244,7 @@ def made_before(text, names, where, scopes, written, makes, drops):
         # refuse keep the fold: the batch's own #variants and #results are never excused in any letter case, and a DROP in any
         # letter case ends a made table (#582).
         folded = name.translate(ASCII_FOLD)
-        return name.isascii() and folded not in BATCH_TABLES and (name in written or any(
+        return name.isascii() and not is_batch_table(name) and (name in written or any(
             not loads and made == name and lo < stop <= hi
             and not any(dropped.translate(ASCII_FOLD) == folded and stop <= start < hi for start, dropped in drops)
             for stop, loads, made in makes for lo, hi in regions))
