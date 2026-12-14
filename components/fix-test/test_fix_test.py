@@ -2379,8 +2379,8 @@ def problems_catalog_compare():
     problems = Problems()
     select = fix_test.CATALOG_SELECT
     block = "    FROM\n    (\n" + select + "\n    ) AS s;"
-    if INSTALL_TEXT.count(block) != 1:
-        problems.append("install.sql does not write the snapshot with the one SELECT of the step (fix_test.CATALOG_SELECT) as the derived table of its INSERT")
+    if INSTALL_TEXT.count(block) != 2:
+        problems.append("install.sql does not write the snapshot with the one SELECT of the step (fix_test.CATALOG_SELECT) as the derived table of its INSERT, once for the copy and once for the twin (#395)")
     if "UNION ALL" not in select or "sys.extended_properties" not in select or not select.isascii() or "$(" in select:
         problems.append("the catalog SELECT is not the whole SELECT, or is not ASCII text with no sqlcmd variable")
     batch = run_batch_of_ok_run()
@@ -2629,7 +2629,8 @@ def problems_install_stops_at_an_error():
     # #391: VIEW DEFINITION on the copy (the compare with the snapshot needs the whole catalog), then in master VIEW DEFINITION on the procedure, SELECT on the
     # snapshot table and, last, EXECUTE
     if grants != ["GRANT VIEW DEFINITION TO [fix_test]", "GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test]",
-                  "GRANT SELECT ON dbo.fix_test_copy_catalog TO [fix_test]", "GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test]"]:
+                  "GRANT SELECT ON dbo.fix_test_copy_catalog TO [fix_test]", "GRANT VIEW DEFINITION TO fix_test",
+                  "GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test]"]:
         problems.append(f"install.sql grants something other than VIEW DEFINITION on the copy, VIEW DEFINITION on the procedure, SELECT on the snapshot table and then EXECUTE on "
                         f"dbo.sp_CompareQueryVariants to [fix_test]: {grants}")
     if [" ".join(batch.split()) for batch in batches if "CREATE USER [fix_test]" in batch] != user_batches:
@@ -2855,8 +2856,8 @@ def problems_install_refuses_an_unset_password():
     if guard is not None and " ".join(guard.split()) != " ".join(GUARD_PINNED.split()):
         problems.append("the guard batch of install.sql is not the pinned text of GUARD_PINNED")
     names = re.findall(r"\$\((\w*)\)", INSTALL_TEXT)
-    if INSTALL_TEXT.count("$(") != len(names) or set(names) - {"copy_db", "agents_principal", "fix_test_password", "retake_snapshot"}:
-        problems.append("install.sql has a $( that is not a reference to copy_db, agents_principal, fix_test_password or retake_snapshot")
+    if INSTALL_TEXT.count("$(") != len(names) or set(names) - {"copy_db", "agents_principal", "fix_test_password", "retake_snapshot", "control_db"}:
+        problems.append("install.sql has a $( that is not a reference to copy_db, agents_principal, fix_test_password, retake_snapshot or control_db")
     return problems
 
 
@@ -6158,7 +6159,7 @@ class LiveTests(unittest.TestCase):
         if password_value is not None:
             password = password_value
         env = dict(os.environ, fix_test_password=password) if with_password else {k: v for k, v in os.environ.items() if k != "fix_test_password"}
-        done = subprocess.run(prefix + ["-b", "-i", install_sql or INSTALL_SQL, "-v", f"copy_db={SETTINGS['database']}", "agents_principal=awl_agents", f"retake_snapshot={retake}"],
+        done = subprocess.run(prefix + ["-b", "-i", install_sql or INSTALL_SQL, "-v", f"copy_db={SETTINGS['database']}", "agents_principal=awl_agents", f"control_db={SETTINGS['database']}Twin", f"retake_snapshot={retake}"],
                               env=env, capture_output=True)
         text = (done.stdout + done.stderr).decode("utf-8", "replace").replace(shown, "<password>")
         return done.returncode, re.sub(r"[ \t]+", " ", text)
