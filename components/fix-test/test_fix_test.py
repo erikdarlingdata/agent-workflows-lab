@@ -4803,6 +4803,18 @@ def twin_change_sql():
             + twin_print("fk", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.foreign_keys AS f WHERE f.name = N'FK_awl_ctl_child' AND f.is_disabled = 0 AND f.is_not_trusted = 0)"))
 
 
+def twin_posts_sql():
+    """A script that pairs each row of dbo.Posts in the copy with its changed row in the twin through Title, a column that the change leaves alone (#395 round 3), and prints
+    how many rows are paired, how many ids are unchanged, how many distinct non-negative Score values are unchanged, and how many such values there are. A random
+    permutation leaves about one in place of each, so a round function that is linear in the half leaves far more."""
+    c, t = SETTINGS["database"], twin_name()
+    pairs = f"FROM [{c}].dbo.Posts AS c JOIN [{t}].dbo.Posts AS t ON t.Title = c.Title"
+    return (twin_print("posts_rows", f"(SELECT COUNT_BIG(*) {pairs})")
+            + twin_print("posts_ids_same", f"(SELECT COUNT_BIG(*) {pairs} WHERE t.Id = c.Id)")
+            + twin_print("posts_scores", f"(SELECT COUNT_BIG(DISTINCT c.Score) {pairs} WHERE c.Score >= 0)")
+            + twin_print("posts_scores_same", f"(SELECT COUNT_BIG(DISTINCT c.Score) {pairs} WHERE c.Score >= 0 AND t.Score = c.Score)"))
+
+
 TWIN_TABLES = (
     "CREATE TABLE dbo.awl_ctl_parent (Id integer IDENTITY(1,1) NOT NULL CONSTRAINT PK_awl_ctl_parent PRIMARY KEY, Name nvarchar(20) NOT NULL CONSTRAINT UQ_awl_ctl_parent UNIQUE, "
     "Created date NOT NULL, Stamp datetime2(3) NOT NULL);\n"
@@ -6099,6 +6111,9 @@ INSTALL_PLANTS.extend([
     ("install.sql loses the indexes other than the keys of an identity table in the twin, as a table that is made again does (#395)", "@sql = @set + N'DROP TABLE dbo.' + QUOTENAME(@work) + N';';",
      "@sql = @set + N'DROP TABLE dbo.' + QUOTENAME(@work) + N';' + ISNULL((SELECT STRING_AGG(CONVERT(nvarchar(max), N'DROP INDEX ' + QUOTENAME(i.name) + N' ON ' + @target + N';'), N' ') "
      "FROM [$(control_db)].sys.indexes AS i WHERE i.object_id = OBJECT_ID(N'[$(control_db)].' + @target) AND i.type = 2 AND i.is_primary_key = 0 AND i.is_unique_constraint = 0), N'');", "twinindexes"),
+    ("install.sql puts CHECKSUM back as the round function of the permutation, which is linear over XOR in the half and leaves many values where they are (#395 round 3)",
+     ("^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x0.r) + CONVERT(binary(4), k.k1)), 1, 8)) & ' + @mask", "^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x1.r) + CONVERT(binary(4), k.k2)), 1, 8)) & ' + @mask", "^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x2.r) + CONVERT(binary(4), k.k3)), 1, 8)) & ' + @mask"),
+     ("^ (CONVERT(bigint, CHECKSUM(x0.r, k.k1)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x1.r, k.k2)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x2.r, k.k3)) & ' + @mask"), "twinhash"),
 ])
 OFFLINE_INSTALL_PLANTS.append(
     ("install.sql passes a key to sp_executesql as a parameter (#395)", "INSTALL_TEXT", "            N'@g integer, @span bigint',\n            @g = @g,\n            @span = @span;",
@@ -6159,7 +6174,7 @@ LIVE_CONTROL_PLANTS = [
     ("V395-L2 the witness is not read, so a vacuous control counts a variant",
      "control_verdict", lambda: planted_function("control_verdict", 'if witness["results_match"] != "NO":', "if False:"), "test_a_vacuous_control_counts_nothing", "[2]"),
 ]
-PLANT_TOTAL = 596
+PLANT_TOTAL = 597
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -8065,6 +8080,12 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(v["time_kept"], v["rows"], "the time of day of a datetime2 column is not kept")
             self.assertEqual(v["joined"], v["rows"], "a child of the twin does not join its parent, or joins another parent than in the copy")
             self.assertEqual(v["fk"], "1", "the foreign key of the twin is not there and trusted")
+            p = twin_values(twin_posts_sql())
+            print(f"TWIN-FIXED ids unchanged {p.get('posts_ids_same')} of {p.get('posts_rows')}, Score values unchanged {p.get('posts_scores_same')} of {p.get('posts_scores')}", file=sys.stderr)
+            self.assertEqual(p["posts_rows"], "5000", "the rows of dbo.Posts of the copy do not pair one to one with the twin through Title")
+            self.assertEqual(p["posts_scores"], "90", "the copy does not hold the 90 Score values from 0 to 89")
+            self.assertLessEqual(int(p["posts_ids_same"]), 10, "the permutation of the ids of dbo.Posts leaves more than 10 of 5000 where they are, which a random permutation does not (about 1)")
+            self.assertLessEqual(int(p["posts_scores_same"]), 10, "the permutation of the Score values of dbo.Posts leaves more than 10 of 90 where they are, which a random permutation does not (about 1)")
         self.twin_with_tables(install_sql, body)
 
     def twin_with_modules(self, install_sql, body):
@@ -8637,6 +8658,7 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "twinstranger": ("install_sql_refuses_a_stranger_database", "test_the_install_stops_at_a_database_of_the_name_that_it_did_not_make"),
                  "twinagents": ("install_sql_leaves_no_agents_in_the_twin", "test_the_twin_holds_no_agents_and_their_login_cannot_reach_it"),
                  "twinidentity": ("install_sql_changes_the_twin", "test_the_twin_changes_an_identity_column_the_dates_and_a_foreign_key_pair"),
+                 "twinhash": ("install_sql_changes_the_twin", "test_the_twin_changes_an_identity_column_the_dates_and_a_foreign_key_pair"),
                  "twinindexes": ("install_sql_counts_hinted_variants_of_an_identity_table_after_a_retake", "test_a_variant_that_hints_an_index_or_a_view_of_an_identity_table_counts_after_a_retake")}
         with open(INSTALL_SQL, encoding="utf-8", newline="") as f:
             real = f.read()
