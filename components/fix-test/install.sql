@@ -99,7 +99,8 @@ What it does:
        a data or a log file, or an instance whose backup path cannot be read, stops it with error 50017. It drops the agents' principal and every member of it from the twin,
        and the roles that they own, and makes fix_test a user of the twin with db_datareader, VIEW DEFINITION and the database DENY EXECUTE only. It changes the integer
        and the date and time columns of the user tables of the twin by a keyed permutation (the comment before the batch of the change says which columns are left out, and
-       the run prints them), writes the snapshot of the twin like that of the copy, and then reads, as each agents' login, that it has no access to the twin
+       the run prints them; an identity column is changed by deleting the rows of its table and inserting them again under IDENTITY_INSERT, so the table is kept with its IDENTITY
+       property, its indexes and its views, and the twin holds the indexes of the copy as of the last install or retake, for every table), writes the snapshot of the twin like that of the copy, and then reads, as each agents' login, that it has no access to the twin
        (HAS_DBACCESS and a try of USE), and stops with error 50018 when it has. The round keys of the permutations are drawn with CRYPT_GEN_RANDOM into a temp table of this
        session and dropped at the end.
 
@@ -1473,7 +1474,7 @@ The batches of the twin come after the snapshot of the copy, so a twin is always
 
 The first batch refuses a stranger: a database of the name of the twin that does not hold the extended property fix_test_control_twin with the
 value <this instance>/<the copy> (set by this script on a twin that it made) is not touched, because RESTORE ... WITH REPLACE over it would destroy
-it (error 50016, before any RESTORE). The temp tables of the twin (#ctl_state, #ctl_cols, #ctl_groups, #ctl_keys, #ctl_w, #ctl_pairs, #ctl_fkdef, #ctl_trg and #ctl_mod) are made
+it (error 50016, before any RESTORE). The temp tables of the twin (#ctl_state, #ctl_cols, #ctl_groups, #ctl_keys, #ctl_w, #ctl_pairs, #ctl_fkdef and #ctl_trg) are made
 here and live to the end of the session. #ctl_keys holds the round keys of the permutations: they come from CRYPT_GEN_RANDOM in this session
 and are never in a literal, a parameter of sp_executesql or a statement with OPTION (RECOMPILE), because a cached plan keeps the values of its
 parameters and the agents' login can hold VIEW SERVER STATE. Each statement of the change reads them from the temp table at run time.
@@ -1569,20 +1570,6 @@ CREATE TABLE
     schema_name sysname NOT NULL,
     table_name sysname NOT NULL,
     trigger_name sysname NOT NULL
-);
-
-CREATE TABLE
-    #ctl_mod
-(
-    module_id integer NOT NULL,
-    schema_name sysname NOT NULL,
-    module_name sysname NOT NULL,
-    kind char(1) NOT NULL,
-    depth integer NOT NULL,
-    definition nvarchar(max) NULL,
-    uses_quoted_identifier bit NOT NULL,
-    uses_ansi_nulls bit NOT NULL,
-    made bit NOT NULL DEFAULT 0
 );
 
 INSERT
@@ -1958,8 +1945,8 @@ smallest h with 2^(2h) above the range) with cycle walking, so that a value neve
 - A column is left out, and named in a printed line, when it is a computed column, when a check constraint refers to it (the change could break the
   check), when it belongs to a memory-optimized or a temporal table, when its foreign key partner is not an integer or date column, when a member of
   its group is left out (the group is left out whole, so that a declared key still joins), when its range is 2^40 or wider, or when a table
-  with an identity column cannot be made again (below). A column of a primary key or of a unique constraint is not left out: a permutation keeps
-  the values distinct. The check constraints, the keys and the foreign keys of a table are kept or made again.
+  with an identity column fails in its group (below: the group is rolled back whole and left out). A column of a primary key or of a unique constraint is not
+  left out: a permutation keeps the values distinct. The tables are kept as they are, with their keys, check constraints, indexes and views; the foreign keys are made again.
 */
 DECLARE
     @build bit = (SELECT s.build FROM #ctl_state AS s);
@@ -2281,52 +2268,16 @@ END;
 GO
 
 /*
-The triggers, the foreign keys and the tables with an identity column. The DML triggers of the user tables that are enabled are disabled for the change and
-enabled again after it (a table that is made again has lost its triggers), and the database DDL trigger fix_test_no_switch of the copy, which came with
-the restore, is disabled for the change (a table or a constraint named with the word switch would be refused by it) and enabled again after it.
-Every declared foreign key of the twin is dropped here and made again at the end, WITH CHECK when it was trusted: the check of the made-again
-key is the proof that the shared permutation of its two columns kept it whole. An identity column cannot be updated, so the table is made again without the
-property: SELECT <the columns>, with Id = CONVERT(<its type>, Id + 0), INTO a new table; the new table has the column NOT NULL, the old one is dropped, the
-new one is renamed, and the primary key and the unique constraints (with their columns, their order and their clustering) and the check constraints
-(with their text and whether they were trusted) are made again, then the computed columns, which come last in the column list. Not made again: the
-indexes other than those keys, the default constraints, the statistics, the permissions on the table, the extended properties of the table and of
-its columns, the sparse and rowguidcol settings, and the DML triggers. The twin is read for rows, not for speed.
-A module WITH SCHEMABINDING on the table (a view, and every indexed view is one, or a function, found through sys.sql_expression_dependencies with
-is_schema_bound_reference = 1 and sys.sql_modules.is_schema_bound, a schema-bound module on a schema-bound module included) makes DROP TABLE fail (Msg 3729), and
-the agents build indexed views in the copy, which the twin holds after a restore. So before the table is made again its schema-bound modules are read into the
-session's temp table #ctl_mod with their definitions and their QUOTED_IDENTIFIER and ANSI_NULLS settings, and dropped inside the same transaction as the table,
-dependents first. After the commit each is made again from its definition, in dependency order (the module that the others read first), in a nested batch that sets its
-QUOTED_IDENTIFIER and ANSI_NULLS first (QUOTED_IDENTIFIER is read when a batch is parsed, so it is set in that batch and not in an IF), which leaves the settings of the session as they were.
-What is made again is the module with its text and its name. Not made again: its indexes (the twin lags the copy on indexes by design, so a variant with
-NOEXPAND on such a view gets Msg 8171 in the twin, which the step reads as uncontrolled and never as a match), its permissions, its extended properties and its triggers.
-A module that cannot be made again is named in a printed line with the error number and text, and the rebuild of the table stands. That happens when its
-text needs what the twin lacks: an index hint (INDEX(name)) of an index other than a key of the table, or NOEXPAND on a module whose index was not made
-again, or a module in its dependents that was named in an earlier line. A module with no readable definition (WITH ENCRYPTION) is not dropped: the table is left as it is.
-A table that cannot be made again for any other reason (an error in the transaction: the table and the modules are rolled back whole) is named in a printed line
-with the error number and its text, and left as it is, and its group is left out.
+The triggers and the foreign keys. The DML triggers of the user tables that are enabled are disabled for the change and enabled again after it, and the
+database DDL trigger fix_test_no_switch of the copy, which came with the restore, is disabled for the change (a table or a constraint named with the word
+switch would be refused by it, and the work table of an identity column is made and dropped under it) and enabled again after it. Every declared foreign
+key of the twin is dropped here and made again at the end, WITH CHECK when it was trusted: the check of the made-again key is the proof that the shared
+permutation of its two columns kept it whole. With the triggers disabled and the foreign keys dropped, the DELETE and the INSERT of the next batch fire no
+trigger and no cascade.
 */
 DECLARE
     @build bit = (SELECT s.build FROM #ctl_state AS s),
-    @drops nvarchar(max),
-    @rebuilt bit,
-    @err_number integer,
-    @err_message nvarchar(2048),
-    @mod_schema sysname,
-    @mod_name sysname,
-    @mod_text nvarchar(max),
-    @mod_qi bit,
-    @mod_an bit,
-    @mod_sql nvarchar(max),
-    @sql nvarchar(max),
-    @oid integer = 0,
-    @schema sysname,
-    @table sysname,
-    @new sysname,
-    @columns nvarchar(max),
-    @identity nvarchar(max),
-    @constraints nvarchar(max),
-    @script nvarchar(max),
-    @old nvarchar(517);
+    @sql nvarchar(max);
 
 IF @build = 1
 BEGIN
@@ -2437,335 +2388,26 @@ BEGIN
         EXECUTE [$(control_db)].sys.sp_executesql
             @sql;
     END;
-
-    WHILE 1 = 1
-    BEGIN
-        SELECT TOP (1)
-            @oid = c.object_id,
-            @schema = c.schema_name,
-            @table = c.table_name
-        FROM #ctl_cols AS c
-        WHERE c.object_id > @oid
-        AND   c.is_identity = 1
-        AND   c.left_out IS NULL
-        AND   EXISTS
-              (
-                  SELECT
-                      1/0
-                  FROM #ctl_groups AS g
-                  WHERE g.group_id = c.group_id
-                  AND   g.span IS NOT NULL
-              )
-        ORDER BY
-            c.object_id;
-
-        IF ROWCOUNT_BIG() = 0
-        BEGIN
-            BREAK;
-        END;
-
-        SELECT
-            @new = N'ctl_new_' + CONVERT(nvarchar(20), @oid);
-
-        SELECT
-            @columns = NULL,
-            @identity = NULL,
-            @constraints = NULL;
-
-        SELECT
-            @columns =
-                STRING_AGG
-                (
-                    CONVERT
-                    (
-                        nvarchar(max),
-                        CASE
-                            WHEN c.is_identity = 1
-                            THEN QUOTENAME(c.name) + N' = CONVERT(' + ty.name + N', ' + QUOTENAME(c.name) + N' + 0)'
-                            ELSE QUOTENAME(c.name)
-                        END
-                    ),
-                    N', '
-                )
-                WITHIN GROUP (ORDER BY c.column_id),
-            @identity =
-                STRING_AGG
-                (
-                    CONVERT
-                    (
-                        nvarchar(max),
-                        CASE
-                            WHEN c.is_identity = 1
-                            THEN N'ALTER TABLE ' + QUOTENAME(@schema) + N'.' + QUOTENAME(@new) + N' ALTER COLUMN ' + QUOTENAME(c.name) + N' ' + ty.name + N' NOT NULL;'
-                        END
-                    ),
-                    N' '
-                )
-        FROM [$(control_db)].sys.columns AS c
-        JOIN [$(control_db)].sys.types AS ty
-          ON ty.user_type_id = c.system_type_id
-        WHERE c.object_id = @oid
-        AND   c.is_computed = 0;
-
-        SELECT
-            @constraints =
-                STRING_AGG(CONVERT(nvarchar(max), x.text), N' ')
-        FROM
-        (
-            SELECT
-                text =
-                    N'ALTER TABLE ' + QUOTENAME(@schema) + N'.' + QUOTENAME(@table) + N' ADD CONSTRAINT ' + QUOTENAME(kc.name) + N' '
-                    + CASE WHEN kc.type = 'PK' THEN N'PRIMARY KEY' ELSE N'UNIQUE' END + N' '
-                    + CASE WHEN i.type = 1 THEN N'CLUSTERED' ELSE N'NONCLUSTERED' END + N' (' + kcols.cols + N');'
-            FROM [$(control_db)].sys.key_constraints AS kc
-            JOIN [$(control_db)].sys.indexes AS i
-              ON  i.object_id = kc.parent_object_id
-              AND i.index_id = kc.unique_index_id
-            CROSS APPLY
-            (
-                SELECT
-                    cols =
-                        STRING_AGG
-                        (
-                            CONVERT(nvarchar(max), QUOTENAME(c.name) + CASE WHEN ic.is_descending_key = 1 THEN N' DESC' ELSE N' ASC' END),
-                            N', '
-                        )
-                        WITHIN GROUP (ORDER BY ic.key_ordinal)
-                FROM [$(control_db)].sys.index_columns AS ic
-                JOIN [$(control_db)].sys.columns AS c
-                  ON  c.object_id = ic.object_id
-                  AND c.column_id = ic.column_id
-                WHERE ic.object_id = i.object_id
-                AND   ic.index_id = i.index_id
-                AND   ic.is_included_column = 0
-            ) AS kcols
-            WHERE kc.parent_object_id = @oid
-
-            UNION ALL
-
-            SELECT
-                N'ALTER TABLE ' + QUOTENAME(@schema) + N'.' + QUOTENAME(@table)
-                + CASE WHEN cc.is_not_trusted = 1 THEN N' WITH NOCHECK' ELSE N' WITH CHECK' END
-                + N' ADD CONSTRAINT ' + QUOTENAME(cc.name) + N' CHECK ' + cc.definition + N';'
-            FROM [$(control_db)].sys.check_constraints AS cc
-            WHERE cc.parent_object_id = @oid
-
-            UNION ALL
-
-            SELECT
-                N'ALTER TABLE ' + QUOTENAME(@schema) + N'.' + QUOTENAME(@table) + N' ADD ' + QUOTENAME(cmp.name) + N' AS ' + cmp.definition
-                + CASE WHEN cmp.is_persisted = 1 THEN N' PERSISTED' ELSE N'' END + N';'
-            FROM [$(control_db)].sys.computed_columns AS cmp
-            WHERE cmp.object_id = @oid
-        ) AS x;
-
-        /*
-        The modules WITH SCHEMABINDING on the table, the nested ones too: their definitions are kept and the statements that drop them, dependents first.
-        */
-        TRUNCATE TABLE #ctl_mod;
-
-        WITH
-            deps
-        (
-            module_id,
-            depth
-        ) AS
-        (
-            SELECT
-                d.referencing_id,
-                1
-            FROM [$(control_db)].sys.sql_expression_dependencies AS d
-            WHERE d.referenced_id = @oid
-            AND   d.is_schema_bound_reference = 1
-            AND   d.referencing_class = 1
-
-            UNION ALL
-
-            SELECT
-                d.referencing_id,
-                x.depth + 1
-            FROM deps AS x
-            JOIN [$(control_db)].sys.sql_expression_dependencies AS d
-              ON  d.referenced_id = x.module_id
-              AND d.is_schema_bound_reference = 1
-              AND d.referencing_class = 1
-        )
-        INSERT
-            #ctl_mod
-        (
-            module_id,
-            schema_name,
-            module_name,
-            kind,
-            depth,
-            definition,
-            uses_quoted_identifier,
-            uses_ansi_nulls
-        )
-        SELECT
-            o.object_id,
-            s.name,
-            o.name,
-            CASE WHEN o.type = 'V' THEN 'V' ELSE 'F' END,
-            l.depth,
-            m.definition,
-            m.uses_quoted_identifier,
-            m.uses_ansi_nulls
-        FROM
-        (
-            SELECT
-                d.module_id,
-                depth = MAX(d.depth)
-            FROM deps AS d
-            GROUP BY
-                d.module_id
-        ) AS l
-        JOIN [$(control_db)].sys.objects AS o
-          ON o.object_id = l.module_id
-        JOIN [$(control_db)].sys.schemas AS s
-          ON s.schema_id = o.schema_id
-        JOIN [$(control_db)].sys.sql_modules AS m
-          ON m.object_id = o.object_id
-        WHERE m.is_schema_bound = 1
-        AND   o.type IN ('V', 'FN', 'IF', 'TF');
-
-        SELECT
-            @drops = NULL;
-
-        SELECT
-            @drops =
-                STRING_AGG
-                (
-                    CONVERT
-                    (
-                        nvarchar(max),
-                        N'DROP ' + CASE WHEN x.kind = 'V' THEN N'VIEW ' ELSE N'FUNCTION ' END + QUOTENAME(x.schema_name) + N'.' + QUOTENAME(x.module_name) + N';'
-                    ),
-                    N' '
-                )
-                WITHIN GROUP (ORDER BY x.depth DESC, x.module_id)
-        FROM #ctl_mod AS x;
-
-        SELECT
-            @script =
-                N'BEGIN TRY BEGIN TRANSACTION; SELECT ' + @columns + N' INTO ' + QUOTENAME(@schema) + N'.' + QUOTENAME(@new) + N' FROM ' + QUOTENAME(@schema) + N'.' + QUOTENAME(@table) + N'; '
-                + ISNULL(@identity, N'') + ISNULL(@drops, N'') + N' DROP TABLE ' + QUOTENAME(@schema) + N'.' + QUOTENAME(@table) + N'; '
-                + N'EXECUTE sys.sp_rename @old, @newn, N''OBJECT''; '
-                + ISNULL(@constraints, N'') + N' COMMIT TRANSACTION; END TRY BEGIN CATCH IF @@TRANCOUNT > 0 BEGIN ROLLBACK TRANSACTION; END; THROW; END CATCH;';
-
-        /*
-        A module with no readable definition (WITH ENCRYPTION) could not be made again: the transaction stops at once and the table is left as it is.
-        */
-        IF EXISTS
-        (
-            SELECT
-                1/0
-            FROM #ctl_mod AS x
-            WHERE x.definition IS NULL
-        )
-        BEGIN
-            SELECT
-                @script = N'THROW 50000, N''a module WITH SCHEMABINDING on the table has no readable definition (it is encrypted), so it could not be made again'', 1;';
-        END;
-
-        SELECT
-            @old = N'[' + @schema + N'].[' + @new + N']',
-            @rebuilt = 0;
-
-        BEGIN TRY
-            EXECUTE [$(control_db)].sys.sp_executesql
-                @script,
-                N'@old nvarchar(517), @newn sysname',
-                @old = @old,
-                @newn = @table;
-
-            SELECT
-                @rebuilt = 1;
-        END TRY
-        BEGIN CATCH
-            SELECT
-                @err_number = ERROR_NUMBER(),
-                @err_message = ERROR_MESSAGE();
-
-            PRINT N'fix-test twin: ' + @schema + N'.' + @table + N' has an identity column and is left as it is, with its modules: Msg ' + CONVERT(nvarchar(20), @err_number) + N', ' + LEFT(@err_message, 400);
-
-            UPDATE
-                c
-            SET
-                c.left_out = N'its table has an identity column and cannot be made again: Msg ' + CONVERT(nvarchar(20), @err_number) + N', ' + LEFT(@err_message, 150)
-            FROM #ctl_cols AS c
-            WHERE c.group_id IN
-                  (
-                      SELECT
-                          i.group_id
-                      FROM #ctl_cols AS i
-                      WHERE i.object_id = @oid
-                      AND   i.is_identity = 1
-                  )
-            AND   c.left_out IS NULL;
-        END CATCH;
-
-        /*
-        The table is made again: its schema-bound modules are made again from their definitions, the base first, each in its own try and in a nested batch
-        under the QUOTED_IDENTIFIER and ANSI_NULLS settings that it was made with.
-        */
-        IF @rebuilt = 1
-        BEGIN
-            WHILE 1 = 1
-            BEGIN
-                SELECT TOP (1)
-                    @mod_schema = x.schema_name,
-                    @mod_name = x.module_name,
-                    @mod_text = x.definition,
-                    @mod_qi = x.uses_quoted_identifier,
-                    @mod_an = x.uses_ansi_nulls
-                FROM #ctl_mod AS x
-                WHERE x.made = 0
-                ORDER BY
-                    x.depth,
-                    x.module_id;
-
-                IF ROWCOUNT_BIG() = 0
-                BEGIN
-                    BREAK;
-                END;
-
-                UPDATE
-                    x
-                SET
-                    x.made = 1
-                FROM #ctl_mod AS x
-                WHERE x.schema_name = @mod_schema
-                AND   x.module_name = @mod_name;
-
-                /*
-                SET QUOTED_IDENTIFIER is read when a batch is parsed, not when it runs, so an IF around it chooses nothing. The module is made in a nested batch
-                that sets both options first, and an option set in a nested batch is the session's again when that batch ends.
-                */
-                SELECT
-                    @mod_sql =
-                        N'SET QUOTED_IDENTIFIER ' + CASE WHEN @mod_qi = 1 THEN N'ON' ELSE N'OFF' END + N'; SET ANSI_NULLS ' + CASE WHEN @mod_an = 1 THEN N'ON' ELSE N'OFF' END
-                        + N'; EXECUTE sys.sp_executesql @t;';
-
-                BEGIN TRY
-                    EXECUTE [$(control_db)].sys.sp_executesql
-                        @mod_sql,
-                        N'@t nvarchar(max)',
-                        @t = @mod_text;
-                END TRY
-                BEGIN CATCH
-                    PRINT N'fix-test twin: ' + @mod_schema + N'.' + @mod_name + N' (WITH SCHEMABINDING on ' + @schema + N'.' + @table + N') could not be made again: Msg ' + CONVERT(nvarchar(20), ERROR_NUMBER()) + N', ' + LEFT(ERROR_MESSAGE(), 400);
-                END CATCH;
-            END;
-        END;
-    END;
 END;
 GO
 
 /*
 The change itself, one group at a time. #ctl_w holds the distinct values of the members of the group (an integer, or the day number from the smallest day of
 the group), each with its current value, which is its own value first. The statement that permutes it joins #ctl_keys on the group, and is repeated for the rows
-whose current value is above the range until none is (the cycle walking). Then each member column is updated once with a join to #ctl_w on its old value.
+whose current value is above the range until none is (the cycle walking). Then the members of the group are changed in one transaction, in a TRY and a CATCH:
+- A member column that is an identity column is changed first, and its table is kept: no rebuild and no DROP TABLE. The table keeps its IDENTITY property, every
+  index, default, statistic, permission, extended property and trigger, and its schema-bound views and functions with their indexes (the twin holds the indexes
+  of the copy as of the last install or retake, for every table). An identity column cannot be updated, so the rows of its table go to a work table in the twin
+  (SELECT ... INTO, with every column that an INSERT can set: not a computed column and not a rowversion column) with the identity column mapped through #ctl_w
+  (a value with no row there stays as it is, as the UPDATE below leaves it), the rows of the table are deleted, they are inserted again WITH (TABLOCK) under
+  SET IDENTITY_INSERT ON with an explicit column list, and the work table is dropped. The work table has a name with a new GUID in it, which no object of the copy has.
+- The other members are updated once each with a join to #ctl_w on the old value.
+The DELETE fires no trigger and no cascade: the batch before this one disabled every enabled DML trigger of the user tables and dropped every declared foreign
+key, so no trigger and no foreign key action stands in the way, and the database DDL trigger is disabled for the CREATE and the DROP of the work table.
+Each statement of the change runs under the settings that an indexed view needs for a change of the table that it reads (QUOTED_IDENTIFIER, ANSI_NULLS,
+ANSI_PADDING, ANSI_WARNINGS, CONCAT_NULL_YIELDS_NULL and ARITHABORT on, NUMERIC_ROUNDABORT off), set at the head of its own batch, so the session is as it was after it.
+An error in a group rolls the whole group back, sets IDENTITY_INSERT off when it was on, prints a line that names the columns of the group with the error number
+and its text, marks them left out, and goes on with the next group.
 */
 DECLARE
     @build bit = (SELECT s.build FROM #ctl_state AS s),
@@ -2779,7 +2421,16 @@ DECLARE
     @members nvarchar(max),
     @from nvarchar(max),
     @sql nvarchar(max),
-    @colid integer;
+    @colid integer,
+    @set nvarchar(400) = N'SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET CONCAT_NULL_YIELDS_NULL ON; SET ARITHABORT ON; SET NUMERIC_ROUNDABORT OFF; ',
+    @work sysname,
+    @target nvarchar(517),
+    @columns nvarchar(max),
+    @mapped nvarchar(max),
+    @identity_on nvarchar(517),
+    @names nvarchar(max),
+    @err_number integer,
+    @err_message nvarchar(2048);
 
 IF @build = 1
 BEGIN
@@ -2861,42 +2512,196 @@ BEGIN
             @g = @g,
             @span = @span;
 
-        SET @colid = 0;
+        SELECT
+            @identity_on = NULL;
 
-        WHILE 1 = 1
-        BEGIN
-            SELECT TOP (1)
-                @colid = c.col_id,
-                @sql =
-                    N'UPDATE t SET t.' + QUOTENAME(c.column_name) + N' = '
-                    + CASE
-                          WHEN c.kind = 'I'
-                          THEN N'CONVERT(' + c.type_name + N', w.cur_value)'
-                          ELSE N'DATEADD(DAY, CONVERT(integer, w.cur_value - w.old_value), t.' + QUOTENAME(c.column_name) + N')'
-                      END
-                    + N' FROM ' + QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name) + N' AS t JOIN #ctl_w AS w ON w.old_value = '
-                    + CASE
-                          WHEN c.kind = 'I'
-                          THEN N't.' + QUOTENAME(c.column_name)
-                          ELSE N'DATEDIFF(DAY, @lo, CONVERT(date, t.' + QUOTENAME(c.column_name) + N'))'
-                      END
-                    + N';'
-            FROM #ctl_cols AS c
-            WHERE c.group_id = @g
-            AND   c.col_id > @colid
-            ORDER BY
-                c.col_id;
+        BEGIN TRY
+            BEGIN TRANSACTION;
 
-            IF ROWCOUNT_BIG() = 0
+            /*
+            The identity columns of the group first, one table at a time.
+            */
+            SET @colid = 0;
+
+            WHILE 1 = 1
             BEGIN
-                BREAK;
+                SELECT TOP (1)
+                    @colid = c.col_id,
+                    @target = QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name),
+                    @columns = x.columns_list,
+                    @mapped = x.mapped_list
+                FROM #ctl_cols AS c
+                CROSS APPLY
+                (
+                    SELECT
+                        columns_list =
+                            STRING_AGG(CONVERT(nvarchar(max), QUOTENAME(k.name)), N', ') WITHIN GROUP (ORDER BY k.column_id),
+                        mapped_list =
+                            STRING_AGG
+                            (
+                                CONVERT
+                                (
+                                    nvarchar(max),
+                                    CASE
+                                        WHEN k.column_id = c.column_id
+                                        THEN N'CASE WHEN w.old_value IS NULL THEN t.' + QUOTENAME(k.name) + N' ELSE CONVERT(' + c.type_name + N', w.cur_value) END AS ' + QUOTENAME(k.name)
+                                        ELSE N't.' + QUOTENAME(k.name)
+                                    END
+                                ),
+                                N', '
+                            )
+                            WITHIN GROUP (ORDER BY k.column_id)
+                    FROM [$(control_db)].sys.columns AS k
+                    WHERE k.object_id = c.object_id
+                    AND   k.is_computed = 0
+                    AND   k.system_type_id <> 189
+                ) AS x
+                WHERE c.group_id = @g
+                AND   c.is_identity = 1
+                AND   c.col_id > @colid
+                ORDER BY
+                    c.col_id;
+
+                IF ROWCOUNT_BIG() = 0
+                BEGIN
+                    BREAK;
+                END;
+
+                SELECT
+                    @work = N'ctl_work_' + REPLACE(CONVERT(nvarchar(36), NEWID()), N'-', N'');
+
+                SELECT
+                    @sql =
+                        @set + N'SELECT ' + @mapped + N' INTO dbo.' + QUOTENAME(@work) + N' FROM ' + @target + N' AS t LEFT JOIN #ctl_w AS w ON w.old_value = CONVERT(bigint, t.'
+                        + QUOTENAME(c.column_name) + N');'
+                FROM #ctl_cols AS c
+                WHERE c.col_id = @colid;
+
+                EXECUTE [$(control_db)].sys.sp_executesql
+                    @sql;
+
+                SELECT
+                    @sql = @set + N'DELETE FROM ' + @target + N';';
+
+                EXECUTE [$(control_db)].sys.sp_executesql
+                    @sql;
+
+                SELECT
+                    @identity_on = @target;
+
+                SELECT
+                    @sql =
+                        @set + N'SET IDENTITY_INSERT ' + @target + N' ON; INSERT ' + @target + N' WITH (TABLOCK) (' + @columns + N') SELECT ' + @columns + N' FROM dbo.' + QUOTENAME(@work)
+                        + N'; DECLARE @inserted bigint = @@ROWCOUNT; SET IDENTITY_INSERT ' + @target + N' OFF; '
+                        + N'IF @inserted <> (SELECT COUNT_BIG(*) FROM dbo.' + QUOTENAME(@work) + N') BEGIN THROW 50000, N''the rows of the work table were not all inserted again'', 1; END;';
+
+                EXECUTE [$(control_db)].sys.sp_executesql
+                    @sql;
+
+                SELECT
+                    @identity_on = NULL;
+
+                SELECT
+                    @sql = @set + N'DROP TABLE dbo.' + QUOTENAME(@work) + N';';
+
+                EXECUTE [$(control_db)].sys.sp_executesql
+                    @sql;
             END;
 
-            EXECUTE [$(control_db)].sys.sp_executesql
-                @sql,
-                N'@lo date',
-                @lo = @lo;
-        END;
+            /*
+            The other members of the group, one column at a time.
+            */
+            SET @colid = 0;
+
+            WHILE 1 = 1
+            BEGIN
+                SELECT TOP (1)
+                    @colid = c.col_id,
+                    @sql =
+                        @set + N'UPDATE t SET t.' + QUOTENAME(c.column_name) + N' = '
+                        + CASE
+                              WHEN c.kind = 'I'
+                              THEN N'CONVERT(' + c.type_name + N', w.cur_value)'
+                              ELSE N'DATEADD(DAY, CONVERT(integer, w.cur_value - w.old_value), t.' + QUOTENAME(c.column_name) + N')'
+                          END
+                        + N' FROM ' + QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name) + N' AS t JOIN #ctl_w AS w ON w.old_value = '
+                        + CASE
+                              WHEN c.kind = 'I'
+                              THEN N't.' + QUOTENAME(c.column_name)
+                              ELSE N'DATEDIFF(DAY, @lo, CONVERT(date, t.' + QUOTENAME(c.column_name) + N'))'
+                          END
+                        + N';'
+                FROM #ctl_cols AS c
+                WHERE c.group_id = @g
+                AND   c.is_identity = 0
+                AND   c.col_id > @colid
+                ORDER BY
+                    c.col_id;
+
+                IF ROWCOUNT_BIG() = 0
+                BEGIN
+                    BREAK;
+                END;
+
+                EXECUTE [$(control_db)].sys.sp_executesql
+                    @sql,
+                    N'@lo date',
+                    @lo = @lo;
+            END;
+
+            COMMIT TRANSACTION;
+        END TRY
+        BEGIN CATCH
+            SELECT
+                @err_number = ERROR_NUMBER(),
+                @err_message = ERROR_MESSAGE();
+
+            IF @@TRANCOUNT > 0
+            BEGIN
+                ROLLBACK TRANSACTION;
+            END;
+
+            IF @identity_on IS NOT NULL
+            BEGIN
+                BEGIN TRY
+                    SELECT
+                        @sql = N'SET IDENTITY_INSERT ' + @identity_on + N' OFF;';
+
+                    EXECUTE [$(control_db)].sys.sp_executesql
+                        @sql;
+                END TRY
+                BEGIN CATCH
+                    PRINT N'fix-test twin: IDENTITY_INSERT on ' + @identity_on + N' could not be set off: Msg ' + CONVERT(nvarchar(20), ERROR_NUMBER()) + N', ' + LEFT(ERROR_MESSAGE(), 400);
+                END CATCH;
+
+                SELECT
+                    @identity_on = NULL;
+            END;
+
+            SELECT
+                @names =
+                    STRING_AGG(CONVERT(nvarchar(max), c.schema_name + N'.' + c.table_name + N'.' + c.column_name), N', ')
+            FROM #ctl_cols AS c
+            WHERE c.group_id = @g;
+
+            PRINT N'fix-test twin: the group of ' + ISNULL(LEFT(@names, 1500), N'?') + N' could not be changed and is left as it is: Msg ' + CONVERT(nvarchar(20), @err_number) + N', ' + LEFT(@err_message, 400);
+
+            UPDATE
+                c
+            SET
+                c.left_out = N'its group could not be changed: Msg ' + CONVERT(nvarchar(20), @err_number) + N', ' + LEFT(@err_message, 150)
+            FROM #ctl_cols AS c
+            WHERE c.group_id = @g
+            AND   c.left_out IS NULL;
+
+            UPDATE
+                g
+            SET
+                g.left_out = N'its group could not be changed'
+            FROM #ctl_groups AS g
+            WHERE g.group_id = @g
+            AND   g.left_out IS NULL;
+        END CATCH;
     END;
 END;
 GO
@@ -3040,8 +2845,7 @@ END;
 GO
 
 /*
-The snapshot of the twin, by the same SELECT as the snapshot of the copy (fix_test.CATALOG_SELECT), read in the twin as it is after the change and the
-rebuild of its tables: the step compares the twin with this row the way it compares the copy with its own. It replaces every row of the name of the twin
+The snapshot of the twin, by the same SELECT as the snapshot of the copy (fix_test.CATALOG_SELECT), read in the twin as it is after the change: the step compares the twin with this row the way it compares the copy with its own. It replaces every row of the name of the twin
 and is written only when the twin was made by this run. The name of the twin is the name of its snapshot, with the create_date of the twin.
 */
 USE [$(control_db)];
@@ -3325,7 +3129,7 @@ END;
 GO
 
 /*
-Back in the copy for the batches that follow, which read it. The time of the twin (backup, restore, rebuild and change) is printed, and the round keys are dropped.
+Back in the copy for the batches that follow, which read it. The time of the twin (backup, restore and change) is printed, and the round keys are dropped.
 */
 USE [$(copy_db)];
 GO
