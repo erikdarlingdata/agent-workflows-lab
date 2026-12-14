@@ -3284,6 +3284,20 @@ def problems_wrapped_394():
                    "@p7 = {guid'6F9619FF-8B86-D011-B42D-00C04FC964FF'}")
     many = wrapped_394(body, many_parameters, many_values)
     in_list = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(100 + i) for i in range(1, 13)) + ")"
+    # the texts of the rules of #392 (the routes, and the weight of a double-quoted text), as the cases of problems_variant_reads_390 have them, wrapped
+    plain_body = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > @p1 AND p.Title <> @p2;"
+    plain = wrapped_394(plain_body)
+    qi_original = "SET QUOTED_IDENTIFIER OFF; " + plain_body
+    xml_original = "SELECT STUFF((SELECT N',' + CONVERT(nvarchar(20), p.Id) FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 FOR XML PATH(N'')), 1, 1, N'') AS ids;"
+    json_proof = ("SELECT OwnerUserId = CONVERT(integer, NULLIF(LEFT(k.[key], CHARINDEX(':', k.[key]) - 1), '')), n = CONVERT(bigint, STUFF(k.[key], 1, CHARINDEX(':', k.[key]), '')) "
+                  "FROM OPENJSON((SELECT TOP (1) p.Id AS [1:10], p.Id AS [2:17] FROM dbo.Posts AS p FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)) AS k;")
+    dq_rows = "[" + ",".join(f"[{i},{i * 10}]" for i in range(1, 52)) + "]"
+    dq_count = -(-len(dq_rows) // 10) + 4  # the text, the strings '$[0]' and '$[1]', and the numbers of 1/0
+
+    def dq_proof(setting):
+        return (setting + '; SELECT OwnerUserId = j.c1, n = j.c2 FROM OPENJSON("' + dq_rows + "\") WITH (c1 integer '$[0]', c2 bigint '$[1]') AS j "
+                "WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p);")
+
     # (label, original, texts, reasons that must be there, whether they are the whole list)
     cases = [
         ("two wrapped variants of a wrapped original", original, [wrapped_394(rewrite), wrapped_394(rewrite_two)], [], True),
@@ -3312,6 +3326,18 @@ def problems_wrapped_394():
         ("a wrapped variant of an unwrapped original", UNNAMED_ORIGINAL, [wrapped_394("SELECT TOP (50) p.Id, p.Score FROM dbo.Posts AS p ORDER BY p.Score DESC, p.Id")],
          [DYNAMIC_REASON], False),
         ("a wrapped variant of an original with a trailing space", original + " ", [wrapped_394(rewrite)], [DYNAMIC_REASON], False),
+        # the rules of #392 read the body as well: the whole wrapped text holds the body as one string, so no route and no double-quoted text is seen in it
+        ("FOR JSON in the body of a variant, and none in the body of the original", plain, [wrapped_394(json_proof)], [route_390("FOR JSON")], True),
+        ("SET QUOTED_IDENTIFIER OFF in the body of a variant turns a double-quoted text into rows", plain, [wrapped_394(dq_proof("SET QUOTED_IDENTIFIER OFF"))],
+         [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")], True),
+        ("SET ANSI_DEFAULTS OFF in the body of a variant turns a double-quoted text into rows", plain, [wrapped_394(dq_proof("SET ANSI_DEFAULTS OFF"))],
+         [margin_390(dq_count, 0), route_390("ANSI_DEFAULTS")], True),
+        ("a body with FOR XML PATH, and a variant body that keeps it", wrapped_394(xml_original), [wrapped_394(xml_original.replace("FOR XML", "ORDER BY p.Id FOR XML"))], [], True),
+        ("a wrapped original with SET QUOTED_IDENTIFIER OFF lets its variant keep it, and the rows in a double-quoted text are refused by the weight",
+         wrapped_394(qi_original), [wrapped_394(dq_proof("SET QUOTED_IDENTIFIER OFF"))], [margin_390(dq_count, 0)], True),
+        ("a wrapped original with SET QUOTED_IDENTIFIER OFF weighs the double-quoted text of a variant that has no SET", wrapped_394(qi_original),
+         [wrapped_394(dq_proof("SET NOCOUNT ON"))], [margin_390(dq_count, 0)], True),
+        ("a wrapped variant with a short double-quoted alias and neither word", plain, [wrapped_394(plain_body.replace("p.Id", 'p.Id AS "alias"', 1))], [], True),
     ]
     for label, first, texts, want, exact in cases:
         reasons = reasons_of_texts_394(first, *texts)
@@ -4186,6 +4212,15 @@ DEFECTS = [
     ("V394-8 the literals of the original are counted over the whole wrapped original", "check_input",
      planted_function("check_input", "count, base = variant_literal_count(body, original_body), literal_count(original_body)",
                       "count, base = variant_literal_count(body, original_body), literal_count(original)"), "problems_wrapped_394"),
+    ("V394-9 the routes of a variant and of the original are read from the whole wrapped texts", "check_input",
+     planted_function("check_input", "for route in routes_not_in_the_original(body, original_body):",
+                      "for route in routes_not_in_the_original(sql, original):"), "problems_wrapped_394"),
+    ("V394-10 the routes of the original are read from the whole wrapped original", "check_input",
+     planted_function("check_input", "for route in routes_not_in_the_original(body, original_body):",
+                      "for route in routes_not_in_the_original(body, original):"), "problems_wrapped_394"),
+    ("V394-11 the weight of a double-quoted text reads the QUOTED_IDENTIFIER and ANSI_DEFAULTS of the whole wrapped original", "check_input",
+     planted_function("check_input", "count, base = variant_literal_count(body, original_body), literal_count(original_body)",
+                      "count, base = variant_literal_count(body, original), literal_count(original_body)"), "problems_wrapped_394"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -5519,7 +5554,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 499
+PLANT_TOTAL = 502
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",

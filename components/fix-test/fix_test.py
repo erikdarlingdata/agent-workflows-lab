@@ -738,7 +738,7 @@ def check_input(document):
             if count is not None and base is not None and count > base + LITERAL_MARGIN:
                 reasons.append(f"{where} variant_sql holds {count} literals (a long one counts one for each {LITERAL_CHARS} characters), more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out results "
                                "instead of reading them, and it is refused")
-            for route in routes_not_in_the_original(sql, original):
+            for route in routes_not_in_the_original(body, original_body):
                 reasons.append(f"{where} variant_sql holds {route}, which the original does not hold, and {route} turns names into values, so it is refused")
         for field, text in (("variant_name", name), ("variant_sql", sql), ("result_columns", columns)):
             try:
