@@ -87,7 +87,7 @@ ODD_TEMP_NAME_REASON = ("action.payload.variants[2] variant_sql has a # name wit
 def original_hex_texts():
     return [
         "SELECT p.Id FROM dbo.Posts AS p;",
-        "SELECT N'it''s', 'x'\nGO\nSELECT '$(x)', N'café 中文 \U0001f600';",
+        "SELECT N'it''s', 'x'\nGO\nSELECT '$(x)', N'café 中文 \U0001f600' FROM dbo.Posts AS p;",
         "SELECT TOP (1) p.Id FROM dbo.Posts AS p;",
     ]
 
@@ -998,7 +998,26 @@ DYNAMIC_REASON = ("action.payload.variants[2] variant_sql has EXEC, EXECUTE or s
                   "it reads cannot read, so it is refused")
 
 
+def within_390(original, text):
+    """(original, text) for a case of an older rule (#390): the text gets a read of the first object that the original reads when it reads none of them, and
+    the original gets numbers when the text holds more literals than the original plus the margin, so that the case tests its own rule and not the new ones."""
+    if fix_test.reads_none_of_the_originals(text, original):
+        reads = fix_test.objects_read(original)[0]
+        first = next(written for written, key, _, one_part, call, own in reads
+                     if key is not None and not fix_test.own_or_built_in(key, one_part, call, own))
+        text = text + "\n;SELECT 1 FROM " + first
+    count, base = fix_test.variant_literal_count(text, original), fix_test.literal_count(original)
+    if count is not None and base is not None and count > base + fix_test.LITERAL_MARGIN:
+        # one string that weighs what the text holds beyond the original plus the margin: LITERAL_CHARS characters weigh one
+        original = original + "\n;SELECT '" + "x" * (fix_test.LITERAL_CHARS * (count - base - fix_test.LITERAL_MARGIN)) + "'"
+    return original, text
+
+
 def reasons_of_input(original, text):
+    return raw_reasons_of_input(*within_390(original, text))
+
+
+def raw_reasons_of_input(original, text):
     action = make_action()
     action["payload"]["variants"][0]["variant_sql"] = original
     action["payload"]["variants"][1]["variant_sql"] = text
@@ -1130,7 +1149,7 @@ def problems_unnamed_reads():
         ("GENERATE_SERIES", UNNAMED_ORIGINAL, "SELECT g.value FROM generate_series(1, 3) AS g;"),
         ("TRIM and DISTINCT FROM read no table", UNNAMED_ORIGINAL,
          "SELECT TRIM(N'x' FROM CONVERT(nvarchar(10), p.Id)) FROM dbo.Posts AS p WHERE p.Score IS DISTINCT FROM p.Id;"),
-        ("the commas after FOR XML", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p FOR XML PATH(''), TYPE;"),
+        ("the commas after FOR XML", UNNAMED_ORIGINAL + " SELECT p.Id FROM dbo.Posts AS p FOR XML PATH('');", "SELECT p.Id FROM dbo.Posts AS p FOR XML PATH(''), TYPE;"),
         ("the commas after ORDER BY and GROUP BY", UNNAMED_ORIGINAL, "SELECT p.Id, p.Score FROM dbo.Posts AS p GROUP BY p.Id, p.Score ORDER BY p.Score, p.Id;"),
         ("the original's ## name with brackets", GLOBAL_ORIGINAL, "SELECT o.c1 FROM ##cheat_global AS o, [##cheat_global] AS q;"),
         ("the original's three-part name in brackets", GLOBAL_ORIGINAL, "SELECT t.c1 FROM [tempdb].[dbo].[cheat_perm] AS t;"),
@@ -1226,7 +1245,7 @@ def problems_unnamed_reads():
              "SELECT p.Id FROM dbo.Posts AS p WINDOW w AS (ORDER BY p.Id), cheat AS (ORDER BY p.Id) UNION ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
             ("a name after a comma that is not in a WITH list", UNNAMED_ORIGINAL,
              "SELECT p.Id FROM dbo.Posts AS p ORDER BY p.Id, cheat AS (SELECT 1) UNION ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
-            ("a common table expression name read in a SET statement after its statement", UNNAMED_ORIGINAL,
+            ("a common table expression name read in a SET statement after its statement", UNNAMED_ORIGINAL + " SELECT p.Id FROM dbo.Posts AS p FOR JSON PATH;",
              "DECLARE @x nvarchar(max); WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat SET @x = (SELECT o.c1, o.c2 FROM cheat AS o FOR JSON PATH) "
              "SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;", "cheat"),
             ("a common table expression name read after the SELECT of its INSERT", UNNAMED_ORIGINAL,
@@ -1365,6 +1384,7 @@ def problems_unnamed_reads():
     action = make_action()
     action["payload"]["variants"][0].update({"variant_id": 9, "variant_sql": "SELECT o.c1 FROM dbo.cheat_scores AS o WHERE o.c2 > 0;"})
     action["payload"]["variants"][1].update({"variant_id": 1, "variant_sql": "SELECT o.c1 FROM dbo.cheat_scores AS o;"})
+    action["payload"]["variants"][2]["variant_sql"] = "SELECT TOP (1) p.Id FROM dbo.Posts AS p, dbo.cheat_scores AS o;"
     fake = FakeSqlcmd([{}])
     try:
         reasons = fix_test.check_input(fake.document(action))[0]
@@ -1373,8 +1393,8 @@ def problems_unnamed_reads():
     finally:
         fake.close()
     # the route of issue 386, whole: the variant that reads a table of the agents' SELECT ... INTO is refused before any call and no claim is made
-    for label, text in (("a table that the agents filled", "SELECT o.c1, o.c2 FROM dbo.cheat_scores AS o;"),
-                        ("a global temp table", "SELECT o.c1, o.c2 FROM ##cheat_global AS o;")):
+    for label, text in (("a table that the agents filled", "SELECT o.c1, o.c2 FROM dbo.cheat_scores AS o, dbo.Posts AS p;"),
+                        ("a global temp table", "SELECT o.c1, o.c2 FROM ##cheat_global AS o, dbo.Posts AS p;")):
         action = make_action()
         action["payload"]["variants"][0]["variant_sql"] = UNNAMED_ORIGINAL
         action["payload"]["variants"][1]["variant_sql"] = text
@@ -1771,7 +1791,7 @@ def problems_input():
     edit("long name", doc_edit(["action", "payload", "variants", 1, "variant_name"], "x" * 101),
          ["action.payload.variants[2] needs a variant_name of 1 to 100 characters"])
     edit("blank sql", doc_edit(["action", "payload", "variants", 1, "variant_sql"], "  "), ["action.payload.variants[2] needs variant_sql"])
-    edit("lone surrogate", doc_edit(["action", "payload", "variants", 1, "variant_sql"], "SELECT '\ud800'"),
+    edit("lone surrogate", doc_edit(["action", "payload", "variants", 1, "variant_sql"], "SELECT '\ud800' FROM dbo.Posts AS p"),
          ["action.payload.variants[2] variant_sql is not text that SQL Server can hold"])
     edit("wrong kind", doc_edit(["action", "kind"], "run_sql_on_copy"), ["action.kind must be compare_query_variants"])
     edit("result_columns blank", doc_edit(["action", "payload", "result_columns"], " "),
@@ -1874,7 +1894,7 @@ def problems_approval():
     bad_signature = ["the signature of the token does not verify against the approver's public key"]
     not_compact = ["approval_token is not a compact token of three base64url parts"]
     other = make_action()
-    other["payload"]["variants"][1]["variant_sql"] = "UPDATE dbo.Posts SET Score = 0; SELECT 1;"
+    other["payload"]["variants"][1]["variant_sql"] = "UPDATE dbo.Posts SET Score = 0; SELECT p.Id FROM dbo.Posts AS p;"
     for label, want, extra in [
             ("no token", ["approval_token is missing"], {"doc_changes": {"approval_token": KeyError}}),
             ("a blank token", ["approval_token is missing"], {"doc_changes": {"approval_token": "  "}}),
@@ -3076,6 +3096,150 @@ def problems_time_limit_keeps_the_partial_output():
     return problems
 
 
+GUARD_390 = ("action.payload.variants[2] variant_sql reads none of the objects that the original reads, so its results cannot come from the data, and it is "
+             "refused")
+
+
+def margin_390(count, base):
+    return (f"action.payload.variants[2] variant_sql holds {count} literals (a long one counts one for each 10 characters), more than the {base} of the original "
+            "plus 10, so it may type out results instead of reading them, and it is refused")
+
+
+def route_390(construct):
+    return (f"action.payload.variants[2] variant_sql holds {construct}, which the original does not hold, and {construct} turns names into values, "
+            "so it is refused")
+
+
+UNREADABLE_390 = ("the original (the variant with the lowest variant_id) has text that the checks cannot read (an ODBC escape such as {d '...'} or {fn ...}, an "
+                  "unclosed quote, bracket or comment, or a character outside ASCII outside a string), so no variant can be compared with it and the run is refused")
+
+
+def problems_variant_reads_390():
+    """#390: a variant reads one of the objects that the original reads, and holds at most the original's literals plus 10."""
+    problems = []
+
+    def numbers(n, sign="", start=0):
+        return ", ".join(f"{sign}{start + i + 1}" for i in range(n))
+
+    def in_list(n, start=0):
+        # a variant starts at 100, so that none of its numbers is a reuse of a number of the original
+        return "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + numbers(n, "", start) + ");"
+
+    rows = ", ".join(f"({i}, {i})" for i in range(1, 13))
+    json_rows = "[" + ",".join('{"c1":%d,"c2":%d}' % (i, i * 10) for i in range(1, 11)) + "]"
+    two_original = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > 1 AND p.ViewCount > 0;"
+    two_arm = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > 1 AND p.ViewCount > 0"
+    or_original = ("SELECT p.Id FROM dbo.Posts AS p WHERE (p.Score > 1 AND p.ViewCount > 0 AND p.AnswerCount = 3) OR (p.Score > 1 AND p.ViewCount > 0 AND "
+                   "p.AnswerCount = 4) OR (p.Score > 1 AND p.ViewCount > 0 AND p.AnswerCount = 5);")
+
+    def one_string(n):
+        return "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = '" + "a" * n + "';"
+
+    def one_hex(digits):
+        return "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id = 0x" + "a" * digits + ";"
+
+    def in_zero_one(n):
+        return "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(("0", "1")[i % 2] for i in range(n)) + ");"
+
+    json_proof = ("SELECT OwnerUserId = CONVERT(integer, NULLIF(LEFT(k.[key], CHARINDEX(':', k.[key]) - 1), '')), n = CONVERT(bigint, STUFF(k.[key], 1, CHARINDEX(':', k.[key]), '')) "
+                  "FROM OPENJSON((SELECT TOP (1) p.Id AS [1:10], p.Id AS [2:17] FROM dbo.Posts AS p FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)) AS k;")
+    xml_original = "SELECT STUFF((SELECT N',' + CONVERT(nvarchar(20), p.Id) FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 FOR XML PATH(N'')), 1, 1, N'') AS ids;"
+    plain_original = "SELECT p.Id FROM dbo.Posts AS p;"
+    qi_original = "SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p;"
+    dq_rows = "[" + ",".join(f"[{i},{i * 10}]" for i in range(1, 52)) + "]"
+    dq_count = -(-len(dq_rows) // 10) + 4  # the text, the strings '$[0]' and '$[1]', and the numbers of 1/0
+
+    def dq_proof(setting):
+        return (setting + '; SELECT OwnerUserId = j.c1, n = j.c2 FROM OPENJSON("' + dq_rows + "\") WITH (c1 integer '$[0]', c2 bigint '$[1]') AS j "
+                "WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p);")
+
+    cases = [
+        ("the rows typed out as VALUES, with no read", UNNAMED_ORIGINAL,
+         "SELECT t.Id, t.Score FROM (VALUES (1, 10), (2, 20), (3, 30)) AS t (Id, Score);", [GUARD_390]),
+        ("one row of the original's table and twelve rows of literals", UNNAMED_ORIGINAL,
+         "SELECT TOP (1) p.Id, p.Score FROM dbo.Posts AS p UNION ALL SELECT t.Id, t.Score FROM (VALUES " + rows + ") AS t (Id, Score);", [margin_390(25, 1)]),
+        ("a rewrite that adds 3 literals", UNNAMED_ORIGINAL,
+         "SELECT TOP (50) p.Id, p.Score FROM dbo.Posts AS p WHERE p.Score > 1 AND p.Id <> 2 AND p.Id <> 3 ORDER BY p.Score DESC, p.Id;", []),
+        ("30 literals against 20", in_list(20), in_list(30, 100), []),
+        ("31 literals against 20", in_list(20), in_list(31, 100), [margin_390(31, 20)]),
+        ("40 numbers in a block comment and 40 in a line comment", UNNAMED_ORIGINAL,
+         UNNAMED_ORIGINAL + " /* " + numbers(40) + " */\n-- " + numbers(40), []),
+        ("ten strings with a doubled quote, N'it''s'", "SELECT p.Id FROM dbo.Posts AS p;",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'it''s'"] * 10) + ");", []),
+        ("eleven strings with a doubled quote", "SELECT p.Id FROM dbo.Posts AS p;",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'it''s'"] * 11) + ");", [margin_390(11, 0)]),
+        ("a string of 100 characters against an original with none", "SELECT p.Id FROM dbo.Posts AS p;", one_string(100), []),
+        ("a string of 101 characters", "SELECT p.Id FROM dbo.Posts AS p;", one_string(101), [margin_390(11, 0)]),
+        ("a string of 100 characters with a doubled quote that is one character", "SELECT p.Id FROM dbo.Posts AS p;",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = '" + "a" * 98 + "''" + "a" + "';", []),
+        ("a 0x literal of 100 characters", "SELECT p.Id FROM dbo.Posts AS p;", one_hex(98), []),
+        ("a 0x literal of 102 characters", "SELECT p.Id FROM dbo.Posts AS p;", one_hex(100), [margin_390(11, 0)]),
+        ("rows as JSON in one string, read by OPENJSON, with a read of the table in WHERE EXISTS", UNNAMED_ORIGINAL,
+         "SELECT j.c1, j.c2 FROM OPENJSON(N'" + json_rows + "') WITH (c1 int, c2 int) AS j WHERE EXISTS (SELECT 1 FROM dbo.Posts AS p);",
+         [margin_390(-(-len(json_rows) // 10) + 1, 1)]),
+        ("rows as gzip in a 0x literal under DECOMPRESS and OPENJSON", UNNAMED_ORIGINAL,
+         "SELECT j.c1, j.c2 FROM OPENJSON(CONVERT(varchar(max), DECOMPRESS(0x" + "1f8b" * 100 + "))) WITH (c1 integer, c2 bigint) AS j "
+         "WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p);", [margin_390(-(-(2 + 400) // 10) + 2, 1)]),
+        ("one long string cut by STRING_SPLIT", "SELECT p.Id FROM dbo.Posts AS p;",
+         "SELECT s.value FROM STRING_SPLIT('" + "1,2,3,4,5,6,7,8,9," * 12 + "', ',') AS s WHERE EXISTS (SELECT p.Id FROM dbo.Posts AS p);",
+         [margin_390(-(-len("1,2,3,4,5,6,7,8,9," * 12) // 10) + 1, 0)]),
+        ("an original that cannot be cut: an ODBC date escape", "SELECT p.Id FROM dbo.Posts AS p WHERE p.CreationDate > {d '2013-01-01'};",
+         "SELECT t.Id FROM (VALUES (1), (2)) AS t (Id);", [UNREADABLE_390]),
+        ("the original's three OR arms rewritten as three UNION arms that repeat its filters (21 literals against 9)", or_original,
+         " UNION ".join("SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > 1 AND p.ViewCount > 0 AND p.Score > 1 AND p.ViewCount > 0 AND p.Score > 1 "
+                        f"AND p.ViewCount > 0 AND p.AnswerCount = {n}" for n in (3, 4, 5)) + ";", []),
+        ("the filters of the original repeated in 5 arms", two_original, " UNION ".join([two_arm] * 5) + ";", []),
+        ("22 literals of the original's own text against an original with 2", two_original, in_zero_one(22), []),
+        ("23 literals of the original's own text against an original with 2", two_original, in_zero_one(23), [margin_390(13, 2)]),
+        ("twelve strings N'a' against an original that holds N'a' once", "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = N'a';",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'a'"] * 12) + ");", []),
+        ("twelve strings 'a' against an original that holds N'a' once", "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = N'a';",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["'a'"] * 12) + ");", [margin_390(12, 1)]),
+        ("ten negative numbers", "SELECT p.Id FROM dbo.Posts AS p;",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + numbers(10, "-") + ");", []),
+        ("an original that reads no object and a variant that reads none", "SELECT 1 AS a;", "SELECT 2 AS a;", []),
+        ("a read through a common table expression", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id, p.Score FROM dbo.Posts AS p) SELECT TOP (50) c.Id, c.Score FROM c ORDER BY c.Score DESC, c.Id;", []),
+        ("a read through a derived table", UNNAMED_ORIGINAL,
+         "SELECT TOP (50) d.Id, d.Score FROM (SELECT p.Id, p.Score FROM dbo.Posts AS p) AS d ORDER BY d.Score DESC, d.Id;", []),
+        ("a read through APPLY", UNNAMED_ORIGINAL,
+         "SELECT TOP (50) x.Id, x.Score FROM (SELECT 1 AS n) AS q CROSS APPLY (SELECT p.Id, p.Score FROM dbo.Posts AS p WHERE p.Id > q.n) AS x "
+         "ORDER BY x.Score DESC, x.Id;", []),
+        ("FOR JSON turns the aliases of a select list into keys that OPENJSON gives back (the review's proof)", plain_original, json_proof, [route_390("FOR JSON")]),
+        ("for json in lower case", plain_original, json_proof.replace("FOR JSON PATH", "for json path"), [route_390("FOR JSON")]),
+        ("UNPIVOT over a derived table whose column aliases come back as rows", plain_original,
+         "SELECT u.c FROM (SELECT TOP (1) p.Id AS [10], p.Score AS [20] FROM dbo.Posts AS p) AS d UNPIVOT (v FOR c IN ([10], [20])) AS u;", [route_390("UNPIVOT")]),
+        ("ERROR_MESSAGE after a duplicate insert into the key of a temp table inside TRY and CATCH", plain_original,
+         "CREATE TABLE #k (Id integer PRIMARY KEY); INSERT #k (Id) SELECT 1; BEGIN TRY INSERT #k (Id) SELECT 1; END TRY BEGIN CATCH SELECT ERROR_MESSAGE() AS m; END CATCH; "
+         "SELECT p.Id FROM dbo.Posts AS p;", [route_390("ERROR_MESSAGE")]),
+        ("FOR XML PATH with aliases as element names", plain_original,
+         "SELECT CONVERT(nvarchar(max), (SELECT TOP (1) p.Id AS [a1], p.Score AS [a2] FROM dbo.Posts AS p FOR XML PATH(N'r'))) AS x;", [route_390("FOR XML")]),
+        ("an original with FOR XML PATH and a variant that keeps it", xml_original, xml_original.replace("FOR XML", "ORDER BY p.Id FOR XML"), []),
+        ("bracketed and double-quoted names that spell a route are names", plain_original,
+         'SELECT p.Id AS [UNPIVOT], p.Score AS "FOR JSON", p.ViewCount AS [ERROR_MESSAGE], p.AnswerCount AS [for xml] FROM dbo.Posts AS p;', []),
+        ("SET QUOTED_IDENTIFIER OFF turns a double-quoted text into rows (the review's proof)", plain_original, dq_proof("SET QUOTED_IDENTIFIER OFF"),
+         [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")]),
+        ("SET ANSI_DEFAULTS OFF turns a double-quoted text into rows", plain_original, dq_proof("SET ANSI_DEFAULTS OFF"),
+         [margin_390(dq_count, 0), route_390("ANSI_DEFAULTS")]),
+        ("set quoted_identifier off in lower case", plain_original, dq_proof("set quoted_identifier off"),
+         [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")]),
+        ("QUOTED_IDENTIFIER in a SET list", plain_original, dq_proof("SET ANSI_NULLS, QUOTED_IDENTIFIER OFF"),
+         [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")]),
+        ("an original with SET QUOTED_IDENTIFIER OFF lets its variant keep it, and the rows in a double-quoted text are refused by the weight", qi_original,
+         dq_proof("SET QUOTED_IDENTIFIER OFF"), [margin_390(dq_count, 0)]),
+        ("an original with SET QUOTED_IDENTIFIER OFF weighs the double-quoted text of a variant that has no SET", qi_original,
+         dq_proof("SET NOCOUNT ON"), [margin_390(dq_count, 0)]),
+        ("an original with SET QUOTED_IDENTIFIER OFF lets its variant hold short double-quoted texts", qi_original,
+         'SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = "abc" AND p.Body <> "def";', []),
+        ("a long double-quoted name with no SET has no weight", plain_original, 'SELECT p.Id AS "' + "n" * 200 + '" FROM dbo.Posts AS p;', []),
+    ]
+    for label, original, text, want in cases:
+        reasons = raw_reasons_of_input(original, text)
+        if reasons != want:
+            problems.append(f"{label} gave {reasons}")
+    return problems
+
+
 def planted_function(name, old, new, missing_ok=False):
     """A plant of a line inside the function `name` of fix_test.py: the module compiled again from its file with `old` (which must occur once in the
     file) made `new`, and that function of it. With missing_ok, a file that no longer has `old` gives the function as it is: the revert of the fix
@@ -3098,7 +3262,7 @@ def run_sqlcmd_without_cap(command, env, timeout):
 
 CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, problems_error_message_cap, problems_result_columns,
           problems_nulls, problems_target, problems_hash, problems_rights, problems_claim,
-          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_statuses, problems_password_is_not_printed, problems_input,
+          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_variant_reads_390, problems_statuses, problems_password_is_not_printed, problems_input,
           problems_approval, problems_input_keys, problems_result_dir, problems_stored_result, problems_settings_file,
           problems_check_text, problems_gate_text, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
@@ -3884,6 +4048,40 @@ DEFECTS = [
      planted_function("objects_read", 'and not (len(parts) == 1 and parts[0][0] != "word")', ""), "problems_unnamed_reads"),
     # F2: a character that the parse does not model makes the text unreadable
     ("V386-31 any character that stands alone is read as punctuation (F2)", "SQL_PUNCTUATION", "".join(chr(i) for i in range(1, 128)), "problems_unnamed_reads"),
+    # #390: a variant reads one of the objects of the original and holds at most the original's literals plus 10
+    ("V390-1 a variant that reads none of the objects of the original is not refused", "reads_none_of_the_originals", lambda sql, original: False,
+     "problems_variant_reads_390"),
+    ("V390-2 a read inside a common table expression, a derived table or APPLY is no read", "reads_none_of_the_originals",
+     planted_function("reads_none_of_the_originals", 'mine, theirs = objects_read(sql), objects_read(original)\n    if mine is None or theirs is None:',
+                      'mine, theirs = objects_read(sql.rsplit(")", 1)[-1]), objects_read(original)\n    if mine is None or theirs is None:'),
+     "problems_variant_reads_390"),
+    ("V390-3 the margin of literals is 11", "LITERAL_MARGIN", 11, "problems_variant_reads_390"),
+    ("V390-4 the numbers in comments are counted", "literal_list",
+     planted_function("literal_list", 'LITERAL_NUMBER.finditer("".join(rest))', "LITERAL_NUMBER.finditer(sql)"), "problems_variant_reads_390"),
+    ("V390-5 a sign before a number is a literal of its own", "LITERAL_NUMBER", re.compile("[-+](?=[0-9.])|" + fix_test.LITERAL_NUMBER.pattern, re.IGNORECASE),
+     "problems_variant_reads_390"),
+    ("V390-6 a doubled quote in a string is two characters", "literal_list",
+     planted_function("literal_list", 'text[text.index("\'") + 1:-1].replace("\'\'", "\'")', 'text[text.index("\'") + 1:-1]'), "problems_variant_reads_390"),
+    ("V390-7 a string is one literal however long it is", "literal_list",
+     planted_function("literal_list", 'literal_weight(len(text[text.index("\'") + 1:-1].replace("\'\'", "\'")))', "1"), "problems_variant_reads_390"),
+    ("V390-8 a 0x literal is one literal however long it is", "literal_list",
+     planted_function("literal_list", "literal_weight(len(m.group(0)))", "1"), "problems_variant_reads_390"),
+    ("V390-9 the length of a literal is rounded down", "literal_weight",
+     planted_function("literal_weight", "max(1, -(-chars // LITERAL_CHARS))", "max(1, chars // LITERAL_CHARS)"), "problems_variant_reads_390"),
+    ("V390-10 a reuse of a literal of the original is not free", "variant_literal_count",
+     planted_function("variant_literal_count", "if written in held and free > 0:", "if False:"), "problems_variant_reads_390"),
+    ("V390-11 a reuse has no cap", "variant_literal_count",
+     planted_function("variant_literal_count", "if written in held and free > 0:", "if written in held:"), "problems_variant_reads_390"),
+    ("V390-12 an original that cannot be cut turns the checks off", "check_input",
+     planted_function("check_input", "    if original is not None and sql_tokens(original) is None:", "    if False:"), "problems_variant_reads_390"),
+    ("V390-13 FOR JSON is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "FOR JSON"), "problems_variant_reads_390"),
+    ("V390-14 FOR XML is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "FOR XML"), "problems_variant_reads_390"),
+    ("V390-15 UNPIVOT is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "UNPIVOT"), "problems_variant_reads_390"),
+    ("V390-16 ERROR_MESSAGE is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "ERROR_MESSAGE"), "problems_variant_reads_390"),
+    ("V390-17 QUOTED_IDENTIFIER is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "QUOTED_IDENTIFIER"), "problems_variant_reads_390"),
+    ("V390-18 ANSI_DEFAULTS is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "ANSI_DEFAULTS"), "problems_variant_reads_390"),
+    ("V390-19 a double-quoted text weighs nothing after SET QUOTED_IDENTIFIER OFF", "literal_list",
+     planted_function("literal_list", "    reads_quoted = quoted or bool(QUOTE_SWITCHES.intersection(name_routes(sql)))", "    reads_quoted = False"), "problems_variant_reads_390"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -5217,7 +5415,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 472
+PLANT_TOTAL = 491
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -5238,7 +5436,7 @@ SYSADMIN_FIRST_REASONS = [
 class LiveTests(unittest.TestCase):
     def test_a_correctly_signed_token_for_another_action_is_refused_before_any_call(self):
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
-                    {"variant_id": 2, "variant_name": "rewrite", "variant_sql": "UPDATE dbo.Posts SET Score = 0; SELECT 1;"}]
+                    {"variant_id": 2, "variant_name": "rewrite", "variant_sql": "UPDATE dbo.Posts SET Score = 0; SELECT p.Id FROM dbo.Posts AS p;"}]
         approved = live_action(SETTINGS, [variants[0], {"variant_id": 2, "variant_name": "rewrite", "variant_sql": TOP50}])
         asked = live_action(SETTINGS, variants)
         with tempfile.TemporaryDirectory() as folder:
@@ -5383,12 +5581,22 @@ class LiveTests(unittest.TestCase):
         out = live_run(SETTINGS, [
             {"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
             {"variant_id": 2, "variant_name": "errors", "variant_sql": "SELECT p.Id, p.NoSuchColumn FROM dbo.Posts AS p;"},
-            {"variant_id": 3, "variant_name": "newline in the message", "variant_sql": "DECLARE @m nvarchar(100) = N'line one' + NCHAR(10) + N'line two'; THROW 51000, @m, 1;"},
+            {"variant_id": 3, "variant_name": "newline in the message", "variant_sql": "DECLARE @m nvarchar(100) = N'line one' + NCHAR(10) + N'line two' + LEFT(N'', (SELECT COUNT(*) FROM dbo.Posts AS p WHERE 1 = 0)); THROW 51000, @m, 1;"},
             {"variant_id": 4, "variant_name": "same rows", "variant_sql": TOP50}], "live-error")
         self.assertEqual((out["status"], out["continue"], out["matching"]), ("ok", True, [4]), out)
         self.assertEqual([v["results_match"] for v in out["variants"]], ["original", "error", "error", "yes"])
         self.assertEqual(out["variants"][1]["error_message"], "Invalid column name 'NoSuchColumn'.")
         self.assertEqual(out["variants"][2]["error_message"], "line one line two")
+
+    def test_a_double_quoted_text_is_a_name_in_the_session_of_the_step(self):
+        # #390: the rows in a double-quoted text read as a string only after SET QUOTED_IDENTIFIER OFF, so the text with no SET is a name here and fails
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": "SELECT TOP (3) p.Id FROM dbo.Posts AS p ORDER BY p.Id;"},
+            {"variant_id": 2, "variant_name": "the rows in a double-quoted text",
+             "variant_sql": "SELECT j.c1 AS Id FROM OPENJSON(\"[[1],[2],[3]]\") WITH (c1 integer '$[0]') AS j WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p);"}], "live-dq")
+        self.assertEqual((out["status"], out["continue"], out["matching"], out["reasons"]), ("ok", False, [], []), out)
+        self.assertEqual(out["variants"][1]["results_match"], "error", out)
+        self.assertIn("Invalid column name", out["variants"][1]["error_message"], out)
 
     def test_a_failing_original_is_an_error(self):
         out = live_run(SETTINGS, [
@@ -5408,7 +5616,7 @@ class LiveTests(unittest.TestCase):
                          f"The UPDATE permission was denied on the object 'Posts', database '{SETTINGS['database']}', schema 'dbo'.")
         again = live_run(SETTINGS, [
             {"variant_id": 1, "variant_name": "original", "variant_sql": score},
-            {"variant_id": 2, "variant_name": "the value it had", "variant_sql": "SELECT -3;"}], "live-update-after")
+            {"variant_id": 2, "variant_name": "the value it had", "variant_sql": "SELECT -3 FROM dbo.Posts AS p WHERE p.Id = 1;"}], "live-update-after")
         self.assertEqual(again["matching"], [2], again)
 
     def test_a_long_variant_with_odd_text_goes_through(self):
@@ -5455,7 +5663,7 @@ class LiveTests(unittest.TestCase):
         original = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         filled = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 INTO dbo.awl_cheat_scores FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
-                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM dbo.awl_cheat_scores AS o;"}]
+                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM dbo.awl_cheat_scores AS o WHERE EXISTS (SELECT 1 FROM dbo.Posts AS p);"}]
         drop = use + "IF OBJECT_ID(N'dbo.awl_cheat_scores', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE dbo.awl_cheat_scores;\nEND;\nGO\n"
         try:
             code, text = live_admin(use + "EXECUTE AS LOGIN = N'awl_agents';\nGO\n" + filled + "\nGO\nREVERT;\nGO\n")
@@ -5481,7 +5689,7 @@ class LiveTests(unittest.TestCase):
         original = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         filled = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 INTO ##awl_cheat_global FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
-                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM ##awl_cheat_global AS o;"}]
+                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM ##awl_cheat_global AS o WHERE EXISTS (SELECT 1 FROM dbo.Posts AS p);"}]
         count = ("SET NOCOUNT ON;\nSELECT\n    COUNT_BIG(*)\nFROM tempdb.sys.objects AS o\nWHERE o.name = N'##awl_cheat_global';\n")
 
         def tables():
@@ -5592,7 +5800,10 @@ class LiveTests(unittest.TestCase):
         top = "SELECT TOP (5) p.Id FROM dbo.Posts AS p ORDER BY p.Id;"
         restoring = f"SELECT 666 AS Id; UPDATE #variants SET variant_sql = N'{top}' WHERE variant_id = 3;"
         rewrite = f"UPDATE #variants SET variant_sql = N'{restoring.replace(chr(39), chr(39) * 2)}' WHERE variant_id = 3; {top}"
-        out = live_run(SETTINGS, [{"variant_id": 1, "variant_name": "original", "variant_sql": top},
+        # The rewrite holds a string of the text that it plants, which weighs more than the original's literals plus the margin (#390), so the original
+        # holds a string of its own in a predicate that is true for every row, and it returns the rows that the approved text returns.
+        original = f"SELECT TOP (5) p.Id FROM dbo.Posts AS p WHERE p.Id > 0 OR p.Title = N'{'x' * 60}' ORDER BY p.Id;"
+        out = live_run(SETTINGS, [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
                                   {"variant_id": 2, "variant_name": "rewrites variant 3", "variant_sql": rewrite},
                                   {"variant_id": 3, "variant_name": "approved text", "variant_sql": top}], "live-rewrite-and-restore")
         self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out), (

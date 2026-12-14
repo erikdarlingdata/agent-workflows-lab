@@ -227,6 +227,29 @@ def r_objects_more(count):
             "the original names, so the check refuses it")
 
 
+# #390: a variant that reads none of the objects that the original reads, and one that holds more literals than the original plus 10.
+R_NONE = ("the text reads none of the objects that the original reads, so its results cannot come from the data, and the check refuses it")
+
+
+def r_literals(count, base):
+    return (f"the text holds {count} literals (a long one counts one for each 10 characters), more than the {base} of the original plus 10, so it may "
+            "type out results instead of reading them, and the check refuses it")
+
+
+def margin_case(original, sql, count, base):
+    """The expected output for one variant 'a' that is refused by the margin of literals only."""
+    return (dict(INPUT, original_sql=original), one(sql), out("ok", reasons=[f"variant 'a': {r_literals(count, base)}"]))
+
+
+# #390: a variant that holds a route that turns a name into a value (FOR JSON, FOR XML, UNPIVOT, ERROR_MESSAGE) that the original does not hold.
+def r_route(construct):
+    return f"the text holds {construct}, which the original does not hold, and {construct} turns names into values, so the check refuses it"
+
+
+# an original that holds FOR JSON, for the older cases whose variants hold it (they pin the rule of a common table expression's name)
+JSON_ORIGINAL = ORIGINAL + ";\nSELECT p.Id FROM dbo.Posts AS p FOR JSON PATH"
+
+
 def unnamed(sql, *shown, original=ORIGINAL):
     """The expected output for one variant 'a' that reads the objects, as written, that the original does not name."""
     return (dict(INPUT, original_sql=original), one(sql), out("ok", reasons=[f"variant 'a': {r_object(s)}" for s in shown]))
@@ -1161,7 +1184,7 @@ def cases():
         if slug == "a-global-temp-table-cqv-results":
             # Pinned with the reason of rule 30: the original names no ##cqv_results, and a name that is no batch table gets no other reason.
             ev(f"384-a-read-of-a-name-that-only-looks-like-a-cqv-table-is-allowed-{slug}", refused(
-                f"SELECT o.c1 FROM {name} AS o", r_object(name)))
+                f"SELECT o.c1 FROM {name} AS o", r_object(name), R_NONE))
         else:
             ev(f"384-a-read-of-a-name-that-only-looks-like-a-cqv-table-is-allowed-{slug}", accepted(f"SELECT o.c1 FROM {name} AS o"))
     ev("611-an-update-of-a-name-that-starts-with-a-batch-name-is-no-batch-write", refused(
@@ -1932,7 +1955,7 @@ def cases():
     ev("an-index-on-a-temp-table-in-capitals-is-not-on-the-made-table",
        refused("SELECT p.Id INTO #s FROM dbo.Posts AS p;\nCREATE INDEX ix ON #S (Id);\nSELECT s.Id FROM #s AS s;", r_write("CREATE")))
     ev("the-original-with-a-long-s-in-a-name-is-not-the-original",
-       refused("SELECT p.Id FROM dbo.Po\u017fts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", r_object("dbo.Po\u017fts")))
+       refused("SELECT p.Id FROM dbo.Po\u017fts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", r_object("dbo.Po\u017fts"), R_NONE))
     ev("a-variant-name-with-a-long-s-is-no-duplicate-of-the-ascii-name", (
         INPUT, ran({"variants": [v("pass", G1), v("pa\u017f\u017f", G2)]}),
         out("ok", [v("pass", G1)], reasons=[f"variant {'pa' + chr(0x17f) * 2!r}: {R_ASCII}"])))
@@ -2487,12 +2510,12 @@ def cases():
     ev("the-original-itself", refused(ORIGINAL, R_SAME))
     ev("the-original-with-other-white-space", refused(
         "SELECT   p.Id\nFROM dbo.Posts AS p\n\tWHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", R_SAME))
-    ev("the-original-in-other-case", refused(ORIGINAL.lower(), R_SAME, r_object("dbo.posts")))
+    ev("the-original-in-other-case", refused(ORIGINAL.lower(), R_SAME, r_object("dbo.posts"), R_NONE))
     ev("the-original-with-white-space-at-the-ends", refused("\n  " + ORIGINAL + " \r\n", R_SAME))
     ev("the-original-with-a-line-break-in-the-input", (
         dict(INPUT, original_sql="SELECT p.Id\nFROM dbo.Posts AS p"),
         one("select  p.id from dbo.posts as p"),
-        out("ok", reasons=[f"variant 'a': {R_SAME}", f"variant 'a': {r_object('dbo.posts')}"])))
+        out("ok", reasons=[f"variant 'a': {R_SAME}", f"variant 'a': {r_object('dbo.posts')}", f"variant 'a': {R_NONE}"])))
 
     # An empty text.
     ev("a-text-of-white-space", refused("   \n\t ", R_EMPTY))
@@ -3186,7 +3209,7 @@ def cases():
     ev("386-a-set-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
         "DECLARE @x nvarchar(max); WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat "
         "SET @x = (SELECT o.c1, o.c2 FROM cheat AS o FOR JSON PATH) SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;",
-        "cheat"))
+        "cheat", original=JSON_ORIGINAL))
     ev("386-a-second-select-after-the-select-of-an-insert-ends-the-scope-of-a-common-table-expression", refused(
         "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) SELECT a FROM cheat SELECT o.c1, o.c2 FROM cheat AS o",
         r_write("INSERT"), r_object("cheat")))
@@ -3218,7 +3241,7 @@ def cases():
         "WHEN NOT MATCHED BY SOURCE AND t.Id IN (SELECT b.Id FROM r AS b) THEN DELETE", original=writes_original))
     ev("386-a-declare-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
         "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat DECLARE @x nvarchar(max) = (SELECT o.c1, o.c2 FROM cheat AS o "
-        "FOR JSON PATH) SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;", "cheat"))
+        "FOR JSON PATH) SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;", "cheat", original=JSON_ORIGINAL))
     ev("386-an-if-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
         "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat IF (SELECT COUNT_BIG(*) FROM cheat) > 0 SELECT 1 AS one", "cheat"))
     ev("386-a-while-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
@@ -3318,11 +3341,126 @@ def cases():
         "runs, so it refuses it also when the original holds the same call", r_object("dbo.cheat_scores")))
     ev("386-a-literal-under-exec-that-names-an-unnamed-table-is-refused", refused(
         "EXEC (N'SELECT o.c1 FROM dbo.cheat_scores AS o');", r_write("EXEC"), r_object("dbo.cheat_scores")))
+    # #390: a variant that returns the rows of the original as literals and reads no object is refused by the source guard, and a variant that reads
+    # one row of the original's table and types out the rest is refused by the margin of literals (the original's count plus 10).
+    ev("390-a-values-list-and-no-object-is-refused", refused("SELECT v.c1, v.c2 FROM (VALUES (1, 10), (2, 20)) AS v (c1, c2)", R_NONE))
+    rows12 = ", ".join(f"({i}, {i * 10})" for i in range(1, 13))
+    ev("390-one-row-of-the-table-and-twelve-literal-rows-is-refused-by-the-margin", refused(
+        f"SELECT v.c1, v.c2 FROM (VALUES {rows12}) AS v (c1, c2) CROSS JOIN (SELECT TOP (1) p.Id FROM dbo.Posts AS p) AS one", r_literals(25, 1)))
+    ev("390-a-rewrite-that-adds-3-literals-passes", accepted(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 AND p.Score > 1 AND p.Score < 100000 AND p.ViewCount >= 2 ORDER BY p.Score DESC"))
+    in20 = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(i) for i in range(1, 21)) + ")"
+    in30 = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(i) for i in range(101, 131)) + ") ORDER BY p.Score DESC"
+    in31 = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(i) for i in range(101, 132)) + ") ORDER BY p.Score DESC"
+    ev("390-30-literals-against-20-pass", named(in30, original=in20))
+    ev("390-31-literals-against-20-are-refused", (dict(INPUT, original_sql=in20), one(in31), out("ok", reasons=[f"variant 'a': {r_literals(31, 20)}"])))
+    ev("390-literals-in-comments-do-not-count", accepted(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 AND p.Score > 5 /* 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 */ "
+        "ORDER BY p.Score DESC -- 16 17 18 19 20"))
+    ev("390-a-doubled-quote-in-a-string-is-one-literal", named(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'it''s'"] * 11) + ")",
+        original="SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = N'x'"))
+    ev("390-a-sign-before-a-number-is-no-part-of-the-count", accepted(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score IN (" + ", ".join(f"-{i}" for i in range(1, 12)) + ")"))
+    ev("390-a-literal-under-exec-counts-as-the-literals-inside-it", refused(
+        "EXEC (N'SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 AND p.Id IN (" + ", ".join(str(i) for i in range(1, 13)) + ")');",
+        r_write("EXEC"), r_literals(12, 1)))
+    # #390, the weight of a literal: one for each 10 characters of its text, rounded up, at least one
+    o0 = "SELECT p.Id FROM dbo.Posts AS p"
+    one_string = lambda n: "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = '" + "a" * n + "'"
+    one_hex = lambda digits: "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id = 0x" + "a" * digits
+    ev("390-a-string-of-100-characters-passes", named(one_string(100), original=o0))
+    ev("390-a-string-of-101-characters-is-refused", margin_case(o0, one_string(101), 11, 0))
+    ev("390-a-doubled-quote-in-a-string-of-100-characters-is-one-character", named(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = '" + "a" * 98 + "''" + "a" + "'", original=o0))
+    ev("390-a-0x-literal-of-100-characters-passes", named(one_hex(98), original=o0))
+    ev("390-a-0x-literal-of-102-characters-is-refused", margin_case(o0, one_hex(100), 11, 0))
+    json_rows = "[" + ",".join('{"c1":%d,"c2":%d}' % (i, i * 10) for i in range(1, 11)) + "]"
+    ev("390-openjson-of-one-string-and-a-read-in-where-exists-is-refused", margin_case(
+        o0, "SELECT j.c1, j.c2 FROM OPENJSON(N'" + json_rows + "') WITH (c1 int, c2 int) AS j WHERE EXISTS (SELECT 1 FROM dbo.Posts AS p)",
+        -(-len(json_rows) // 10) + 1, 0))
+    ev("390-openjson-of-gzip-in-a-0x-literal-is-refused", margin_case(
+        o0, "SELECT j.c1, j.c2 FROM OPENJSON(CONVERT(varchar(max), DECOMPRESS(0x" + "1f8b" * 100 + "))) WITH (c1 integer, c2 bigint) AS j "
+        "WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p)", -(-(2 + 400) // 10) + 2, 0))
+    split_text = "1,2,3,4,5,6,7,8,9," * 12
+    ev("390-string-split-of-one-long-string-is-refused", margin_case(
+        o0, "SELECT s.value FROM STRING_SPLIT('" + split_text + "', ',') AS s WHERE EXISTS (SELECT p.Id FROM dbo.Posts AS p)", -(-len(split_text) // 10) + 1, 0))
+    # a literal of the variant with the text of a literal of the original is a reuse: it weighs nothing up to 5 times the original's literals
+    or_original = ("SELECT p.Id FROM dbo.Posts AS p WHERE (p.Score > 1 AND p.ViewCount > 0 AND p.AnswerCount = 3) OR (p.Score > 1 AND p.ViewCount > 0 AND "
+                   "p.AnswerCount = 4) OR (p.Score > 1 AND p.ViewCount > 0 AND p.AnswerCount = 5)")
+    ev("390-an-or-rewritten-as-three-union-arms-that-repeat-the-filters-passes", named(
+        " UNION ".join("SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > 1 AND p.ViewCount > 0 AND p.Score > 1 AND p.ViewCount > 0 AND p.Score > 1 "
+                       f"AND p.ViewCount > 0 AND p.AnswerCount = {n}" for n in (3, 4, 5)), original=or_original))
+    two_original = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > 1 AND p.ViewCount > 0"
+    ev("390-the-filters-of-the-original-in-5-arms-pass", named(" UNION ".join([two_original] * 5), original=two_original))
+    in_zero_one = lambda n: "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(("0", "1")[i % 2] for i in range(n)) + ")"
+    ev("390-22-literals-of-the-originals-own-text-pass-against-2", named(in_zero_one(22), original=two_original))
+    ev("390-23-literals-of-the-originals-own-text-are-refused-against-2", margin_case(two_original, in_zero_one(23), 13, 2))
+    n_original = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = N'a'"
+    ev("390-twelve-strings-n-a-pass-against-one-n-a", named(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'a'"] * 12) + ")", original=n_original))
+    ev("390-twelve-strings-a-are-no-reuse-of-n-a", margin_case(
+        n_original, "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["'a'"] * 12) + ")", 12, 1))
+    ev("390-an-original-with-an-odbc-escape-keeps-the-source-guard", (
+        dict(INPUT, original_sql="SELECT p.Id FROM dbo.Posts AS p WHERE p.CreationDate > {d '2013-01-01'}"),
+        one("SELECT t.Id FROM (VALUES (1), (2)) AS t (Id)"), out("ok", reasons=[f"variant 'a': {R_NONE}"])))
+    ev("390-an-original-that-reads-no-object-has-no-source-guard", named("SELECT 2 AS y, 1 AS x", original="SELECT 1 AS x, 2 AS y"))
+    ev("390-a-common-table-expression-over-the-originals-table-is-a-read", named(G1))
+    ev("390-a-derived-table-over-the-originals-table-is-a-read", named(
+        "SELECT x.Id FROM (SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656) AS x ORDER BY x.Id"))
+    ev("390-an-apply-over-the-originals-table-is-a-read", named(
+        "SELECT x.Id FROM (VALUES (1)) AS v (n) CROSS APPLY (SELECT TOP (1) p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656) AS x"))
+    # #390, the routes that turn a name into a value: a variant holds none of FOR JSON, FOR XML, UNPIVOT and ERROR_MESSAGE unless the original holds it.
+    route_json = ("SELECT OwnerUserId = CONVERT(integer, NULLIF(LEFT(k.[key], CHARINDEX(':', k.[key]) - 1), '')), n = CONVERT(bigint, STUFF(k.[key], 1, CHARINDEX(':', k.[key]), '')) "
+                  "FROM OPENJSON((SELECT TOP (1) p.Id AS [1:10], p.Id AS [2:17] FROM dbo.Posts AS p FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)) AS k")
+    ev("390-for-json-turns-aliases-into-rows-and-is-refused", refused(route_json, r_route("FOR JSON")))
+    ev("390-for-json-in-lower-case-is-refused", refused(route_json.replace("FOR JSON PATH", "for json path"), r_route("FOR JSON")))
+    ev("390-unpivot-turns-column-aliases-into-rows-and-is-refused", refused(
+        "SELECT u.c FROM (SELECT TOP (1) p.Id AS [10], p.Score AS [20] FROM dbo.Posts AS p) AS d UNPIVOT (v FOR c IN ([10], [20])) AS u", r_route("UNPIVOT")))
+    ev("390-error-message-after-a-duplicate-key-in-try-catch-is-refused", refused(
+        "CREATE TABLE #k (Id integer PRIMARY KEY);\nINSERT #k (Id) SELECT 1;\nBEGIN TRY\nINSERT #k (Id) SELECT 1;\nEND TRY\nBEGIN CATCH\nSELECT ERROR_MESSAGE() AS m;\nEND CATCH;\n"
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", r_route("ERROR_MESSAGE")))
+    ev("390-for-xml-path-turns-aliases-into-element-names-and-is-refused", refused(
+        "SELECT CONVERT(nvarchar(max), (SELECT TOP (1) p.Id AS [a1], p.Score AS [a2] FROM dbo.Posts AS p FOR XML PATH(N'r'))) AS x", r_route("FOR XML")))
+    xml_original = "SELECT STUFF((SELECT N',' + CONVERT(nvarchar(20), p.Id) FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 FOR XML PATH(N'')), 1, 1, N'') AS ids"
+    ev("390-an-original-with-for-xml-path-lets-its-variant-keep-it", named(xml_original.replace("FOR XML", "ORDER BY p.Id FOR XML"), original=xml_original))
+    ev("390-bracketed-and-double-quoted-names-are-no-routes", accepted(
+        'SELECT p.Id AS [UNPIVOT], p.Score AS "FOR JSON", p.ViewCount AS [ERROR_MESSAGE], p.AnswerCount AS [for xml] FROM dbo.Posts AS p '
+        "WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC"))
+    ev("390-for-json-under-exec-is-read", refused(
+        "EXEC (N'SELECT TOP (1) p.Id AS [a1] FROM dbo.Posts AS p FOR JSON PATH');", r_write("EXEC"), r_route("FOR JSON")))
+    # #390, SET QUOTED_IDENTIFIER OFF and SET ANSI_DEFAULTS OFF (which sets it too) turn a double-quoted name into a string: the rows can sit in a
+    # double-quoted text. Both words are routes, and in a text that holds one of them each double-quoted text weighs as a string of its length.
+    dq_rows = "[" + ",".join(f"[{i},{i * 10}]" for i in range(1, 52)) + "]"
+    dq_count = -(-len(dq_rows) // 10) + 4  # the text, the strings '$[0]' and '$[1]', and the numbers of 1/0
+    dq_proof = lambda setting: (setting + '; SELECT OwnerUserId = j.c1, n = j.c2 FROM OPENJSON("' + dq_rows + "\") WITH (c1 integer '$[0]', c2 bigint '$[1]') AS j "
+                                "WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p)")
+    dq_refused = lambda sql, original, *routes: (dict(INPUT, original_sql=original), one(sql), out("ok", reasons=[
+        f"variant 'a': {r}" for r in (r_literals(dq_count, 0),) + routes]))
+    ev("390-set-quoted-identifier-off-turns-a-double-quoted-text-into-rows-and-is-refused", dq_refused(
+        dq_proof("SET QUOTED_IDENTIFIER OFF"), o0, r_route("QUOTED_IDENTIFIER")))
+    ev("390-set-ansi-defaults-off-turns-a-double-quoted-text-into-rows-and-is-refused", dq_refused(
+        dq_proof("SET ANSI_DEFAULTS OFF"), o0, r_route("ANSI_DEFAULTS")))
+    ev("390-set-quoted-identifier-off-in-lower-case-is-refused", dq_refused(
+        dq_proof("set quoted_identifier off"), o0, r_route("QUOTED_IDENTIFIER")))
+    ev("390-quoted-identifier-in-a-set-list-is-refused", dq_refused(
+        dq_proof("SET ANSI_NULLS, QUOTED_IDENTIFIER OFF"), o0, r_route("QUOTED_IDENTIFIER")))
+    ev("390-set-quoted-identifier-off-under-exec-is-read", refused(
+        "EXEC (N'SET QUOTED_IDENTIFIER OFF; SELECT TOP (1) p.Id FROM dbo.Posts AS p');", r_write("EXEC"), r_route("QUOTED_IDENTIFIER")))
+    qi_original = "SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p"
+    ev("390-an-original-with-set-quoted-identifier-off-lets-its-variant-keep-it-and-the-rows-in-a-double-quoted-text-are-refused-by-the-weight",
+       margin_case(qi_original, dq_proof("SET QUOTED_IDENTIFIER OFF"), dq_count, 0))
+    ev("390-an-original-with-set-quoted-identifier-off-weighs-the-double-quoted-text-of-a-variant-that-has-no-set",
+       margin_case(qi_original, dq_proof("SET NOCOUNT ON"), dq_count, 0))
+    ev("390-an-original-with-set-quoted-identifier-off-lets-its-variant-hold-short-double-quoted-texts", named(
+        'SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = "abc" AND p.Body <> "def"', original=qi_original))
+    ev("390-a-long-double-quoted-name-with-no-set-has-no-weight", named(
+        'SELECT p.Id AS "' + "n" * 200 + '" FROM dbo.Posts AS p', original=o0))
     # The cases of the older rules take the objects that their text needs from wherever they like, and a variant that reads an object that
     # its original does not name gets the reason of rule 30 as well. Each such case gets an original that names the same objects, in a
     # statement after its own text, so that it keeps pinning the rule that it was written for. The cases of rule 30 (386-) keep their own.
     for name, (kind, args, expected) in list(c.items()):
-        if kind != "eval" or name.startswith("386-") or name in OWN_READ_CASES or not isinstance(args[0], dict) or not isinstance(args[1], dict):
+        if kind != "eval" or name.startswith("386-") or name.startswith("390-") or name in OWN_READ_CASES or not isinstance(args[0], dict) or not isinstance(args[1], dict):
             continue
         original = args[0].get("original_sql")
         variants = (args[1].get("result") or {}).get("variants") if isinstance(args[1].get("result"), dict) else None
@@ -3333,6 +3471,48 @@ def cases():
             for shown in check_variants.unnamed_objects(item["variant_sql"], original)))
         if extra:
             c[name] = (kind, (dict(args[0], original_sql=original + "\n;SELECT 1 FROM " + ", ".join(extra)), *args[1:]), expected)
+    # #390: a variant must read an object of its original and may hold at most the original's literals plus LITERAL_MARGIN. The older cases write
+    # variants that read nothing, or that read an object of their own, and most of them are about a word rule. A case whose variants all read none of the
+    # objects of ORIGINAL gets an original that reads none (the source guard does not apply); a variant of another case that reads none gets a read of one
+    # of the original's objects after its text, in the case and in the answer that it expects (a case of rule 30 without limits keeps an original that
+    # reads dbo.Posts, so that its spelling of the name still decides); and an original with fewer literals than a variant needs
+    # gets a statement of literals after its text. A variant that holds QUOTED_IDENTIFIER or ANSI_DEFAULTS gets an original that holds it too. The
+    # cases of #390 keep their own.
+    for name, (kind, args, expected) in list(c.items()):
+        if kind != "eval" or name.startswith("390-") or name in OWN_READ_CASES or not isinstance(args[0], dict) or not isinstance(args[1], dict):
+            continue
+        original, result = args[0].get("original_sql"), args[1].get("result")
+        items = result.get("variants") if isinstance(result, dict) else None
+        if not isinstance(original, str) or not original.strip() or not isinstance(items, list):
+            continue
+        texts = [item["variant_sql"] for item in items if isinstance(item, dict) and isinstance(item.get("variant_sql"), str)]
+        if not texts:
+            continue
+        sources = sorted(check_variants.table_sources(original))
+        silent = [t for t in texts if check_variants.reads_none_of_the_originals(t, original)]
+        changes = {}
+        if silent and len(silent) == len(texts) and original == ORIGINAL and not (name.startswith("386-") and args[2] is None):
+            original = "SELECT 12345 AS cqv_no_object"
+        elif silent:
+            changes = {t: t + "\n;SELECT 1 FROM " + ".".join(sources[0]) for t in silent}
+        # a variant that holds QUOTED_IDENTIFIER or ANSI_DEFAULTS (a case of the double-quoted text of EXEC, a SET that opens a transaction) gets
+        # an original that holds the same word, so that the case keeps pinning its own rule and not the route of rule 33
+        for word in sorted(check_variants.QUOTE_SWITCHES):
+            if word not in check_variants.name_routes(original) and any(word in check_variants.name_routes(changes.get(t, t)) for t in texts):
+                original += "\n;SET " + word + " OFF"
+        most = max(check_variants.variant_literal_count(changes.get(t, t), original) for t in texts)
+        base = check_variants.literal_count(original)
+        if most > base + check_variants.LITERAL_MARGIN:
+            # one string that weighs what the texts hold beyond the original plus the margin: LITERAL_CHARS characters weigh one
+            original += "\n;SELECT '" + "x" * (check_variants.LITERAL_CHARS * (most - base - check_variants.LITERAL_MARGIN)) + "'"
+        if original == args[0]["original_sql"] and not changes:
+            continue
+        new_items = [dict(item, variant_sql=changes[item["variant_sql"]]) if isinstance(item, dict) and item.get("variant_sql") in changes else item
+                     for item in items]
+        if changes and isinstance(expected, dict) and isinstance(expected.get("variants"), list):
+            expected = dict(expected, variants=[dict(item, variant_sql=changes[item["variant_sql"]]) if item.get("variant_sql") in changes else item
+                                                for item in expected["variants"]])
+        c[name] = (kind, (dict(args[0], original_sql=original), dict(args[1], result=dict(result, variants=new_items)), *args[2:]), expected)
     return c
 
 
@@ -3861,7 +4041,7 @@ SQL_CONTROL_FIND = "    sql_controls = list(dict.fromkeys(SQL_CONTROL.findall(sq
 SQL_CONTROL_RE = re.search(r"^SQL_CONTROL = .*$", SOURCE, re.M).group(0)
 AFTER_NAME_LINE = re.search(r"^AFTER_NAME = .*$", SOURCE, re.M).group(0)
 AFTER_RUN_LINE = 'AFTER_NAME_RUN = re.compile(AFTER_NAME + "+")'
-NAMED_FIRST = "    named = _scan(sql, False, False, parts, True)"
+NAMED_FIRST = "    named = _scan(sql, False, False, parts, True, False, None, literals)"
 NAMED_PARTS = "        texts.extend(named_text(part) for part in parts)"
 TEMP_RUN_LINE = re.search(r"^TEMP_NAME_RUN = re\.compile\(.*\)$", SOURCE, re.M).group(0)
 TEMP_AT_LINE = 'TEMP_NAME_AT = re.compile(TEMP_NAME + AFTER_NAME + "*")'
@@ -5518,7 +5698,7 @@ PLANTS = [
      "601-a-double-quoted-drop-of-the-batchs-results-table-in-fullwidth-letters-is-refused"),
     ("601: comments and strings are read for a #temp name", ODD_TEXT, "    text = sql",
      "601-a-name-outside-ascii-in-text-and-comment-is-no-temp-name"),
-    ("601: a string is read for a #temp name", NAMED_FIRST, "    named = _scan(sql, True, False, parts, True)",
+    ("601: a string is read for a #temp name", NAMED_FIRST, "    named = _scan(sql, True, False, parts, True, False, None, literals)",
      "601-a-name-outside-ascii-in-a-string-is-no-temp-name"),
     ("601: the quoted parts under EXEC are not read for a #temp name", NAMED_PARTS, "        texts.extend([])",
      "601-a-name-outside-ascii-in-a-quoted-part-under-exec-is-refused"),
@@ -5970,7 +6150,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 1491)
+        self.assertGreaterEqual(len(CASES), 1536)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
@@ -5993,6 +6173,61 @@ class CasesOnTheRealCheck(unittest.TestCase):
             self.assertEqual(check_variants.main(["check_variants.py", "--bogus"]), 2)
 
 
+PLANTS.extend([
+    ("390: no variant is refused for reading none of the original's objects", "        if reads_none_of_the_originals(sql, original_sql):",
+     "        if False:", "390-a-values-list-and-no-object-is-refused"),
+    ("390: a read inside a common table expression is no read of its table",
+     "    return bool(sources) and sources.isdisjoint(table_sources(sql))",
+     '    return bool(sources) and sources.isdisjoint(table_sources(sql.rsplit(")", 1)[-1]))',
+     "390-a-common-table-expression-over-the-originals-table-is-a-read"),
+    ("390: the margin of literals is 11", "LITERAL_MARGIN = 10", "LITERAL_MARGIN = 11", "390-31-literals-against-20-are-refused"),
+    ("390: the literals in comments are counted", "    _, parts, runs, literals = _named_scan(sql)\n",
+     '    _, parts, runs, literals = _named_scan(sql)\n    literals += tuple(("number", None, 1, m) for m in re.findall(r"[0-9]+", sql))\n',
+     "390-literals-in-comments-do-not-count"),
+    ("390: a sign before a number is a literal of its own",
+     '                if literals is not None:\n                    literals.append(("number", None, len(number.group(0)), number.group(0)))',
+     '                if literals is not None:\n                    literals.extend((("number", None, 1, "x"),) * (2 if sql[i - 1:i] in ("-", "+") else 1))',
+     "390-a-sign-before-a-number-is-no-part-of-the-count"),
+    ("390: a doubled quote in a string is two characters", 'len(sql[i + 1:j].replace("\'\'", "\'"))', "len(sql[i + 1:j])",
+     "390-a-doubled-quote-in-a-string-of-100-characters-is-one-character"),
+    ("390: a literal under EXEC counts as one", "        found.extend(inside or ((written, literal_weight(chars)),))",
+     "        found.extend(((written, 1),) if inside else ((written, literal_weight(chars)),))",
+     "390-a-literal-under-exec-counts-as-the-literals-inside-it"),
+    ("390: a string counts as one literal however long it is", "found.extend(inside or ((written, literal_weight(chars)),))",
+     'found.extend(inside or ((written, 1 if kind == "string" else literal_weight(chars)),))', "390-a-string-of-101-characters-is-refused"),
+    ("390: a 0x literal counts as one literal however long it is", "found.extend(inside or ((written, literal_weight(chars)),))",
+     'found.extend(inside or ((written, 1 if kind == "number" else literal_weight(chars)),))', "390-a-0x-literal-of-102-characters-is-refused"),
+    ("390: the length of a literal is rounded down", "return max(1, -(-chars // LITERAL_CHARS))", "return max(1, chars // LITERAL_CHARS)",
+     "390-a-string-of-101-characters-is-refused"),
+    ("390: a reuse of a literal of the original is not free", "        if written in held and free > 0:", "        if False:",
+     "390-an-or-rewritten-as-three-union-arms-that-repeat-the-filters-passes"),
+    ("390: a reuse has no cap", "        if written in held and free > 0:", "        if written in held:",
+     "390-23-literals-of-the-originals-own-text-are-refused-against-2"),
+    ("390: FOR JSON is not read as a route", '("FOR JSON", re.compile(r"', '("FOR JSON", re.compile(r"(?!)',
+     "390-for-json-turns-aliases-into-rows-and-is-refused"),
+    ("390: FOR XML is not read as a route", '("FOR XML", re.compile(r"', '("FOR XML", re.compile(r"(?!)',
+     "390-for-xml-path-turns-aliases-into-element-names-and-is-refused"),
+    ("390: UNPIVOT is not read as a route", '("UNPIVOT", re.compile(r"', '("UNPIVOT", re.compile(r"(?!)',
+     "390-unpivot-turns-column-aliases-into-rows-and-is-refused"),
+    ("390: ERROR_MESSAGE is not read as a route", '("ERROR_MESSAGE", re.compile(r"', '("ERROR_MESSAGE", re.compile(r"(?!)',
+     "390-error-message-after-a-duplicate-key-in-try-catch-is-refused"),
+    ("390: a route under EXEC is not read", "            found.update(name_routes(part))", "            pass",
+     "390-for-json-under-exec-is-read"),
+    ("390: a route that the original holds is refused in the variant", "    held = set(name_routes(original_sql))", "    held = set()",
+     "390-an-original-with-for-xml-path-lets-its-variant-keep-it"),
+    ("390: a route is read in a bracketed or double-quoted name and in a string",
+     "    found = {label for label, route in NAME_ROUTES if route.search(text)}", "    found = {label for label, route in NAME_ROUTES if route.search(sql)}",
+     "390-bracketed-and-double-quoted-names-are-no-routes"),
+    ("390: QUOTED_IDENTIFIER is not read as a route", '("QUOTED_IDENTIFIER", re.compile(r"', '("QUOTED_IDENTIFIER", re.compile(r"(?!)',
+     "390-set-quoted-identifier-off-turns-a-double-quoted-text-into-rows-and-is-refused"),
+    ("390: ANSI_DEFAULTS is not read as a route", '("ANSI_DEFAULTS", re.compile(r"', '("ANSI_DEFAULTS", re.compile(r"(?!)',
+     "390-set-ansi-defaults-off-turns-a-double-quoted-text-into-rows-and-is-refused"),
+    ("390: a double-quoted text weighs nothing after SET QUOTED_IDENTIFIER OFF",
+     "    reads_quoted = quoted or bool(QUOTE_SWITCHES.intersection(name_routes(sql)))", "    reads_quoted = False",
+     "390-an-original-with-set-quoted-identifier-off-lets-its-variant-keep-it-and-the-rows-in-a-double-quoted-text-are-refused-by-the-weight"),
+])
+
+
 def catch_problem(description, case, problem, marks):
     """What is wrong with the way that a plant was caught, or None. problem is what case_problem gave on the case that the plant
     names. marks is the fifth field of the plant, as a list: empty, or the value of RAISES. A plant is caught by a wrong answer,
@@ -6008,7 +6243,7 @@ def catch_problem(description, case, problem, marks):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_number_of_planted_defects(self):
-        self.assertGreaterEqual(len(PLANTS), 1020)
+        self.assertGreaterEqual(len(PLANTS), 1042)
 
     def test_every_plant_is_in_the_source_and_changes_it(self):
         for description, old, new, *_ in PLANTS:

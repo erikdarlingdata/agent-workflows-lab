@@ -666,6 +666,14 @@ def check_input(document):
         return reasons, run_key, request_id, action
     seen = set()
     original = original_variant_sql(variants)
+    if original is not None and sql_tokens(original) is None:
+        # The checks of the objects and of the literals compare each variant with the original. An original that cannot be cut (an ODBC escape such
+        # as {d '2013-01-01'} or {fn ...}, an unclosed quote, bracket or comment, a character outside ASCII outside a string) gives them nothing to
+        # compare with, and a variant that types out its rows would pass them, so the run is refused.
+        reasons.append("the original (the variant with the lowest variant_id) has text that the checks cannot read (an ODBC escape such as {d '...'} or "
+                       "{fn ...}, an unclosed quote, bracket or comment, or a character outside ASCII outside a string), so no variant can be compared "
+                       "with it and the run is refused")
+        return reasons, run_key, request_id, action
     for number, variant in enumerate(variants, 1):
         where = f"action.payload.variants[{number}]"
         if not isinstance(variant, dict) or not is_int(variant.get("variant_id")):
@@ -707,6 +715,14 @@ def check_input(document):
                                    "comment inside it, an empty end, or a character outside ASCII), so it is refused")
                 else:
                     reasons.append(f"{where} variant_sql reads {written[:80]!r}, an object that the original does not name, so a variant must not read it")
+            if sql.strip() and reads_none_of_the_originals(sql, original):
+                reasons.append(f"{where} variant_sql reads none of the objects that the original reads, so its results cannot come from the data, and it is refused")
+            count, base = variant_literal_count(sql, original), literal_count(original)
+            if count is not None and base is not None and count > base + LITERAL_MARGIN:
+                reasons.append(f"{where} variant_sql holds {count} literals (a long one counts one for each {LITERAL_CHARS} characters), more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out results "
+                               "instead of reading them, and it is refused")
+            for route in routes_not_in_the_original(sql, original):
+                reasons.append(f"{where} variant_sql holds {route}, which the original does not hold, and {route} turns names into values, so it is refused")
         for field, text in (("variant_name", name), ("variant_sql", sql), ("result_columns", columns)):
             try:
                 if isinstance(text, str):
@@ -1866,6 +1882,121 @@ def unnamed_object_reads(sql, original):
     if mine[1]:
         found.append(("", "dynamic"))
     return found
+
+
+# A variant may hold at most the original's weight of literals plus this many (#390). A literal is a number (integer, decimal, float, money, 0x binary)
+# or a string ('...' or N'...'), outside comments. A sign before a number is no part of it. A literal weighs one for each LITERAL_CHARS characters of
+# its text, rounded up, and at least one: the characters inside the quotes of a string (a doubled quote is one), or the characters of a number, 0x
+# included. So a long string, or a long 0x literal, weighs what the rows that it can hold weigh.
+LITERAL_MARGIN = 10
+LITERAL_CHARS = 10
+# A literal of the variant whose text is exactly the text of a literal of the original, as written (N'a' and 'a' differ), is a reuse. A reuse weighs
+# nothing until the variant holds REUSE_FACTOR times as many reuses as the original holds literals in all (5 covers a rewrite of OR into 5 arms), and
+# weighs as usual past that. A rewrite of OR into UNION repeats the shared filters of the original in each arm.
+REUSE_FACTOR = 5
+LITERAL_NUMBER = re.compile(r"(?<![\w$#@])(?:0x[0-9a-f]*|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e[-+]?[0-9]*)?|\$ *[-+]? *(?:[0-9]+\.?[0-9]*|\.[0-9]+))", re.IGNORECASE)
+
+
+def literal_weight(chars):
+    """What a literal of that many characters weighs: one for each LITERAL_CHARS, rounded up, at least one."""
+    return max(1, -(-chars // LITERAL_CHARS))
+
+
+def dotted_name(tokens, at):
+    """True when the token at that index is a piece of a dotted name: a . stands right before it or right after it, with no comment between."""
+    before = at > 0 and tokens[at - 1][:2] == ("other", ".") and not tokens[at][2]
+    after = at + 1 < len(tokens) and tokens[at + 1][:2] == ("other", ".") and not tokens[at + 1][2]
+    return before or after
+
+
+def literal_list(sql, quoted=False):
+    """[(written, weight)], the literals of the text in order (#390), or None when the text cannot be cut. A string is one token, and a name, a comment
+    and a bracketed name hold none, nor does a double-quoted name unless the text holds QUOTED_IDENTIFIER or ANSI_DEFAULTS (or quoted is true: the original holds one), where each double-quoted text
+    that is no piece of a dotted name weighs as a string; a number is read from the rest of the text, where each of those is white space."""
+    tokens = sql_tokens(sql)
+    if tokens is None:
+        return None
+    reads_quoted = quoted or bool(QUOTE_SWITCHES.intersection(name_routes(sql)))
+    rest, found = [" "] * len(sql), []
+    for at, (kind, text, after_comment, start, end) in enumerate(tokens):
+        if kind == "string":
+            found.append((start, text, literal_weight(len(text[text.index("'") + 1:-1].replace("''", "'")))))
+        elif kind == "quoted" and reads_quoted and not dotted_name(tokens, at):
+            # a double-quoted text is a string when the text turns QUOTED_IDENTIFIER OFF, and weighs as one
+            found.append((start, text, literal_weight(len(text[1:-1].replace('""', '"')))))
+        elif kind not in ("bracket", "quoted"):
+            rest[start:end] = text
+    found.extend((m.start(), m.group(0), literal_weight(len(m.group(0)))) for m in LITERAL_NUMBER.finditer("".join(rest)))
+    return [(written, weight) for _, written, weight in sorted(found)]
+
+
+def literal_count(sql):
+    """The weight of the literals of the text, as written, with no reuse (#390), or None when the text cannot be cut."""
+    found = literal_list(sql)
+    return None if found is None else sum(weight for _, weight in found)
+
+
+def variant_literal_count(sql, original):
+    """The weight of the literals of a variant against its original (#390): each reuse of a literal text of the original weighs nothing, up to
+    REUSE_FACTOR times the count of the original's literals, and the rest weigh as usual. None when either text cannot be cut."""
+    theirs = literal_list(original)
+    # an original that holds QUOTED_IDENTIFIER or ANSI_DEFAULTS leaves the setting on for its variants, so their double-quoted texts weigh too
+    mine = literal_list(sql, theirs is not None and bool(QUOTE_SWITCHES.intersection(name_routes(original))))
+    if mine is None or theirs is None:
+        return None
+    held = {written for written, _ in theirs}
+    free, total = REUSE_FACTOR * len(theirs), 0
+    for written, weight in mine:
+        if written in held and free > 0:
+            free -= 1
+        else:
+            total += weight
+    return total
+
+
+# A variant holds none of the routes that turn a name into a value unless the original holds the same one (#390). A column alias or a constraint name
+# holds a value that no literal counts: FOR JSON and FOR XML turn the aliases of a select list into keys and element names that OPENJSON or a read of the
+# XML gives back as text, UNPIVOT turns the column names of a derived table into rows, and ERROR_MESSAGE gives back the text of an error that holds the
+# name of a constraint or of a key. They are read from the words of the tokens (a string, a comment, a [name] and a "name" are no words), in any case of
+# the ASCII letters, so [UNPIVOT] and "UNPIVOT" are names. SET QUOTED_IDENTIFIER OFF and SET ANSI_DEFAULTS OFF (which sets it too) turn a double-quoted
+# name into a string, so the rows can sit in a name that no literal counts: the two words are routes as well, and in a text that holds one of them each
+# double-quoted text weighs as a string of its length (literal_list).
+NAME_ROUTES = (("FOR JSON", ("FOR", "JSON")), ("FOR XML", ("FOR", "XML")), ("UNPIVOT", ("UNPIVOT",)), ("ERROR_MESSAGE", ("ERROR_MESSAGE",)),
+               ("QUOTED_IDENTIFIER", ("QUOTED_IDENTIFIER",)), ("ANSI_DEFAULTS", ("ANSI_DEFAULTS",)))
+QUOTE_SWITCHES = frozenset(("QUOTED_IDENTIFIER", "ANSI_DEFAULTS"))
+ASCII_UPPER = str.maketrans("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+
+def name_routes(sql):
+    """The constructs of NAME_ROUTES that the text holds, by their names, in the order of NAME_ROUTES, or None when the text cannot be cut (#390)."""
+    tokens = sql_tokens(sql)
+    if tokens is None:
+        return None
+    words = [text.translate(ASCII_UPPER) if kind == "word" else None for kind, text, *_ in tokens]
+    held = []
+    for label, shape in NAME_ROUTES:
+        if any(tuple(words[at:at + len(shape)]) == shape for at in range(len(words))):
+            held.append(label)
+    return tuple(held)
+
+
+def routes_not_in_the_original(sql, original):
+    """The constructs of NAME_ROUTES that the text holds and the original does not hold, or () when either text cannot be cut (#390)."""
+    mine, theirs = name_routes(sql), name_routes(original)
+    if mine is None or theirs is None:
+        return ()
+    return tuple(label for label in mine if label not in theirs)
+
+
+def reads_none_of_the_originals(sql, original):
+    """True when the original reads an object and the text reads none of them. A read through a common table expression, a derived table or APPLY is a
+    read of its object, as objects_read reads it. An original that reads no object, or cannot be cut, holds no object to read (#390)."""
+    mine, theirs = objects_read(sql), objects_read(original)
+    if mine is None or theirs is None:
+        return False
+    named = {key for _, key, _, one_part, call, own in theirs[0] if key is not None and not own_or_built_in(key, one_part, call, own)}
+    held = {key for _, key, _, one_part, call, own in mine[0] if key is not None and not own_or_built_in(key, one_part, call, own)}
+    return bool(named) and named.isdisjoint(held)
 
 
 def is_execute_denied(number, text):
