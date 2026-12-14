@@ -3429,6 +3429,31 @@ def cases():
         "WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC"))
     ev("390-for-json-under-exec-is-read", refused(
         "EXEC (N'SELECT TOP (1) p.Id AS [a1] FROM dbo.Posts AS p FOR JSON PATH');", r_write("EXEC"), r_route("FOR JSON")))
+    # #390, SET QUOTED_IDENTIFIER OFF and SET ANSI_DEFAULTS OFF (which sets it too) turn a double-quoted name into a string: the rows can sit in a
+    # double-quoted text. Both words are routes, and in a text that holds one of them each double-quoted text weighs as a string of its length.
+    dq_rows = "[" + ",".join(f"[{i},{i * 10}]" for i in range(1, 52)) + "]"
+    dq_count = -(-len(dq_rows) // 10) + 4  # the text, the strings '$[0]' and '$[1]', and the numbers of 1/0
+    dq_proof = lambda setting: (setting + '; SELECT OwnerUserId = j.c1, n = j.c2 FROM OPENJSON("' + dq_rows + "\") WITH (c1 integer '$[0]', c2 bigint '$[1]') AS j "
+                                "WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p)")
+    dq_refused = lambda sql, original, *routes: (dict(INPUT, original_sql=original), one(sql), out("ok", reasons=[
+        f"variant 'a': {r}" for r in (r_literals(dq_count, 0),) + routes]))
+    ev("390-set-quoted-identifier-off-turns-a-double-quoted-text-into-rows-and-is-refused", dq_refused(
+        dq_proof("SET QUOTED_IDENTIFIER OFF"), o0, r_route("QUOTED_IDENTIFIER")))
+    ev("390-set-ansi-defaults-off-turns-a-double-quoted-text-into-rows-and-is-refused", dq_refused(
+        dq_proof("SET ANSI_DEFAULTS OFF"), o0, r_route("ANSI_DEFAULTS")))
+    ev("390-set-quoted-identifier-off-in-lower-case-is-refused", dq_refused(
+        dq_proof("set quoted_identifier off"), o0, r_route("QUOTED_IDENTIFIER")))
+    ev("390-quoted-identifier-in-a-set-list-is-refused", dq_refused(
+        dq_proof("SET ANSI_NULLS, QUOTED_IDENTIFIER OFF"), o0, r_route("QUOTED_IDENTIFIER")))
+    ev("390-set-quoted-identifier-off-under-exec-is-read", refused(
+        "EXEC (N'SET QUOTED_IDENTIFIER OFF; SELECT TOP (1) p.Id FROM dbo.Posts AS p');", r_write("EXEC"), r_route("QUOTED_IDENTIFIER")))
+    qi_original = "SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p"
+    ev("390-an-original-with-set-quoted-identifier-off-lets-its-variant-keep-it-and-the-rows-in-a-double-quoted-text-are-refused-by-the-weight",
+       margin_case(qi_original, dq_proof("SET QUOTED_IDENTIFIER OFF"), dq_count, 0))
+    ev("390-an-original-with-set-quoted-identifier-off-lets-its-variant-hold-short-double-quoted-texts", named(
+        'SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = "abc" AND p.Body <> "def"', original=qi_original))
+    ev("390-a-long-double-quoted-name-with-no-set-has-no-weight", named(
+        'SELECT p.Id AS "' + "n" * 200 + '" FROM dbo.Posts AS p', original=o0))
     # The cases of the older rules take the objects that their text needs from wherever they like, and a variant that reads an object that
     # its original does not name gets the reason of rule 30 as well. Each such case gets an original that names the same objects, in a
     # statement after its own text, so that it keeps pinning the rule that it was written for. The cases of rule 30 (386-) keep their own.
@@ -3449,7 +3474,8 @@ def cases():
     # objects of ORIGINAL gets an original that reads none (the source guard does not apply); a variant of another case that reads none gets a read of one
     # of the original's objects after its text, in the case and in the answer that it expects (a case of rule 30 without limits keeps an original that
     # reads dbo.Posts, so that its spelling of the name still decides); and an original with fewer literals than a variant needs
-    # gets a statement of literals after its text. The cases of #390 keep their own.
+    # gets a statement of literals after its text. A variant that holds QUOTED_IDENTIFIER or ANSI_DEFAULTS gets an original that holds it too. The
+    # cases of #390 keep their own.
     for name, (kind, args, expected) in list(c.items()):
         if kind != "eval" or name.startswith("390-") or name in OWN_READ_CASES or not isinstance(args[0], dict) or not isinstance(args[1], dict):
             continue
@@ -3467,6 +3493,11 @@ def cases():
             original = "SELECT 12345 AS cqv_no_object"
         elif silent:
             changes = {t: t + "\n;SELECT 1 FROM " + ".".join(sources[0]) for t in silent}
+        # a variant that holds QUOTED_IDENTIFIER or ANSI_DEFAULTS (a case of the double-quoted text of EXEC, a SET that opens a transaction) gets
+        # an original that holds the same word, so that the case keeps pinning its own rule and not the route of rule 33
+        for word in sorted(check_variants.QUOTE_SWITCHES):
+            if word not in check_variants.name_routes(original) and any(word in check_variants.name_routes(changes.get(t, t)) for t in texts):
+                original += "\n;SET " + word + " OFF"
         most = max(check_variants.variant_literal_count(changes.get(t, t), original) for t in texts)
         base = check_variants.literal_count(original)
         if most > base + check_variants.LITERAL_MARGIN:
@@ -6117,7 +6148,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 1527)
+        self.assertGreaterEqual(len(CASES), 1535)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
@@ -6185,6 +6216,13 @@ PLANTS.extend([
     ("390: a route is read in a bracketed or double-quoted name and in a string",
      "    found = {label for label, route in NAME_ROUTES if route.search(text)}", "    found = {label for label, route in NAME_ROUTES if route.search(sql)}",
      "390-bracketed-and-double-quoted-names-are-no-routes"),
+    ("390: QUOTED_IDENTIFIER is not read as a route", '("QUOTED_IDENTIFIER", re.compile(r"', '("QUOTED_IDENTIFIER", re.compile(r"(?!)',
+     "390-set-quoted-identifier-off-turns-a-double-quoted-text-into-rows-and-is-refused"),
+    ("390: ANSI_DEFAULTS is not read as a route", '("ANSI_DEFAULTS", re.compile(r"', '("ANSI_DEFAULTS", re.compile(r"(?!)',
+     "390-set-ansi-defaults-off-turns-a-double-quoted-text-into-rows-and-is-refused"),
+    ("390: a double-quoted text weighs nothing after SET QUOTED_IDENTIFIER OFF",
+     "    reads_quoted = bool(QUOTE_SWITCHES.intersection(name_routes(sql)))", "    reads_quoted = False",
+     "390-an-original-with-set-quoted-identifier-off-lets-its-variant-keep-it-and-the-rows-in-a-double-quoted-text-are-refused-by-the-weight"),
 ])
 
 
@@ -6203,7 +6241,7 @@ def catch_problem(description, case, problem, marks):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_number_of_planted_defects(self):
-        self.assertGreaterEqual(len(PLANTS), 1039)
+        self.assertGreaterEqual(len(PLANTS), 1042)
 
     def test_every_plant_is_in_the_source_and_changes_it(self):
         for description, old, new, *_ in PLANTS:

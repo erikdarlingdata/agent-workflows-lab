@@ -3145,6 +3145,13 @@ def problems_variant_reads_390():
                   "FROM OPENJSON((SELECT TOP (1) p.Id AS [1:10], p.Id AS [2:17] FROM dbo.Posts AS p FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)) AS k;")
     xml_original = "SELECT STUFF((SELECT N',' + CONVERT(nvarchar(20), p.Id) FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 FOR XML PATH(N'')), 1, 1, N'') AS ids;"
     plain_original = "SELECT p.Id FROM dbo.Posts AS p;"
+    qi_original = "SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p;"
+    dq_rows = "[" + ",".join(f"[{i},{i * 10}]" for i in range(1, 52)) + "]"
+    dq_count = -(-len(dq_rows) // 10) + 4  # the text, the strings '$[0]' and '$[1]', and the numbers of 1/0
+
+    def dq_proof(setting):
+        return (setting + '; SELECT OwnerUserId = j.c1, n = j.c2 FROM OPENJSON("' + dq_rows + "\") WITH (c1 integer '$[0]', c2 bigint '$[1]') AS j "
+                "WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p);")
 
     cases = [
         ("the rows typed out as VALUES, with no read", UNNAMED_ORIGINAL,
@@ -3210,6 +3217,19 @@ def problems_variant_reads_390():
         ("an original with FOR XML PATH and a variant that keeps it", xml_original, xml_original.replace("FOR XML", "ORDER BY p.Id FOR XML"), []),
         ("bracketed and double-quoted names that spell a route are names", plain_original,
          'SELECT p.Id AS [UNPIVOT], p.Score AS "FOR JSON", p.ViewCount AS [ERROR_MESSAGE], p.AnswerCount AS [for xml] FROM dbo.Posts AS p;', []),
+        ("SET QUOTED_IDENTIFIER OFF turns a double-quoted text into rows (the review's proof)", plain_original, dq_proof("SET QUOTED_IDENTIFIER OFF"),
+         [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")]),
+        ("SET ANSI_DEFAULTS OFF turns a double-quoted text into rows", plain_original, dq_proof("SET ANSI_DEFAULTS OFF"),
+         [margin_390(dq_count, 0), route_390("ANSI_DEFAULTS")]),
+        ("set quoted_identifier off in lower case", plain_original, dq_proof("set quoted_identifier off"),
+         [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")]),
+        ("QUOTED_IDENTIFIER in a SET list", plain_original, dq_proof("SET ANSI_NULLS, QUOTED_IDENTIFIER OFF"),
+         [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")]),
+        ("an original with SET QUOTED_IDENTIFIER OFF lets its variant keep it, and the rows in a double-quoted text are refused by the weight", qi_original,
+         dq_proof("SET QUOTED_IDENTIFIER OFF"), [margin_390(dq_count, 0)]),
+        ("an original with SET QUOTED_IDENTIFIER OFF lets its variant hold short double-quoted texts", qi_original,
+         'SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = "abc" AND p.Body <> "def";', []),
+        ("a long double-quoted name with no SET has no weight", plain_original, 'SELECT p.Id AS "' + "n" * 200 + '" FROM dbo.Posts AS p;', []),
     ]
     for label, original, text, want in cases:
         reasons = raw_reasons_of_input(original, text)
@@ -4056,6 +4076,10 @@ DEFECTS = [
     ("V390-14 FOR XML is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "FOR XML"), "problems_variant_reads_390"),
     ("V390-15 UNPIVOT is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "UNPIVOT"), "problems_variant_reads_390"),
     ("V390-16 ERROR_MESSAGE is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "ERROR_MESSAGE"), "problems_variant_reads_390"),
+    ("V390-17 QUOTED_IDENTIFIER is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "QUOTED_IDENTIFIER"), "problems_variant_reads_390"),
+    ("V390-18 ANSI_DEFAULTS is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "ANSI_DEFAULTS"), "problems_variant_reads_390"),
+    ("V390-19 a double-quoted text weighs nothing after SET QUOTED_IDENTIFIER OFF", "literal_list",
+     planted_function("literal_list", "    reads_quoted = bool(QUOTE_SWITCHES.intersection(name_routes(sql)))", "    reads_quoted = False"), "problems_variant_reads_390"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -5389,7 +5413,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 488
+PLANT_TOTAL = 491
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -5561,6 +5585,16 @@ class LiveTests(unittest.TestCase):
         self.assertEqual([v["results_match"] for v in out["variants"]], ["original", "error", "error", "yes"])
         self.assertEqual(out["variants"][1]["error_message"], "Invalid column name 'NoSuchColumn'.")
         self.assertEqual(out["variants"][2]["error_message"], "line one line two")
+
+    def test_a_double_quoted_text_is_a_name_in_the_session_of_the_step(self):
+        # #390: the rows in a double-quoted text read as a string only after SET QUOTED_IDENTIFIER OFF, so the text with no SET is a name here and fails
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": "SELECT TOP (3) p.Id FROM dbo.Posts AS p ORDER BY p.Id;"},
+            {"variant_id": 2, "variant_name": "the rows in a double-quoted text",
+             "variant_sql": "SELECT j.c1 AS Id FROM OPENJSON(\"[[1],[2],[3]]\") WITH (c1 integer '$[0]') AS j WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p);"}], "live-dq")
+        self.assertEqual((out["status"], out["continue"], out["matching"], out["reasons"]), ("ok", False, [], []), out)
+        self.assertEqual(out["variants"][1]["results_match"], "error", out)
+        self.assertIn("Invalid column name", out["variants"][1]["error_message"], out)
 
     def test_a_failing_original_is_an_error(self):
         out = live_run(SETTINGS, [
