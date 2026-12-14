@@ -1485,11 +1485,14 @@ STATEMENT_WORDS = ("select", "insert", "update", "delete", "merge", "declare", "
 # INSERT is used up at a VALUES or a DEFAULT at depth 0 (INSERT ... VALUES (...) and INSERT ... DEFAULT VALUES have no SELECT of their own), and at an EXEC,
 # which is a statement word that no allowance holds, so a SELECT after them is a statement of its own.
 FIRST_INNER_WORDS = {"insert": ("select",), "update": ("set",)}
-FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "select")
+# The statement words end it too, so that the comma of UPDATE #t SET a = 1, b = 2 and of INSERT #t VALUES (1), (2) after a FROM list with no ; is no FROM-list comma.
+# THROW is not reserved (it can be a table alias), so it ends the list only as a statement: a number, a variable, a ; or the end of the text follows it.
+FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "select", "insert", "update", "delete", "merge", "declare",
+                  "set", "if", "while", "begin", "print", "truncate", "waitfor")
 
 
 def ends_from_list(tokens, at):
-    """True when the word at tokens[at] ends the FROM list at its depth: a word of FROM_LIST_ENDS, FOR (except FOR SYSTEM_TIME), and WINDOW when a name, AS and
+    """True when the word at tokens[at] ends the FROM list at its depth: a word of FROM_LIST_ENDS, FOR (except FOR SYSTEM_TIME), THROW as a statement, and WINDOW when a name, AS and
     ( follow it, which is a WINDOW clause. WINDOW is not reserved, so SQL Server takes it as a table alias, with or without AS, and the FROM list goes on
     after the next comma."""
     kind, text = tokens[at][:2]
@@ -1500,6 +1503,9 @@ def ends_from_list(tokens, at):
         return True
     if low == "for":
         return at + 1 >= len(tokens) or tokens[at + 1][1].lower() != "system_time"
+    if low == "throw":
+        after = tokens[at + 1] if at + 1 < len(tokens) else None
+        return after is None or after[0] == "variable" or after[:2] == ("other", ";") or (after[0] == "word" and after[1][:1].isdigit())
     if low == "window":
         return at + 3 < len(tokens) and tokens[at + 1][0] in NAME_KINDS and tokens[at + 2][0] == "word" and tokens[at + 2][1].lower() == "as" \
             and tokens[at + 3][:2] == ("other", "(")
