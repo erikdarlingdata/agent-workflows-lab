@@ -4530,12 +4530,16 @@ def twin_snapshot_span(text):
 
 def install_count(text, old):
     """How many times the text is in install.sql outside the snapshot batch of the twin."""
+    if "USE [$(control_db)];\n" in old:
+        return text.count(old)
     start, end = twin_snapshot_span(text)
     return (text[:start] + text[end:]).count(old)
 
 
 def install_replace(text, old, new):
     """The text with old replaced by new outside the snapshot batch of the twin."""
+    if "USE [$(control_db)];\n" in old:
+        return text.replace(old, new)
     start, end = twin_snapshot_span(text)
     return text[:start].replace(old, new) + text[start:end] + text[end:].replace(old, new)
 

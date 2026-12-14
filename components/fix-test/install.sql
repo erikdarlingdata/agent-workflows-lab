@@ -2333,7 +2333,7 @@ BEGIN
         SELECT
             1/0
         FROM [$(control_db)].sys.triggers AS tr
-        WHERE tr.parent_class = 0
+        WHERE 0 = tr.parent_class
         AND   tr.name = N'fix_test_no_switch'
     )
     BEGIN
@@ -2748,7 +2748,7 @@ BEGIN
         SELECT
             1/0
         FROM [$(control_db)].sys.triggers AS tr
-        WHERE tr.parent_class = 0
+        WHERE 0 = tr.parent_class
         AND   tr.name = N'fix_test_no_switch'
     )
     BEGIN
