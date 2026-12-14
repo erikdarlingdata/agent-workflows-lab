@@ -697,6 +697,9 @@ def check_input(document):
                 elif why == "dynamic":
                     reasons.append(f"{where} variant_sql has EXEC, EXECUTE or sp_executesql, which runs a string or a procedure that the check of the objects "
                                    "it reads cannot read, so it is refused")
+                elif why == "metadata":
+                    reasons.append(f"{where} variant_sql calls {written[:80]}, which reads an object by its name or its ID, and the original does not call it, "
+                                   "so a variant must not")
                 elif why == "unclear":
                     reasons.append(f"{where} variant_sql has the name {written[:80]!r}, which the check of the objects it reads cannot fold with certainty (a "
                                    "comment inside it, an empty end, or a character outside ASCII), so it is refused")
@@ -1464,9 +1467,13 @@ def names_odd_temp_table(sql):
 # where it follows FROM, JOIN, APPLY or USING, or a comma of a FROM list. A text that cannot be cut with certainty (an unclosed quote, bracket or
 # comment, a character outside ASCII outside a string, a comment inside a name) is refused, because a parse that cannot tell must not pass.
 SQL_TOKEN = re.compile(
-    r"(?P<space>[ \t\r\n\f\v]+)|(?P<comment>--[^\n]*|/\*.*?\*/)|(?P<open>/\*)|(?P<string>[Nn]?'(?:[^']|'')*')|(?P<bracket>\[(?:[^\]]|\]\])*\])"
+    r"(?P<space>[ \t\r\n\f\v]+)|(?P<comment>--[^\r\n]*)|(?P<open>/\*)|(?P<string>[Nn]?'(?:[^']|'')*')|(?P<bracket>\[(?:[^\]]|\]\])*\])"
     r"|(?P<quoted>\"(?:[^\"]|\"\")*\")|(?P<variable>@+[\w$#@]*)|(?P<temp>#+[\w$#@]*)|(?P<word>[\w$][\w$#@]*)|(?P<other>.)", re.S)
 NAME_KINDS = ("word", "bracket", "quoted", "temp")
+# the punctuation that T-SQL uses outside a name, a string and a variable, which the parse models. Any other character that stands alone makes the text
+# unreadable: SQL Server reads a control character as white space and runs an ODBC escape such as {oj t1 LEFT OUTER JOIN t2 ON ...}, so a name after one
+# would not be read as the name after FROM, JOIN, APPLY or a comma of a FROM list.
+SQL_PUNCTUATION = ".,;()=<>!+-*/%&|^~:@"
 # built-in rowset functions, by a one-part name, which read no object of the copy
 BUILT_IN_ROWSETS = ("string_split", "openjson", "generate_series")
 # where a FROM list ends, at the depth of its FROM
@@ -1477,22 +1484,71 @@ DYNAMIC_WORDS = ("exec", "execute", "sp_executesql")
 # ends it, and the SET of an UPDATE is allowed by inner_word_allowed.
 STATEMENT_WORDS = ("select", "insert", "update", "delete", "merge", "declare", "set", "exec", "execute", "drop", "create", "alter", "truncate", "if",
                    "while", "begin", "waitfor", "print", "throw")
-# the statement words that a first word's own statement holds once at depth 0: the first SELECT of an INSERT, the first SET of an UPDATE
+# the statement words that a first word's own statement holds once at depth 0: the first SELECT of an INSERT, the first SET of an UPDATE. The allowance of an
+# INSERT is used up at a VALUES or a DEFAULT at depth 0 (INSERT ... VALUES (...) and INSERT ... DEFAULT VALUES have no SELECT of their own), and at an EXEC,
+# which is a statement word that no allowance holds, so a SELECT after them is a statement of its own.
 FIRST_INNER_WORDS = {"insert": ("select",), "update": ("set",)}
-FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "window", "select")
+# The statement words end it too, so that the comma of UPDATE #t SET a = 1, b = 2 and of INSERT #t VALUES (1), (2) after a FROM list with no ; is no FROM-list comma.
+# THROW is not reserved (it can be a table alias), so it ends the list only as a statement: a number, a variable, a ; or the end of the text follows it.
+FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "select", "insert", "update", "delete", "merge", "declare",
+                  "set", "if", "while", "begin", "print", "truncate", "waitfor")
+
+
+def ends_from_list(tokens, at):
+    """True when the word at tokens[at] ends the FROM list at its depth: a word of FROM_LIST_ENDS, FOR (except FOR SYSTEM_TIME), THROW as a statement, and WINDOW when a name, AS and
+    ( follow it, which is a WINDOW clause. WINDOW is not reserved, so SQL Server takes it as a table alias, with or without AS, and the FROM list goes on
+    after the next comma."""
+    kind, text = tokens[at][:2]
+    if kind != "word":
+        return False
+    low = text.lower()
+    if low in FROM_LIST_ENDS:
+        return True
+    if low == "for":
+        return at + 1 >= len(tokens) or tokens[at + 1][1].lower() != "system_time"
+    if low == "throw":
+        after = tokens[at + 1] if at + 1 < len(tokens) else None
+        return after is None or after[0] == "variable" or after[:2] == ("other", ";") or (after[0] == "word" and after[1][:1].isdigit())
+    if low == "window":
+        return at + 3 < len(tokens) and tokens[at + 1][0] in NAME_KINDS and tokens[at + 2][0] == "word" and tokens[at + 2][1].lower() == "as" \
+            and tokens[at + 3][:2] == ("other", "(")
+    return False
+
+
+def comment_end(sql, start):
+    """The index after the block comment that opens at sql[start:start + 2], or None when the text ends inside it. SQL Server nests /* */, so a /* inside
+    the comment needs a */ of its own, and a -- or a quote inside it is no more than text."""
+    depth, at = 1, start + 2
+    while depth:
+        opened, closed = sql.find("/*", at), sql.find("*/", at)
+        if closed < 0:
+            return None
+        if 0 <= opened < closed:
+            depth, at = depth + 1, opened + 2
+        else:
+            depth, at = depth - 1, closed + 2
+    return at
 
 
 def sql_tokens(sql):
-    """[(kind, text, after_comment, start, end)] without the spaces and the comments, or None when the text cannot be cut with certainty."""
-    tokens, comment = [], False
-    for found in SQL_TOKEN.finditer(sql):
-        kind, text = found.lastgroup, found.group()
+    """[(kind, text, after_comment, start, end)] without the spaces and the comments, or None when the text cannot be cut with certainty. A -- comment
+    ends at a CR or a LF, as it does in SQL Server, and a block comment nests."""
+    tokens, comment, pos = [], False, 0
+    while pos < len(sql):
+        found = SQL_TOKEN.match(sql, pos)
+        kind, text, pos = found.lastgroup, found.group(), found.end()
         if kind == "space":
+            continue
+        if kind == "open":
+            pos = comment_end(sql, found.start())
+            if pos is None:
+                return None
+            comment = True
             continue
         if kind == "comment":
             comment = True
             continue
-        if kind == "open" or (kind == "other" and (text in "'\"[" or ord(text) > 127)):
+        if kind == "other" and (text in "'\"[" or ord(text) > 127 or text not in SQL_PUNCTUATION):
             return None
         tokens.append((kind, text, comment, found.start(), found.end()))
         comment = False
@@ -1525,13 +1581,44 @@ def read_object_name(tokens, at):
     return parts, unclear, end
 
 
+# the words that start a statement when one is the first token of the text (a statement of the first token that is no word of this list is a procedure call)
+STATEMENT_START_WORDS = STATEMENT_WORDS + ("with", "use")
+
+
+def starts_dynamic_sql(kind, text):
+    """True for the word EXEC, EXECUTE or sp_executesql, and for a bracketed or double-quoted token whose inside folds to one of them: the first statement
+    of a batch with no EXEC is a call too, and SQL Server reads [sp_executesql] and "sp_executesql" as the procedure."""
+    if kind == "word":
+        return text.lower() in DYNAMIC_WORDS
+    if kind in ("bracket", "quoted"):
+        name = unquote_part(kind, text)
+        return name.isascii() and name.lower() in DYNAMIC_WORDS
+    return False
+
+
+def first_statement_name(tokens):
+    """The index of the first token after any leading ; when it is a name that starts no statement, else None. SQL Server runs the first statement of a batch
+    that starts with a name as a call of the procedure of that name, with no EXEC, so the call reads whatever its text reads. A bracketed or double-quoted
+    token never starts a statement. A word is a statement word only in ASCII, so a letter that upper-cases to an ASCII letter is a name."""
+    at = 0
+    while at < len(tokens) and tokens[at][:2] == ("other", ";"):
+        at += 1
+    if at == len(tokens) or tokens[at][0] not in NAME_KINDS:
+        return None
+    kind, text = tokens[at][:2]
+    if kind == "word" and text.isascii() and (text.lower() in STATEMENT_START_WORDS or text.lower() in DYNAMIC_WORDS):
+        return None
+    return at
+
+
 def object_key(parts):
-    """The folded name, or None when a part holds a character outside ASCII, which a collation can fold to another letter. One part is dbo.<part>:
+    """The name as written, with the brackets and double quotes of each part dropped and no fold of its letters, or None when a part holds a character
+    outside ASCII, which a collation can fold to another letter. The copy may be case-sensitive (SQL_Latin1_General_CP1_CS_AS), where posts and Posts are
+    two tables, so the parts are compared as written and a variant that changes only the letter case of a name is refused. One part is dbo.<part>:
     the user of the step has no DEFAULT_SCHEMA, so dbo."""
     names = ["" if part is None else unquote_part(part[0], part[1]) for part in parts]
     if any(not name.isascii() for name in names):
         return None
-    names = [name.lower() for name in names]
     if len(names) == 1 and not names[0].startswith("#"):
         names.insert(0, "dbo")
     return tuple(names)
@@ -1546,6 +1633,11 @@ def objects_read(sql):
         return None
     reads, ctes, stack, expect, at, dynamic = [], set(), [{"from": False, "opener": ""}], False, 0, False
     listing, naming, started, allow = False, False, "", set()
+    first = first_statement_name(tokens)
+    if first is not None:
+        parts, unclear, end = read_object_name(tokens, first)
+        key = object_key(parts)
+        reads.append((" ".join(sql[tokens[first][3]:tokens[end - 1][4]].split()), key, unclear or key is None, len(parts) == 1, False, False))
     while at < len(tokens):
         kind, text = tokens[at][:2]
         low = text.lower() if kind == "word" else ""
@@ -1558,7 +1650,7 @@ def objects_read(sql):
                 if not (last_text.startswith("#") and not last_text.startswith("##")):
                     key = object_key(parts)
                     written = " ".join(sql[tokens[at][3]:tokens[end - 1][4]].split())
-                    call = end < len(tokens) and tokens[end][:2] == ("other", "(")
+                    call = end < len(tokens) and tokens[end][:2] == ("other", "(") and not (len(parts) == 1 and parts[0][0] != "word")
                     own = len(parts) == 1 and key is not None and key[0] == "dbo" and key[1] in ctes
                     reads.append((written, key, unclear or key is None, len(parts) == 1, call, own))
                 stack[-1]["from"], expect, at = True, False, end
@@ -1568,14 +1660,14 @@ def objects_read(sql):
                 at += 1
                 continue
             expect = False
-        if low in DYNAMIC_WORDS:
+        if starts_dynamic_sql(kind, text):
             dynamic = True
         top = len(stack) == 1
         if top and kind == "word":
             if low == "with" and not started and at + 1 < len(tokens) and tokens[at + 1][0] in NAME_KINDS:
                 listing, naming = True, True
             elif low in STATEMENT_WORDS:
-                if before[0] == "word" and before[1].lower() in ("union", "all", "except", "intersect"):
+                if follows_set_operator(tokens, at):
                     pass
                 elif listing:
                     listing, naming, started, allow = False, False, low, set(FIRST_INNER_WORDS.get(low, ()))
@@ -1583,17 +1675,18 @@ def objects_read(sql):
                     started, allow = low, set(FIRST_INNER_WORDS.get(low, ()))
                 elif not inner_word_allowed(started, allow, low, before[1].lower() if before[0] == "word" else ""):
                     end_cte_scope(ctes)
+            elif low in ("values", "default") and started == "insert":
+                allow.clear()
             elif low == "go":
                 end_cte_scope(ctes)
                 listing, naming, started, allow = False, False, "", set()
         elif top and (kind, text) == ("other", ";"):
             end_cte_scope(ctes)
             listing, naming, started, allow = False, False, "", set()
-        if top and kind in NAME_KINDS and cte_name_registered(listing, naming) and at + 1 < len(tokens) \
-                and (tokens[at + 1][:2] == ("other", "(") or (tokens[at + 1][0] == "word" and tokens[at + 1][1].lower() == "as")):
+        if top and kind in NAME_KINDS and cte_name_registered(listing, naming) and cte_header_follows(tokens, at):
             name = unquote_part(kind, text)
             if name.isascii():
-                ctes.add(name.lower())
+                ctes.add(name)
             naming = False
         elif top and (kind, text) == ("other", ",") and listing:
             naming = True
@@ -1605,16 +1698,56 @@ def objects_read(sql):
         elif (kind, text) == ("other", ",") and stack[-1]["from"]:
             expect = True
         elif (kind, text) == ("other", "("):
+            if top and not bracket_keeps_scope(tokens, at):
+                end_cte_scope(ctes)
             stack.append({"from": False, "opener": before[1].lower() if before[0] == "word" else ""})
         elif (kind, text) == ("other", ")"):
             if len(stack) > 1:
                 stack.pop()
         elif (kind, text) == ("other", ";"):
             stack[-1]["from"] = False
-        elif kind == "word" and (low in FROM_LIST_ENDS or (low == "for" and (at + 1 >= len(tokens) or tokens[at + 1][1].lower() != "system_time"))):
+        elif ends_from_list(tokens, at):
             stack[-1]["from"] = False
         at += 1
     return reads, dynamic
+
+
+# The words before a ( where a SELECT or a WITH in the brackets is a subquery of the statement that stands there, and the signs: an operator, a comma, another
+# bracket. After any other word, a name, a number, a ) or a ;, the bracket starts a statement of its own, and SQL Server ends the statement before it.
+QUERY_BRACKET_WORDS = ("from", "join", "apply", "in", "exists", "union", "except", "intersect", "as", "any", "some", "where", "and", "or", "not", "on", "when",
+                       "then", "else", "case", "having", "by", "select", "distinct", "between", "like")
+QUERY_BRACKET_SIGNS = ",=<>!+-*/%&|^~:("
+
+
+def bracket_keeps_scope(tokens, at):
+    """True when the ( at tokens[at], at depth 0, does not start a statement of its own: it holds no SELECT or WITH, or the word or sign before it takes a
+    subquery there. ALL takes one after UNION or an operator (x > ALL (SELECT ...)), and not after FOR SYSTEM_TIME. Where the reader cannot tell, it is False,
+    and a name of a common table expression that the bracket reads is read as dbo.<name>."""
+    nxt = at + 1
+    while nxt < len(tokens) and tokens[nxt][:2] == ("other", "("):
+        nxt += 1
+    if not (nxt < len(tokens) and tokens[nxt][0] == "word" and tokens[nxt][1].lower() in ("select", "with")) or at == 0:
+        return True
+    kind, text = tokens[at - 1][:2]
+    if kind == "other":
+        return text in QUERY_BRACKET_SIGNS
+    if kind != "word":
+        return False
+    low = text.lower()
+    if low == "all":
+        before = tokens[at - 2] if at >= 2 else ("", "")
+        return (before[0] == "word" and before[1].lower() == "union") or (before[0] == "other" and before[1] in QUERY_BRACKET_SIGNS)
+    return low in QUERY_BRACKET_WORDS
+
+
+def follows_set_operator(tokens, at):
+    """True when the SELECT at tokens[at] follows UNION, EXCEPT or INTERSECT, or UNION ALL: a part of the same statement. A SELECT after another ALL (FOR
+    SYSTEM_TIME ALL) is a statement of its own."""
+    kind, text = tokens[at - 1][:2] if at else ("", "")
+    low = text.lower()
+    if kind == "word" and low in ("union", "except", "intersect"):
+        return True
+    return kind == "word" and low == "all" and at >= 2 and tokens[at - 2][0] == "word" and tokens[at - 2][1].lower() == "union"
 
 
 def inner_word_allowed(started, allow, low, before):
@@ -1634,6 +1767,24 @@ def end_cte_scope(ctes):
     ctes.clear()
 
 
+def cte_header_follows(tokens, at):
+    """True when the name at tokens[at] is followed by AS and ( , or by a column list in parentheses and then AS and ( : the head of a common table expression.
+    WITH XMLNAMESPACES ( ... ) and WITH CHANGE_TRACKING_CONTEXT ( ... ) have a name and a ( too, and are no common table expression."""
+    after = at + 1
+    if after < len(tokens) and tokens[after][:2] == ("other", "("):
+        depth = 0
+        while after < len(tokens):
+            if tokens[after][:2] == ("other", "("):
+                depth += 1
+            elif tokens[after][:2] == ("other", ")"):
+                depth -= 1
+                if depth == 0:
+                    break
+            after += 1
+        after += 1
+    return after + 1 < len(tokens) and tokens[after][0] == "word" and tokens[after][1].lower() == "as" and tokens[after + 1][:2] == ("other", "(")
+
+
 def cte_name_registered(listing, naming):
     """True for a name in the WITH list that opens a statement, where a name is expected: not a table hint, not an OPENJSON WITH and not a WINDOW list."""
     return listing and naming
@@ -1643,13 +1794,32 @@ def own_or_built_in(key, one_part, call, own):
     """True for a one-part name of a common table expression that is in scope there and for a built-in rowset function (a one-part name with a call)."""
     if key is None or not one_part or key[0] != "dbo":
         return False
-    return own or (call and key[1] in BUILT_IN_ROWSETS)
+    return own or (call and key[1].lower() in BUILT_IN_ROWSETS)
+
+
+# The functions that read an object by its name or its ID (a name in a string, or a number that a query makes, reaches a table that the text does not name). A call
+# of one is refused by a one-part name in any case, bracketed or double-quoted, wherever it stands, unless the original holds a call of the same function.
+METADATA_FUNCTIONS = ("object_id", "object_name", "object_schema_name", "object_definition", "objectproperty", "objectpropertyex", "col_name", "col_length",
+                      "columnproperty", "index_col", "indexproperty", "indexkey_property", "ident_current", "ident_seed", "ident_incr", "type_id")
+
+
+def metadata_calls(sql):
+    """[(lower name, name as written)] for each function of METADATA_FUNCTIONS that the text calls (a one-part name before a ( ), once each, in order."""
+    tokens = sql_tokens(sql) or []
+    found = {}
+    for at, (kind, text) in enumerate(token[:2] for token in tokens):
+        if kind not in ("word", "bracket", "quoted") or at + 1 >= len(tokens) or tokens[at + 1][:2] != ("other", "(") or (at and tokens[at - 1][:2] == ("other", ".")):
+            continue
+        name = unquote_part(kind, text)
+        if name.isascii() and name.lower() in METADATA_FUNCTIONS:
+            found.setdefault(name.lower(), name)
+    return list(found.items())
 
 
 def unnamed_object_reads(sql, original):
     """[(written, why)]: each object that sql reads and original does not name, why 'unnamed'; a name that the parse cannot fold or read with certainty,
-    'unclear'; and [('', 'unreadable')] for a text that cannot be cut. A name is named when the original reads the same folded name: letter case, brackets
-    and double quotes do not count, and one part is dbo.<part>. A ## name and a three-part or four-part name count only when the original has them too."""
+    'unclear'; and [('', 'unreadable')] for a text that cannot be cut. A name is named when the original reads the same name as written: brackets
+    and double quotes do not count, letter case does (the copy may be case-sensitive), and one part is dbo.<part>. A ## name and a three-part or four-part name count only when the original has them too."""
     mine, theirs = objects_read(sql), objects_read(original)
     if mine is None:
         return [("", "unreadable")]
@@ -1663,6 +1833,8 @@ def unnamed_object_reads(sql, original):
         if unclear or key not in named:
             seen.add(written)
             found.append((written, "unclear" if unclear else "unnamed"))
+    called = {low for low, _ in metadata_calls(original)}
+    found.extend((written, "metadata") for low, written in metadata_calls(sql) if low not in called)
     if mine[1]:
         found.append(("", "dynamic"))
     return found
