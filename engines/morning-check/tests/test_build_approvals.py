@@ -1301,15 +1301,18 @@ def case_each_passed_variant_must_pass_the_variants_check_again(mod, env):
     reason = "a passed variant does not pass the variants check again"
     again = ("variant 'a': the text is the original after comments, brackets, a last semicolon, white space and letter case "
              "are normalized")
-    cases = [(SQL.upper().replace(" ", "  "), "a", again),
-             ("SELECT 1\nGO\nSELECT 2", "a", "variant 'a': a line holds only GO, which ends the batch"),
-             ("USE master\nSELECT 1", "a", "variant 'a': the text holds USE, which changes the database")]
+    # The names of rule 30 are compared in the case that they are written in, so DBO.POSTS is not the dbo.Posts of the original (#386).
+    unnamed = ("variant 'a': the text reads DBO.POSTS, an object that the original does not name, and a variant may read only the "
+               "objects that the original names, so the check refuses it")
+    cases = [(SQL.upper().replace(" ", "  "), "a", [again, unnamed]),
+             ("SELECT 1\nGO\nSELECT 2", "a", ["variant 'a': a line holds only GO, which ends the batch"]),
+             ("USE master\nSELECT 1", "a", ["variant 'a': the text holds USE, which changes the database"])]
     for text, name, expected in cases:
         check = passed_check(name)
         check["variants"][0]["variant_sql"] = text
         out = run_build(mod, env, {FID: check})
         assert out["status"] == "empty" and out["requests"] == [], out
-        assert out["no_request"] == [{"finding_id": FID, "reason": reason, "status": "ok", "reasons": [expected]}], out["no_request"]
+        assert out["no_request"] == [{"finding_id": FID, "reason": reason, "status": "ok", "reasons": expected}], out["no_request"]
     # One variant that fails again sinks the finding, and two names that differ only in letter case are one name.
     check = passed_check("a", "A")
     out = run_build(mod, env, {FID: check})
@@ -1597,7 +1600,9 @@ def case_a_stored_request_with_an_edited_variant_is_not_reused(mod, env):
                             ["variant 'second': the text holds USE, which changes the database"]),
         "the original text": (lambda v: v[1].update(variant_sql=SQL.lower()), "ok",
                               ["variant 'first': the text is the original after comments, brackets, a last semicolon, "
-                               "white space and letter case are normalized"]),
+                               "white space and letter case are normalized",
+                               "variant 'first': the text reads dbo.posts, an object that the original does not name, and a variant "
+                               "may read only the objects that the original names, so the check refuses it"]),
         "two names that are one": (lambda v: v[2].update(variant_name=" FIRST"), "ok",
                                    ["variant ' FIRST': an earlier variant has the same name"]),
         "a text that is no text": (lambda v: v[1].update(variant_sql=5), "precondition",
