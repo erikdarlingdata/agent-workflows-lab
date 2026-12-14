@@ -5300,8 +5300,8 @@ OFFLINE_INSTALL_PLANTS = [
      "IF @alter + @control + @take + @master_control + @schema + @trigger > 0", "problems_install_master_rights", "is not under IF @alter"),
     ("t6: install.sql makes no DENY of CREATE SYNONYM (#384 round 3, F8)", "INSTALL_TEXT", "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';",
      "N'SELECT 1;';", "problems_install_master_rights", "has 0 batches with a DENY CREATE SYNONYM TO"),
-    ("t6: the DENY of CREATE SYNONYM goes to fix_test and not to the agents' principal (#384 round 3, F8)", "INSTALL_TEXT", "QUOTENAME(N'$(agents_principal)') + N';';",
-     "QUOTENAME(N'fix_test') + N';';", "problems_install_master_rights", "is not the DENY to QUOTENAME(agents_principal)"),
+    ("t6: the DENY of CREATE SYNONYM goes to fix_test and not to the agents' principal (#384 round 3, F8)", "INSTALL_TEXT",
+     "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'fix_test') + N';';", "problems_install_master_rights", "is not the DENY to QUOTENAME(agents_principal)"),
     ("t6: the proof does not read CREATE SYNONYM (#384 round 3, F8)", "INSTALL_TEXT", "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)",
      "@synonym = 0", "problems_install_master_rights", "does not read CREATE SYNONYM in the copy"),
     ("t6: the proof reads CREATE SYNONYM in master and not in the copy (#384 round 3, F8)", "INSTALL_TEXT", "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)",
@@ -6703,7 +6703,7 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(re.search(r"low\|(\d+)", before).group(1), re.search(r"low\|(\d+)", after).group(1), "the rows of dbo.Posts changed")
             code, text = live_admin(use + as_agents + "CREATE TRIGGER awl_f2_trg ON DATABASE FOR DROP_SYNONYM AS RETURN;\nGO\n")
             self.assertNotEqual(code, 0, "the agents' login made a database DDL trigger: " + text[:300])
-            self.assertIn("permission denied", text.lower())
+            self.assertIn("Msg 2104", text)
             code, text = live_admin(trigger)
             self.assertIn("triggers|0", text, "a database DDL trigger was made")
         finally:
@@ -6723,7 +6723,7 @@ class LiveTests(unittest.TestCase):
         use = f"USE [{SETTINGS['database']}];\nGO\n"
         drop = (use + "DROP TABLE IF EXISTS dbo.awl_own_t;\nIF SCHEMA_ID(N'awl_own1') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_own1;\nEND;\n"
                 "IF SCHEMA_ID(N'awl_own2') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_own2;\nEND;\n"
-                "IF DATABASE_PRINCIPAL_ID(N'awl_role_o') IS NOT NULL\nBEGIN\n    DROP ROLE awl_role_o;\nEND;\nGO\n")
+                "IF DATABASE_PRINCIPAL_ID(N'awl_role_o') IS NOT NULL\nBEGIN\n    ALTER ROLE awl_role_o DROP MEMBER [awl_agents];\n    DROP ROLE awl_role_o;\nEND;\nGO\n")
         shapes = (("a schema of the agents' user", "CREATE SCHEMA awl_own1 AUTHORIZATION awl_agents;\nGO\n", "awl_own1 (owner awl_agents)"),
                   ("a schema of a role that the agents' user is a member of",
                    "CREATE ROLE awl_role_o;\nGO\nALTER ROLE awl_role_o ADD MEMBER awl_agents;\nGO\nCREATE SCHEMA awl_own2 AUTHORIZATION awl_role_o;\nGO\n", "awl_own2 (owner awl_role_o)"),
@@ -7210,7 +7210,7 @@ class CatalogLiveTests(unittest.TestCase):
         one that was made before the DENY) is a row of the snapshot of its own kind, so a new trigger, a DISABLE and an ALTER of it are each refused."""
         code, text = self.agents("CREATE TRIGGER awl_cat_trg0 ON DATABASE FOR DROP_SYNONYM AS RETURN;")
         self.assertNotEqual(code, 0, "the agents' login made a database DDL trigger: " + text[:300])
-        self.assertIn("permission denied", text.lower())
+        self.assertIn("Msg 2104", text)
         try:
             self.assert_passes("before")
             self.admin("CREATE TRIGGER awl_cat_trg ON DATABASE FOR DROP_SYNONYM AS RETURN;\nGO\n")
