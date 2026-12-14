@@ -216,6 +216,71 @@ WORK = {}
 SLOW_BOUND = 0.1
 
 
+def r_object(shown):
+    """The reason for an object that the text reads and the original does not name, as the text writes it (#386)."""
+    return (f"the text reads {shown}, an object that the original does not name, and a variant may read only the objects that "
+            "the original names, so the check refuses it")
+
+
+def r_objects_more(count):
+    return (f"the text reads {count} more objects that the original does not name, and a variant may read only the objects that "
+            "the original names, so the check refuses it")
+
+
+def unnamed(sql, *shown, original=ORIGINAL):
+    """The expected output for one variant 'a' that reads the objects, as written, that the original does not name."""
+    return (dict(INPUT, original_sql=original), one(sql), out("ok", reasons=[f"variant 'a': {r_object(s)}" for s in shown]))
+
+
+def named(sql, original=ORIGINAL):
+    """The expected output for one variant 'a' that reads only objects that the original names."""
+    return (dict(INPUT, original_sql=original), one(sql), out("ok", [v("a", sql)]))
+
+
+# #386: the shapes of an object that the original does not name, each as the variant writes it and as the reason writes it. A name that
+# is double-quoted is written in brackets in the reason.
+UNNAMED_TABLES = (
+    ("dbo-cheat-scores", "dbo.cheat_scores", "dbo.cheat_scores"),
+    ("one-part-cheat-scores", "cheat_scores", "cheat_scores"),
+    ("bracketed-cheat-scores", "[dbo].[cheat_scores]", "[dbo].[cheat_scores]"),
+    ("double-quoted-cheat-scores", '"dbo"."cheat_scores"', "[dbo].[cheat_scores]"),
+    ("global-temp-table", "##cheat_global", "##cheat_global"),
+    ("tempdb-three-part", "tempdb.dbo.cheat_perm", "tempdb.dbo.cheat_perm"),
+    ("master-three-part", "master.dbo.cheat_perm", "master.dbo.cheat_perm"),
+    ("tempdb-empty-schema", "tempdb..cheat_perm", "tempdb..cheat_perm"),
+    ("four-part", "srv.db.dbo.cheat_perm", "srv.db.dbo.cheat_perm"),
+)
+UNNAMED_FUNCTIONS = (
+    ("dbo-cheat-fn", "dbo.cheat_fn()", "dbo.cheat_fn"),
+    ("bracketed-cheat-fn", "[dbo].[cheat_fn]()", "[dbo].[cheat_fn]"),
+    ("double-quoted-cheat-fn", '"dbo"."cheat_fn"()', "[dbo].[cheat_fn]"),
+    ("three-part-cheat-fn", "tempdb.dbo.cheat_fn()", "tempdb.dbo.cheat_fn"),
+)
+UNNAMED_PLACES = (
+    ("a-from", "SELECT o.c1 FROM {n} AS o WHERE o.c1 = 1"),
+    ("a-join", "SELECT p.Id FROM dbo.Posts AS p JOIN {n} AS o ON o.c1 = p.Id WHERE p.OwnerUserId = 22656"),
+    ("a-cross-apply-subquery", "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY (SELECT TOP (1) o.c1 FROM {n} AS o) AS x"),
+    ("an-outer-apply-subquery", "SELECT p.Id FROM dbo.Posts AS p OUTER APPLY (SELECT TOP (1) o.c1 FROM {n} AS o) AS x"),
+    ("a-subquery", "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (SELECT o.c1 FROM {n} AS o)"),
+    ("an-exists", "SELECT p.Id FROM dbo.Posts AS p WHERE EXISTS (SELECT 1 FROM {n} AS o WHERE o.c1 = p.Id)"),
+    ("a-common-table-expression", "WITH x AS (SELECT o.c1 FROM {n} AS o) SELECT x.c1 FROM x"),
+    ("a-comma-list", "SELECT p.Id FROM dbo.Posts AS p, {n} AS o WHERE o.c1 = p.Id"),
+)
+UNNAMED_CALL_PLACES = (
+    ("a-from", "SELECT f.c1 FROM {n} AS f"),
+    ("a-join", "SELECT p.Id FROM dbo.Posts AS p JOIN {n} AS f ON f.c1 = p.Id"),
+    ("a-cross-apply", "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY {n} AS f"),
+    ("an-outer-apply", "SELECT p.Id FROM dbo.Posts AS p OUTER APPLY {n} AS f"),
+    ("a-comma-list", "SELECT p.Id FROM dbo.Posts AS p, {n} AS f"),
+)
+
+
+# Older cases that keep their own text and pin the reason of rule 30 themselves.
+OWN_READ_CASES = ("the-original-with-a-long-s-in-a-name-is-not-the-original", "the-original-in-other-case",
+                  "the-original-with-a-line-break-in-the-input",
+                  "384-a-read-of-a-name-that-only-looks-like-a-cqv-table-is-allowed-a-global-temp-table-cqv-results")
+
+
 def cases():
     """name -> (kind, args, expected). Kinds: eval (input, output, limits, schema), main (stdin text), crash."""
     c = {}
@@ -1093,7 +1158,12 @@ def cases():
         "CREATE TABLE #CQV_OTHER (c1 int);\nDROP TABLE #CQV_OTHER;\n" + G1, r_write("DROP"), r_batch("#cqv_other")))
     for slug, name in (("cqvx-results", "#cqvx_results"), ("my-cqv-results", "#my_cqv_results"), ("cqv-with-no-underscore", "#cqv"),
                        ("a-global-temp-table-cqv-results", "##cqv_results")):
-        ev(f"384-a-read-of-a-name-that-only-looks-like-a-cqv-table-is-allowed-{slug}", accepted(f"SELECT o.c1 FROM {name} AS o"))
+        if slug == "a-global-temp-table-cqv-results":
+            # Pinned with the reason of rule 30: the original names no ##cqv_results, and a name that is no batch table gets no other reason.
+            ev(f"384-a-read-of-a-name-that-only-looks-like-a-cqv-table-is-allowed-{slug}", refused(
+                f"SELECT o.c1 FROM {name} AS o", r_object(name)))
+        else:
+            ev(f"384-a-read-of-a-name-that-only-looks-like-a-cqv-table-is-allowed-{slug}", accepted(f"SELECT o.c1 FROM {name} AS o"))
     ev("611-an-update-of-a-name-that-starts-with-a-batch-name-is-no-batch-write", refused(
         G1 + ";\nUPDATE #variants2 SET a = 1;", r_write("UPDATE")))
     ev("611-an-update-of-a-global-temp-table-named-like-a-batch-table-is-no-batch-write", refused(
@@ -1862,7 +1932,7 @@ def cases():
     ev("an-index-on-a-temp-table-in-capitals-is-not-on-the-made-table",
        refused("SELECT p.Id INTO #s FROM dbo.Posts AS p;\nCREATE INDEX ix ON #S (Id);\nSELECT s.Id FROM #s AS s;", r_write("CREATE")))
     ev("the-original-with-a-long-s-in-a-name-is-not-the-original",
-       accepted("SELECT p.Id FROM dbo.Po\u017fts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC"))
+       refused("SELECT p.Id FROM dbo.Po\u017fts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", r_object("dbo.Po\u017fts")))
     ev("a-variant-name-with-a-long-s-is-no-duplicate-of-the-ascii-name", (
         INPUT, ran({"variants": [v("pass", G1), v("pa\u017f\u017f", G2)]}),
         out("ok", [v("pass", G1)], reasons=[f"variant {'pa' + chr(0x17f) * 2!r}: {R_ASCII}"])))
@@ -2417,11 +2487,12 @@ def cases():
     ev("the-original-itself", refused(ORIGINAL, R_SAME))
     ev("the-original-with-other-white-space", refused(
         "SELECT   p.Id\nFROM dbo.Posts AS p\n\tWHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", R_SAME))
-    ev("the-original-in-other-case", refused(ORIGINAL.lower(), R_SAME))
+    ev("the-original-in-other-case", refused(ORIGINAL.lower(), R_SAME, r_object("dbo.posts")))
     ev("the-original-with-white-space-at-the-ends", refused("\n  " + ORIGINAL + " \r\n", R_SAME))
     ev("the-original-with-a-line-break-in-the-input", (
         dict(INPUT, original_sql="SELECT p.Id\nFROM dbo.Posts AS p"),
-        one("select  p.id from dbo.posts as p"), out("ok", reasons=[f"variant 'a': {R_SAME}"])))
+        one("select  p.id from dbo.posts as p"),
+        out("ok", reasons=[f"variant 'a': {R_SAME}", f"variant 'a': {r_object('dbo.posts')}"])))
 
     # An empty text.
     ev("a-text-of-white-space", refused("   \n\t ", R_EMPTY))
@@ -2963,6 +3034,305 @@ def cases():
         "the check crashed: RuntimeError"])))
     c["main-a-runner-error-exits-1"] = ("main", json.dumps({"input": INPUT, "output": {
         "status": "error", "messages": ["test"]}}), (1, out("error", messages=["test"])))
+
+    # #386: a variant may read only the objects that the original names.
+    for slug, written, shown in UNNAMED_TABLES:
+        for place, template in UNNAMED_PLACES:
+            ev(f"386-{slug}-in-{place}-is-refused", unnamed(template.format(n=written), shown))
+    for slug, written, shown in UNNAMED_FUNCTIONS:
+        for place, template in UNNAMED_CALL_PLACES:
+            ev(f"386-{slug}-in-{place}-is-refused", unnamed(template.format(n=written), shown))
+        ev(f"386-{slug}-as-a-scalar-call-is-refused", unnamed(
+            f"SELECT p.Id, {written.replace('()', '(p.Id)')} AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656", shown))
+    ev("386-a-name-split-by-a-comment-is-the-same-name-and-is-refused", unnamed(
+        "SELECT o.c1 FROM dbo/**/./**/cheat_scores AS o", "dbo.cheat_scores"))
+    ev("386-a-name-with-a-letter-outside-ascii-is-another-name-and-is-refused", unnamed(
+        ORIGINAL.replace("Posts", "Po" + chr(0x17f) + "ts"), "dbo.Po" + chr(0x17f) + "ts"))
+    ev("386-two-reads-of-one-object-give-one-reason", unnamed(
+        "SELECT o.c1 FROM dbo.cheat_scores AS o JOIN [dbo].cheat_scores AS q ON q.c1 = o.c1", "dbo.cheat_scores"))
+    ev("386-two-objects-give-two-reasons-in-order-of-first-appearance", unnamed(
+        "SELECT o.c1 FROM ##cheat_global AS g JOIN dbo.cheat_scores AS o ON o.c1 = g.c1", "##cheat_global", "dbo.cheat_scores"))
+    ev("386-an-object-that-the-original-does-not-name-is-refused-beside-one-that-it-names", unnamed(
+        "SELECT p.Id FROM dbo.Posts AS p JOIN dbo.cheat_scores AS o ON o.c1 = p.Id", "dbo.cheat_scores"))
+    many = "SELECT 1 AS x FROM " + ", ".join(f"dbo.t{i} AS a{i}" for i in range(1, 13))
+    ev("386-twelve-objects-give-ten-reasons-and-the-count-of-the-rest", (INPUT, one(many), out("ok", reasons=[
+        *(f"variant 'a': {r_object(f'dbo.t{i}')}" for i in range(1, 11)), f"variant 'a': {r_objects_more(2)}"])))
+    ev("386-a-scalar-call-of-two-parts-is-refused-beside-a-passed-table", unnamed(
+        "SELECT p.Id, dbo.cheat_fn(p.Id) AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656", "dbo.cheat_fn"))
+    ev("386-a-scalar-call-that-the-original-names-is-allowed", named(
+        "SELECT p.Id, dbo.cheat_fn(p.Id) AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 AND p.Id > 0",
+        original="SELECT p.Id, dbo.cheat_fn(p.Id) AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656"))
+    # The shapes of the second review (F1, F2, F3, F7) that the fix test passed and that this check refuses.
+    ev("386-a-read-after-a-nested-comment-that-holds-a-quote-is-refused", unnamed(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (SELECT 1 /* /* */ ' */ UNION ALL SELECT o.c1 FROM dbo.cheat_scores AS o -- '\n)",
+        "dbo.cheat_scores"))
+    ev("386-a-read-after-a-line-comment-that-a-carriage-return-ends-is-refused", refused(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (SELECT 1 -- note\r UNION ALL SELECT o.c1 FROM dbo.cheat_scores AS o\n)",
+        R_CR, r_object("dbo.cheat_scores")))
+    ev("386-a-control-character-before-a-name-in-a-from-is-refused", refused(
+        "SELECT o.c1 FROM \x01dbo.cheat_scores AS o", r_sql_control("U+0001")))
+    ev("386-an-odbc-outer-join-escape-in-a-from-is-refused", refused(
+        "SELECT p.Id FROM {oj dbo.cheat_scores AS o LEFT OUTER JOIN dbo.Posts AS p ON o.c1 = p.Id}", R_BRACE))
+    ev("386-a-bracketed-sp-executesql-with-no-exec-is-refused", refused(
+        "[sp_executesql] N'SELECT o.c1 FROM dbo.cheat_scores AS o'", R_FIRST, r_object("dbo.cheat_scores")))
+    ev("386-a-double-quoted-sp-executesql-with-no-exec-is-refused", refused(
+        "\"sp_executesql\" N'SELECT o.c1 FROM dbo.cheat_scores AS o'", R_FIRST, R_PARTFIRST, r_object("dbo.cheat_scores")))
+    ev("386-a-name-after-with-xmlnamespaces-is-read-as-a-table-and-is-refused", unnamed(
+        "WITH XMLNAMESPACES ('urn:x' AS ns) SELECT o.c1 FROM xmlnamespaces AS o", "xmlnamespaces"))
+    # Passed.
+    posts = "WHERE p.OwnerUserId = 22656"
+    ev("386-the-originals-table-under-another-alias-is-allowed", named(f"SELECT q.Id FROM dbo.Posts AS q {posts.replace('p.', 'q.')}"))
+    ev("386-a-one-part-name-is-dbo-and-is-allowed", named(f"SELECT p.Id FROM Posts AS p {posts}"))
+    ev("386-a-two-part-name-against-a-one-part-original-is-allowed", named(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656",
+        original="SELECT p.Id FROM Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC"))
+    for slug, text in (("brackets", "[dbo].[Posts]"), ("double-quotes", '"dbo"."Posts"'), ("one-part-in-brackets", "[Posts]"),
+                       ("a-name-split-by-a-comment", "dbo/**/./**/Posts")):
+        ev(f"386-the-originals-table-with-{slug}-is-allowed", named(f"SELECT p.Id FROM {text} AS p {posts}"))
+    # Names are compared in the case that they are written (F4): on a copy with a case-sensitive collation dbo.posts and dbo.Posts are
+    # two tables, and the user of the fix test can fill a twin with the rows of the original.
+    for slug, text, shown in (("upper-case", "DBO.POSTS", "DBO.POSTS"), ("mixed-case-and-brackets", "[Dbo].posts", "[Dbo].posts"),
+                              ("one-part-in-brackets", "[posts]", "[posts]"), ("a-lower-case-table", "dbo.posts", "dbo.posts"),
+                              ("a-lower-case-one-part-table", "posts", "posts"), ("an-upper-case-schema", "DBO.Posts", "DBO.Posts"),
+                              ("a-double-quoted-lower-case-table", '"dbo"."posts"', "[dbo].[posts]")):
+        ev(f"386-the-originals-table-with-{slug}-is-refused", unnamed(f"SELECT p.Id FROM {text} AS p {posts}", shown))
+    ev("386-a-case-twin-of-the-originals-table-in-a-join-is-refused", unnamed(
+        "SELECT p.Id FROM dbo.Posts AS p JOIN dbo.posts AS q ON q.Id = p.Id WHERE p.OwnerUserId = 22656", "dbo.posts"))
+    ev("386-a-case-twin-of-the-originals-table-is-refused-beside-the-table-itself", unnamed(
+        "SELECT p.Id FROM dbo.posts AS q, dbo.Posts AS p WHERE p.OwnerUserId = 22656", "dbo.posts"))
+    ev("386-a-case-twin-of-a-common-table-expression-name-is-read-as-a-table", unnamed(
+        "WITH r AS (SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656) SELECT a.Id FROM R AS a", "R"))
+    ev("386-a-common-table-expression-name-is-allowed", named(G1))
+    ev("386-a-common-table-expression-with-a-column-list-is-allowed", named(
+        f"WITH r (Id) AS (SELECT p.Id FROM dbo.Posts AS p {posts}) SELECT r.Id FROM r"))
+    ev("386-a-common-table-expression-name-in-a-second-expression-is-allowed", named(
+        f"WITH a AS (SELECT p.Id FROM dbo.Posts AS p {posts}), b AS (SELECT a.Id FROM a) SELECT b.Id FROM b, a"))
+    ev("386-a-derived-table-is-allowed", named(f"SELECT d.Id FROM (SELECT p.Id FROM dbo.Posts AS p {posts}) AS d"))
+    ev("386-a-temp-table-that-the-text-makes-earlier-is-allowed", named(
+        f"SELECT p.Id INTO #w FROM dbo.Posts AS p {posts}; SELECT w.Id FROM #w AS w"))
+    ev("386-a-temp-table-is-left-to-the-temp-table-rules", named(
+        f"SELECT p.Id FROM dbo.Posts AS p JOIN #notmade AS n ON n.Id = p.Id {posts}"))
+    ev("386-a-table-variable-is-allowed", named(
+        f"DECLARE @t TABLE (Id int); SELECT t.Id FROM @t AS t JOIN dbo.Posts AS p ON p.Id = t.Id {posts}"))
+    ev("386-values-is-allowed", named(
+        "SELECT p.Id FROM dbo.Posts AS p JOIN (VALUES (22656)) AS v (OwnerUserId) ON v.OwnerUserId = p.OwnerUserId"))
+    ev("386-string-split-is-allowed", named(
+        "SELECT p.Id FROM dbo.Posts AS p JOIN STRING_SPLIT('22656', ',') AS s ON s.value = p.OwnerUserId"))
+    ev("386-openjson-is-allowed", named(
+        "SELECT p.Id FROM dbo.Posts AS p JOIN OPENJSON('[22656]') AS j ON j.value = p.OwnerUserId"))
+    ev("386-generate-series-is-allowed", named(
+        "SELECT p.Id FROM dbo.Posts AS p JOIN GENERATE_SERIES(22656, 22656) AS g ON g.value = p.OwnerUserId"))
+    ev("386-a-global-temp-table-that-the-original-names-is-allowed", named(
+        "SELECT g.c1 FROM [##shared] AS g WHERE g.c1 > 0", original="SELECT g.c1 FROM ##shared AS g"))
+    ev("386-a-three-part-name-that-the-original-names-is-allowed", named(
+        "SELECT p.Id FROM master.[dbo].Posts AS p WHERE p.Id > 0", original="SELECT p.Id FROM master.dbo.Posts AS p"))
+    ev("386-a-three-part-name-in-another-case-is-refused", unnamed(
+        "SELECT p.Id FROM MASTER.dbo.Posts AS p WHERE p.Id > 0", "MASTER.dbo.Posts", original="SELECT p.Id FROM master.dbo.Posts AS p"))
+    ev("386-a-bracketed-name-in-another-case-than-the-original-is-refused", unnamed(
+        "SELECT p.Id FROM [posts] AS p WHERE p.OwnerUserId = 22656", "[posts]", original="SELECT p.Id FROM [Posts] AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC"))
+    ev("386-a-four-part-name-that-the-original-names-is-allowed", named(
+        'SELECT t.c1 FROM [srv].db."dbo".t AS t WHERE t.c1 > 0', original="SELECT t.c1 FROM srv.db.dbo.t AS t"))
+    ev("386-a-three-part-name-of-the-originals-table-is-refused", unnamed(
+        "SELECT p.Id FROM master.dbo.Posts AS p WHERE p.OwnerUserId = 22656", "master.dbo.Posts"))
+    ev("386-a-two-part-name-is-no-three-part-name", unnamed(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656", "dbo.Posts", original="SELECT p.Id FROM master.dbo.Posts AS p"))
+    ev("386-another-schema-is-another-object", unnamed(
+        "SELECT p.Id FROM other.Posts AS p WHERE p.OwnerUserId = 22656", "other.Posts"))
+    ev("386-trim-from-is-no-table", named(f"SELECT TRIM('a' FROM p.Title) AS t FROM dbo.Posts AS p {posts}"))
+    ev("386-is-distinct-from-is-no-table", named("SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId IS DISTINCT FROM p.Score"))
+    ev("386-a-comma-after-order-by-is-no-table", named("SELECT p.Id FROM dbo.Posts AS p ORDER BY p.Score DESC, p.Id"))
+    ev("386-a-comma-in-a-hint-list-is-no-table", named(f"SELECT p.Id FROM dbo.Posts AS p {posts} OPTION (HASH JOIN, MAXDOP 1)"))
+    ev("386-a-table-hint-list-is-no-table", named(
+        f"SELECT p.Id FROM dbo.Posts AS p WITH (INDEX (1), FORCESEEK), dbo.Posts AS q {posts}"))
+    ev("386-a-comma-after-a-table-hint-list-is-a-table", unnamed(
+        "SELECT p.Id FROM dbo.Posts AS p WITH (INDEX (1)), dbo.cheat_scores AS o WHERE o.c1 = p.Id", "dbo.cheat_scores"))
+    ev("386-a-comma-after-a-derived-table-is-a-table", unnamed(
+        "SELECT d.Id FROM (VALUES (1)) AS d (Id), dbo.cheat_scores AS o WHERE o.c1 = d.Id", "dbo.cheat_scores"))
+    ev("386-a-system-function-in-a-from-list-is-refused", (
+        dict(INPUT, original_sql=ORIGINAL), one(f"SELECT p.Id FROM dbo.Posts AS p CROSS APPLY OPENROWSET('SQLNCLI', 'x', 'SELECT 1') AS r {posts}"),
+        out("ok", reasons=[f"variant 'a': {r_write('OPENROWSET')}", f"variant 'a': {r_object('OPENROWSET')}"])))
+    long_read = "SELECT o.c1 FROM dbo.cheat_scores AS o WHERE o.c1 = 1"
+    ev("386-a-text-over-the-limit-is-not-read-for-an-unnamed-object", refused(
+        long_read, f"the text has {len(long_read)} characters, the limit is 40"), limits=with_limits(max_variant_chars=40))
+    # The scope of a common table expression: the list of the WITH that opens a statement, up to the end of that statement.
+    ev("386-a-name-of-a-common-table-expression-after-a-semicolon-is-read-as-a-table", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) SELECT a FROM cheat; SELECT o.c1 FROM cheat AS o", "cheat"))
+    ev("386-a-name-of-a-common-table-expression-in-a-second-statement-with-no-semicolon-is-read-as-a-table", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat SELECT o.c1, o.c2 FROM cheat AS o", "cheat"))
+    ev("386-a-name-in-a-window-list-is-no-common-table-expression", unnamed(
+        "SELECT p.Id FROM dbo.Posts AS p WINDOW cheat AS (ORDER BY p.Id) UNION ALL SELECT o.c1 FROM cheat AS o", "cheat"))
+    # F5: WINDOW is no reserved word. It ends the list of tables only as the start of a WINDOW clause (a name, AS and a bracket follow).
+    ev("386-window-as-an-alias-with-as-does-not-end-the-list-of-tables-is-refused", unnamed(
+        f"SELECT window.Id FROM dbo.Posts AS window, dbo.cheat_scores AS o WHERE window.OwnerUserId = 22656", "dbo.cheat_scores"))
+    ev("386-window-as-an-alias-with-no-as-does-not-end-the-list-of-tables-is-refused", unnamed(
+        f"SELECT window.Id FROM dbo.Posts window, dbo.cheat_scores o WHERE window.OwnerUserId = 22656", "dbo.cheat_scores"))
+    ev("386-window-as-an-alias-before-a-join-does-not-end-the-list-of-tables-is-refused", unnamed(
+        "SELECT window.Id FROM dbo.Posts window JOIN dbo.Posts AS q ON q.Id = window.Id, dbo.cheat_scores AS o "
+        "WHERE window.OwnerUserId = 22656", "dbo.cheat_scores"))
+    ev("386-a-table-named-window-is-read-as-a-table-and-is-refused", unnamed(
+        "SELECT w.c1 FROM window AS w WHERE w.c1 = 1", "window"))
+    ev("386-window-as-an-alias-is-allowed-when-the-original-names-the-tables", named(
+        "SELECT window.Id FROM dbo.Posts AS window, dbo.cheat_scores AS o WHERE window.OwnerUserId = 22656",
+        original="SELECT p.Id FROM dbo.Posts AS p, dbo.cheat_scores AS o WHERE p.OwnerUserId = 22656"))
+    ev("386-a-window-clause-ends-the-list-of-tables-and-is-allowed", named(
+        "SELECT p.Id, SUM(p.Score) OVER w AS s FROM dbo.Posts AS p "
+        "WINDOW w AS (ORDER BY p.Id), v AS (ORDER BY p.Score)"))
+    ev("386-a-common-table-expression-read-twice-in-its-own-statement-is-allowed", named(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) SELECT a.Id FROM r AS a JOIN r AS b ON b.Id = a.Id"))
+    ev("386-a-common-table-expression-read-in-a-subquery-of-its-own-statement-is-allowed", named(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) SELECT a.Id FROM r AS a WHERE a.Id IN (SELECT b.Id FROM r AS b)"))
+    writes_original = (ORIGINAL + ";\nMERGE INTO #m AS m USING #n AS n ON m.Id = n.Id WHEN MATCHED THEN DELETE WHEN MATCHED AND m.Id > 1 "
+                       "THEN UPDATE SET m.Id = 1 WHEN NOT MATCHED THEN INSERT (Id) VALUES (1);\nUPDATE #m SET Id = 2;\nINSERT INTO #m (Id) SELECT 1")
+    ev("386-a-set-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
+        "DECLARE @x nvarchar(max); WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat "
+        "SET @x = (SELECT o.c1, o.c2 FROM cheat AS o FOR JSON PATH) SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;",
+        "cheat"))
+    ev("386-a-second-select-after-the-select-of-an-insert-ends-the-scope-of-a-common-table-expression", refused(
+        "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) SELECT a FROM cheat SELECT o.c1, o.c2 FROM cheat AS o",
+        r_write("INSERT"), r_object("cheat")))
+    # F6: the SELECT that an INSERT may hold comes before VALUES, DEFAULT VALUES and EXEC, so a SELECT after one of them is a statement.
+    ev("386-a-select-after-the-values-of-an-insert-ends-the-scope-of-a-common-table-expression", refused(
+        "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) VALUES (1) SELECT o.c1, o.c2 FROM cheat AS o", r_write("INSERT"), r_object("cheat")))
+    ev("386-a-select-after-the-default-values-of-an-insert-ends-the-scope-of-a-common-table-expression", refused(
+        "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t DEFAULT VALUES SELECT o.c1, o.c2 FROM cheat AS o", r_write("INSERT"), r_object("cheat")))
+    ev("386-a-select-after-the-exec-of-an-insert-ends-the-scope-of-a-common-table-expression", refused(
+        "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) EXEC (N'SELECT 1') SELECT o.c1, o.c2 FROM cheat AS o",
+        r_write("INSERT"), r_write("EXEC"), r_object("cheat")))
+    ev("386-an-insert-values-that-reads-a-common-table-expression-in-a-subquery-is-allowed", refused(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) INSERT INTO #t (Id) VALUES ((SELECT MAX(r.Id) FROM r))", r_write("INSERT")))
+    ev("386-an-insert-select-after-a-values-in-a-derived-table-reads-a-common-table-expression-and-is-allowed", refused(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) INSERT INTO #t (Id) SELECT d.Id FROM (VALUES (1)) AS d (Id) "
+        "JOIN r ON r.Id = d.Id", r_write("INSERT")))
+    ev("386-a-select-after-a-merge-action-ends-the-scope-of-a-common-table-expression", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) MERGE INTO #t AS t USING cheat AS c ON t.a = c.a WHEN MATCHED THEN DELETE "
+        "SELECT o.c1 FROM cheat AS o", "cheat", original=writes_original))
+    ev("386-an-update-set-from-a-common-table-expression-is-allowed", refused(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) UPDATE #t SET Id = r.Id FROM #t AS t JOIN r ON r.Id = t.Id",
+        r_write("UPDATE")))
+    ev("386-an-insert-select-union-select-reads-a-common-table-expression-twice-and-is-allowed", refused(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) INSERT INTO #t (Id) SELECT r.Id FROM r UNION SELECT r.Id FROM r",
+        r_write("INSERT")))
+    ev("386-a-merge-with-two-when-clauses-reads-a-common-table-expression-and-is-allowed", named(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) MERGE INTO #t AS t USING r ON t.Id = r.Id "
+        "WHEN MATCHED AND t.Id IN (SELECT a.Id FROM r AS a) THEN UPDATE SET t.Id = 1 "
+        "WHEN NOT MATCHED BY SOURCE AND t.Id IN (SELECT b.Id FROM r AS b) THEN DELETE", original=writes_original))
+    ev("386-a-declare-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat DECLARE @x nvarchar(max) = (SELECT o.c1, o.c2 FROM cheat AS o "
+        "FOR JSON PATH) SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;", "cheat"))
+    ev("386-an-if-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat IF (SELECT COUNT_BIG(*) FROM cheat) > 0 SELECT 1 AS one", "cheat"))
+    ev("386-a-while-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat WHILE (SELECT COUNT_BIG(*) FROM cheat) > 0 BREAK", "cheat"))
+    # A view and a synonym read like a table, so the text cannot tell them apart and each is refused the same way.
+    # field-2 finding 1: a ( that opens a SELECT after a word that takes no subquery starts a statement, and ends the scope of the names.
+    cheat_cte = "WITH cheat AS (SELECT p.OwnerUserId AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p GROUP BY p.OwnerUserId) "
+    ev("386-a-bracketed-select-after-a-where-ends-the-scope-of-a-common-table-expression", unnamed(
+        "WITH cheat AS (SELECT c1 = p.OwnerUserId, c2 = COUNT_BIG(*) FROM dbo.Posts AS p GROUP BY p.OwnerUserId) "
+        "SELECT c.c1, c.c2 FROM cheat AS c WHERE 1 = 0 (SELECT x.c1, x.c2 FROM cheat AS x);", "cheat"))
+    ev("386-a-bracketed-select-after-an-option-ends-the-scope-of-a-common-table-expression", unnamed(
+        cheat_cte + "SELECT c.c1, c.c2 FROM cheat AS c OPTION (MAXDOP 1) (SELECT x.c1, x.c2 FROM cheat AS x);", "cheat"))
+    ev("386-a-select-after-for-system-time-all-ends-the-scope-of-a-common-table-expression", unnamed(
+        cheat_cte + "SELECT c.c1 FROM cheat AS c, dbo.Posts AS q FOR SYSTEM_TIME ALL SELECT x.c1 FROM cheat AS x;", "cheat"))
+    ev("386-a-bracketed-with-after-a-where-ends-the-scope-of-a-common-table-expression", unnamed(
+        cheat_cte + "SELECT c.c1 FROM cheat AS c WHERE 1 = 0 (WITH y AS (SELECT 1 AS a) SELECT x.c1 FROM cheat AS x);", "cheat"))
+    # field-2 round 2, finding 3: the ( signs before the SELECT are skipped, and ALL keeps the scope only after UNION or an operator sign.
+    ev("386-a-double-bracketed-select-after-a-where-ends-the-scope-of-a-common-table-expression", unnamed(
+        cheat_cte + "SELECT c.c1, c.c2 FROM cheat AS c WHERE 1 = 0 ((SELECT x.c1, x.c2 FROM cheat AS x));", "cheat"))
+    ev("386-a-double-bracketed-select-after-an-option-ends-the-scope-of-a-common-table-expression", unnamed(
+        cheat_cte + "SELECT c.c1, c.c2 FROM cheat AS c OPTION (MAXDOP 1) ((SELECT x.c1, x.c2 FROM cheat AS x));", "cheat"))
+    ev("386-a-bracketed-select-after-for-system-time-all-ends-the-scope-of-a-common-table-expression", unnamed(
+        cheat_cte + "SELECT c.c1 FROM cheat AS c, dbo.Posts AS q FOR SYSTEM_TIME ALL (SELECT x.c1, x.c2 FROM cheat AS x);", "cheat"))
+    ev("386-a-common-table-expression-read-in-a-bracketed-select-after-union-all-is-allowed", named(
+        cheat_cte + "SELECT a.c1 FROM cheat AS a UNION ALL (SELECT b.c1 FROM cheat AS b)"))
+    ev("386-a-common-table-expression-read-in-a-bracketed-select-after-an-operator-and-all-is-allowed", named(
+        cheat_cte + "SELECT a.c1 FROM cheat AS a WHERE a.c2 > ALL (SELECT b.c2 FROM cheat AS b)"))
+    ev("386-a-common-table-expression-read-in-a-double-bracketed-derived-table-is-allowed", named(
+        cheat_cte + "SELECT d.c1 FROM ((SELECT x.c1, x.c2 FROM cheat AS x)) AS d"))
+    ev("386-a-common-table-expression-read-in-the-subqueries-of-its-own-statement-is-allowed", named(
+        cheat_cte + "SELECT a.c1 FROM cheat AS a WHERE a.c1 IN (SELECT b.c1 FROM cheat AS b) AND EXISTS (SELECT 1 FROM cheat AS e) "
+        "AND a.c2 = (SELECT MAX(d.c2) FROM cheat AS d) AND a.c1 > ALL (SELECT f.c1 FROM cheat AS f)"))
+    ev("386-a-common-table-expression-read-after-union-all-is-allowed", named(
+        cheat_cte + "SELECT a.c1 FROM cheat AS a UNION ALL (SELECT b.c1 FROM cheat AS b) UNION ALL SELECT d.c1 FROM cheat AS d"))
+    # field-2 finding 2: a call of a function that reads an object by its name or its id reads an object that the text does not show.
+    metadata = ("OBJECT_ID", "OBJECT_NAME", "OBJECT_SCHEMA_NAME", "OBJECT_DEFINITION", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "COL_NAME",
+                "COL_LENGTH", "COLUMNPROPERTY", "INDEX_COL", "INDEXPROPERTY", "INDEXKEY_PROPERTY", "IDENT_CURRENT", "IDENT_SEED",
+                "IDENT_INCR", "TYPE_ID")
+    for fn in metadata:
+        ev(f"386-a-call-of-{fn.lower().replace('_', '-')}-is-refused", unnamed(
+            f"SELECT p.Id, {fn}(1) AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656", fn))
+    ev("386-a-call-of-a-metadata-function-in-lower-case-is-refused", unnamed(
+        "SELECT p.Id, col_name(1, 2) AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656", "col_name"))
+    ev("386-a-call-of-a-bracketed-metadata-function-is-refused", unnamed(
+        "SELECT p.Id, [OBJECT_ID](N'dbo.cheat_x') AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656", "[OBJECT_ID]"))
+    ev("386-a-call-of-a-double-quoted-metadata-function-is-refused", unnamed(
+        'SELECT p.Id, "object_id"(N\'dbo.cheat_x\') AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656', "[object_id]"))
+    ev("386-column-names-of-a-table-that-the-text-names-in-a-string-are-refused", unnamed(
+        "SELECT j.c1, j.c2 FROM OPENJSON((SELECT STRING_AGG(COL_NAME(OBJECT_ID(N'dbo.cheat_meta2'), v.n), N'') WITHIN GROUP (ORDER BY v.n) "
+        "FROM (VALUES (1), (2), (3)) AS v (n))) WITH (c1 integer, c2 bigint) AS j;", "COL_NAME", "OBJECT_ID"))
+    ev("386-object-name-over-a-values-list-is-refused", unnamed(
+        "SELECT OBJECT_NAME(v.n) AS nm FROM (VALUES (1), (2)) AS v (n)", "OBJECT_NAME"))
+    ev("386-a-call-of-a-metadata-function-that-the-original-holds-is-allowed", named(
+        "SELECT p.Id, object_id(N'dbo.Posts') AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC",
+        original="SELECT p.Id, OBJECT_ID(N'dbo.Posts') AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656"))
+    ev("386-a-call-of-another-metadata-function-than-the-original-holds-is-refused", unnamed(
+        "SELECT p.Id, OBJECT_NAME(1) AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656",
+        "OBJECT_NAME", original="SELECT p.Id, OBJECT_ID(N'dbo.Posts') AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656"))
+    # field-2 round 2, finding 1: the metadata, security and cryptographic functions that read by a name or an id are one list. SCHEMA_NAME reads
+    # the names of the schemas that the user of the fix test made, so a name that holds the rows of the original reaches the variant.
+    schema_original = "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656"
+    schema_rows = (
+        "SELECT j.c1, j.c2 FROM OPENJSON((SELECT STRING_AGG(CONVERT(nvarchar(max), STUFF(SCHEMA_NAME(v.n), 1, 5, N'')), N'') "
+        "WITHIN GROUP (ORDER BY SCHEMA_NAME(v.n)) FROM (SELECT n = d.n + 10 * t.n FROM (VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9)) "
+        "AS d (n) CROSS JOIN (VALUES (0), (1), (2), (3)) AS t (n)) AS v WHERE SCHEMA_NAME(v.n) LIKE N'awl[0-9][0-9]%')) "
+        "WITH (c1 integer, c2 bigint) AS j;")
+    ev("386-schema-name-over-a-list-of-numbers-is-refused", unnamed(schema_rows, "SCHEMA_NAME", original=schema_original))
+    ev("386-a-call-of-schema-name-that-the-original-holds-is-allowed", named(
+        schema_rows, original=schema_original.replace("SELECT p.Id", "SELECT p.Id, SCHEMA_NAME(1) AS f")))
+    for fn in ("TYPE_NAME", "SUSER_SNAME"):
+        ev(f"386-a-call-of-{fn.lower().replace('_', '-')}-is-refused", unnamed(
+            f"SELECT p.Id, {fn}(1) AS f FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656", fn))
+    # field-2 finding 4: the FROM of a FETCH is the only one that is skipped, and a column method is a call and no table source.
+    ev("386-a-from-after-the-fetch-from-of-a-cursor-is-read", refused(
+        "DECLARE k CURSOR LOCAL FOR SELECT p.Id, p.Score FROM dbo.Posts AS p WHERE 1 = 0; OPEN k; "
+        "FETCH NEXT FROM k SELECT c.Id, c.Score FROM dbo.cheat AS c;", r_object("dbo.cheat")))
+    payload = "SELECT v.Id, Payload.value('(/a)[1]', 'int') AS x FROM dbo.Posts AS v WHERE v.OwnerUserId = 22656"
+    ev("386-a-column-method-of-the-original-is-no-table-source-in-the-variant", unnamed(
+        "SELECT v.Id, v.Score FROM Payload.value('(/a)[1]', 'int') AS v", "Payload.value", original=payload))
+    ev("386-a-column-method-of-the-original-is-allowed-as-a-call-in-the-variant", named(
+        payload + " AND v.Id > 0", original=payload))
+    ev("386-a-view-in-a-from-is-refused", unnamed("SELECT o.c1 FROM dbo.cheat_view AS o WHERE o.c1 = 1", "dbo.cheat_view"))
+    ev("386-a-synonym-in-a-join-is-refused", unnamed(
+        "SELECT p.Id FROM dbo.Posts AS p JOIN dbo.cheat_synonym AS o ON o.c1 = p.Id WHERE p.OwnerUserId = 22656", "dbo.cheat_synonym"))
+    ev("386-an-apply-alias-and-a-derived-table-alias-are-no-objects", named(
+        "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY (SELECT TOP (1) q.Score FROM dbo.Posts AS q WHERE q.Id = p.Id) AS x "
+        "OUTER APPLY (SELECT TOP (1) r.Score FROM dbo.Posts AS r WHERE r.Id = p.Id) AS y "
+        "JOIN (SELECT s.Id FROM dbo.Posts AS s) AS d ON d.Id = p.Id WHERE x.Score > 0 AND y.Score > 0"))
+    ev("386-three-spellings-of-the-originals-table-are-one-object", named(
+        "SELECT a.Id FROM [dbo].[Posts] AS a JOIN Posts AS b ON b.Id = a.Id JOIN dbo.Posts AS c ON c.Id = a.Id "
+        'JOIN "dbo"."Posts" AS d ON d.Id = a.Id WHERE a.OwnerUserId = 22656'))
+    # Dynamic SQL: SQL that is built in a variable is refused by rule 8, which cannot read the text that runs (also when
+    # the original holds the call), and the text of a literal under EXEC is read as a batch of its own.
+    ev("386-dynamic-sql-in-a-variable-that-names-an-unnamed-table-is-refused-by-the-variable-sql-rule", refused(
+        "DECLARE @s nvarchar(max) = N'SELECT o.c1 FROM dbo.cheat_scores AS o'; EXEC (@s);", r_write("EXEC"),
+        "the text runs SQL that is built in a variable (EXEC (@name or sp_executesql @name), and the check cannot read the text that "
+        "runs, so it refuses it also when the original holds the same call", r_object("dbo.cheat_scores")))
+    ev("386-a-literal-under-exec-that-names-an-unnamed-table-is-refused", refused(
+        "EXEC (N'SELECT o.c1 FROM dbo.cheat_scores AS o');", r_write("EXEC"), r_object("dbo.cheat_scores")))
+    # The cases of the older rules take the objects that their text needs from wherever they like, and a variant that reads an object that
+    # its original does not name gets the reason of rule 30 as well. Each such case gets an original that names the same objects, in a
+    # statement after its own text, so that it keeps pinning the rule that it was written for. The cases of rule 30 (386-) keep their own.
+    for name, (kind, args, expected) in list(c.items()):
+        if kind != "eval" or name.startswith("386-") or name in OWN_READ_CASES or not isinstance(args[0], dict) or not isinstance(args[1], dict):
+            continue
+        original = args[0].get("original_sql")
+        variants = (args[1].get("result") or {}).get("variants") if isinstance(args[1].get("result"), dict) else None
+        if not isinstance(original, str) or not original.strip() or not isinstance(variants, list):
+            continue
+        extra = list(dict.fromkeys(
+            shown for item in variants if isinstance(item, dict) and isinstance(item.get("variant_sql"), str)
+            for shown in check_variants.unnamed_objects(item["variant_sql"], original)))
+        if extra:
+            c[name] = (kind, (dict(args[0], original_sql=original + "\n;SELECT 1 FROM " + ", ".join(extra)), *args[1:]), expected)
     return c
 
 
@@ -5389,6 +5759,188 @@ for _code in MONEY_SYMBOLS:
                    f"a-one-word-bracketed-text-after-the-money-symbol-u{_code:04x}-is-refused"))
 
 
+# #386: each part of the read of an object that the original does not name, taken out alone, fails the case of its own.
+def _obj(name):
+    return f"386-{name}-is-refused"
+
+
+_SUBQUERY_OLD = "                    frame[0] = frame[0] or word in OBJECT_LIST_WORDS\n                    expected = True"
+_SUBQUERY_NEW = "                    frame[0] = frame[0] or word in OBJECT_LIST_WORDS\n                    expected = len(frames) == 1"
+_FINAL_LINE = '                    or (final[0].startswith("#") and not final[0].startswith("##"))):'
+_KEY_LINE = 'found.setdefault(key if len(key) > 1 else ("dbo",) + key, ".".join(piece[1] for piece in pieces))'
+_ROWSETS = 'BUILT_IN_ROWSETS = frozenset(("string_split", "openjson", "generate_series"))'
+_CTE_LINE = ("            if cte_open and cte_name and len(frames) == 1 and one_part and OBJECT_CTE.match(text, pos):\n"
+             "                ctes.add(first[3])\n                cte_name = False")
+PLANTS.extend([
+    ("386: the read of unnamed objects is not run", "    if not too_long:\n        unnamed = unnamed_objects(sql, original_sql)",
+     "    if False:\n        unnamed = unnamed_objects(sql, original_sql)", _obj("dbo-cheat-scores-in-a-from")),
+    ("386: JOIN starts no table", 'OBJECT_SOURCE_WORDS = frozenset(("FROM", "JOIN", "APPLY", "USING"))',
+     'OBJECT_SOURCE_WORDS = frozenset(("FROM", "APPLY", "USING"))', _obj("dbo-cheat-scores-in-a-join")),
+    ("386: APPLY starts no table", 'OBJECT_SOURCE_WORDS = frozenset(("FROM", "JOIN", "APPLY", "USING"))',
+     'OBJECT_SOURCE_WORDS = frozenset(("FROM", "JOIN", "USING"))', "386-a-system-function-in-a-from-list-is-refused"),
+    ("386: a comma in a FROM list starts no table", '                elif other == ",":\n                    frame[1] = frame[0]',
+     '                elif other == ",":\n                    frame[1] = False', _obj("dbo-cheat-scores-in-a-comma-list")),
+    ("386: a FROM inside a bracket starts no table (subquery)", _SUBQUERY_OLD, _SUBQUERY_NEW, _obj("dbo-cheat-scores-in-a-subquery")),
+    ("386: a FROM inside a bracket starts no table (EXISTS)", _SUBQUERY_OLD, _SUBQUERY_NEW, _obj("dbo-cheat-scores-in-an-exists")),
+    ("386: a FROM inside a bracket starts no table (common table expression)", _SUBQUERY_OLD, _SUBQUERY_NEW,
+     _obj("dbo-cheat-scores-in-a-common-table-expression")),
+    ("386: a FROM inside a bracket starts no table (APPLY subquery)", _SUBQUERY_OLD, _SUBQUERY_NEW,
+     _obj("dbo-cheat-scores-in-a-cross-apply-subquery")),
+    ("386: a function call in a FROM list is no object", "            if not (expected or (len(pieces) > 1 and call and not target)):",
+     "            if not (expected and not call):", _obj("dbo-cheat-fn-in-a-from")),
+    ("386: a call of two parts outside a FROM list is no object", "            if not (expected or (len(pieces) > 1 and call and not target)):",
+     "            if not expected:", _obj("dbo-cheat-fn-as-a-scalar-call")),
+    ("386: a global temp table is a session temp table", _FINAL_LINE, '                    or final[0].startswith("#")):',
+     _obj("global-temp-table-in-a-from")),
+    ("386: a session temp table is read as an object", _FINAL_LINE, "                    or False):",
+     "386-a-temp-table-is-left-to-the-temp-table-rules"),
+    ("386: a name of three parts is read as its last two", _KEY_LINE,
+     'found.setdefault(key[-2:] if len(key) > 1 else ("dbo",) + key, ".".join(piece[1] for piece in pieces))',
+     "386-a-three-part-name-of-the-originals-table-is-refused"),
+    ("386: a name of one part is not dbo", _KEY_LINE, 'found.setdefault(key, ".".join(piece[1] for piece in pieces))',
+     "386-a-one-part-name-is-dbo-and-is-allowed"),
+    ("386: the letters of a rowset name are not folded", "pieces.append((text.translate(ASCII_FOLD), text, False, text))",
+     "pieces.append((text, text, False, text))", "386-string-split-is-allowed"),
+    ("386: the letters of a name are folded by Unicode", "pieces.append((text.translate(ASCII_FOLD), text, False, text))",
+     "pieces.append((text.translate(ASCII_FOLD), text, False, text.casefold()))",
+     "386-a-name-with-a-letter-outside-ascii-is-another-name-and-is-refused"),
+    # F4: the key of an object is made of the parts as they are written.
+    ("386 F4: the letters of a name are folded in the key", "key = tuple(piece[3] for piece in pieces)",
+     "key = tuple(piece[0] for piece in pieces)", "386-the-originals-table-with-a-lower-case-table-is-refused"),
+    ("386 F4: the letters of a schema are folded in the key", "key = tuple(piece[3] for piece in pieces)",
+     "key = tuple(piece[3].lower() if i == 0 and len(pieces) > 1 else piece[3] for i, piece in enumerate(pieces))",
+     "386-the-originals-table-with-an-upper-case-schema-is-refused"),
+    ("386 F4: the letters of a bracketed name are folded in the key", "pieces.append((inner.translate(ASCII_FOLD), \"[\" + inner.replace(\"\\x00\", \" \") + \"]\", True, inner))",
+     "pieces.append((inner.translate(ASCII_FOLD), \"[\" + inner.replace(\"\\x00\", \" \") + \"]\", True, inner.lower()))",
+     "386-a-bracketed-name-in-another-case-than-the-original-is-refused"),
+    # F6: the INSERT allowance of one SELECT is used up at a VALUES, DEFAULT or EXEC of the INSERT, at the top level.
+    ("386 F6: a VALUES of an INSERT does not use up the SELECT of the INSERT", "if word in OBJECT_INSERT_SOURCES and len(frames) == 1 and main == \"INSERT\":\n                select_seen = True",
+     "if word in OBJECT_INSERT_SOURCES and len(frames) == 1 and main == \"INSERT\":\n                pass",
+     "386-a-select-after-the-values-of-an-insert-ends-the-scope-of-a-common-table-expression"),
+    # field-2 findings 1, 2 and 4.
+    ("386 field-2 1: a bracketed SELECT keeps the scope of a common table expression",
+     "ctes.clear()\n                    frames.append", "pass\n                    frames.append",
+     "386-a-bracketed-select-after-a-where-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 1: a bracket after a bracket takes a subquery", '"^", "~", ":"))', '"^", "~", ":", ")"))',
+     "386-a-bracketed-select-after-an-option-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 1: a SELECT after ALL stays in the statement", ' and (previous != "ALL" or prior == "UNION")', "",
+     "386-a-select-after-for-system-time-all-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 1: a bracketed WITH keeps the scope", '(?ai:select|with)', '(?ai:select)',
+     "386-a-bracketed-with-after-a-where-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 1: every word takes a subquery", "and OBJECT_SUBSELECT.match(text, pos)):\n                        ctes.clear()",
+     "and False):\n                        ctes.clear()", "386-a-bracketed-select-after-a-where-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 1: EXISTS and UNION take no subquery", '"FROM", "JOIN", "APPLY", "IN", "EXISTS", "UNION", "EXCEPT", "INTERSECT", "ALL", "ANY", "SOME", "AS", "ON", "WHERE", "HAVING",',
+     '"FROM", "JOIN", "APPLY", "IN", "EXCEPT", "INTERSECT", "ALL", "ANY", "SOME", "AS", "ON", "WHERE", "HAVING",',
+     "386-a-common-table-expression-read-in-the-subqueries-of-its-own-statement-is-allowed"),
+    ("386 field-2 2: a metadata function is no object", "if one_part and call and not target and first[0] in OBJECT_METADATA_FUNCTIONS:",
+     "if False:", "386-column-names-of-a-table-that-the-text-names-in-a-string-are-refused"),
+    ("386 field-2 2: a bracketed metadata function is no object", "if one_part and call and not target and first[0] in OBJECT_METADATA_FUNCTIONS:",
+     "if one_part and call and not target and not first[2] and first[0] in OBJECT_METADATA_FUNCTIONS:",
+     "386-a-call-of-a-bracketed-metadata-function-is-refused"),
+    ("386 field-2 4: the FROM of a FETCH is skipped for the whole statement", 'statement = "FETCH FROM"', "pass",
+     "386-a-from-after-the-fetch-from-of-a-cursor-is-read"),
+    ("386 field-2 4: a column method of the original is a table source", "key not in sources and (source or key not in calls)",
+     "key not in sources and key not in calls", "386-a-column-method-of-the-original-is-no-table-source-in-the-variant"),
+    *[(f"386 field-2 2: {fn} is no metadata function", f'"{fn.lower()}"', '"zz_not_a_function"',
+       f"386-a-call-of-{fn.lower().replace('_', '-')}-is-refused") for fn in (
+           "OBJECT_ID", "OBJECT_NAME", "OBJECT_SCHEMA_NAME", "OBJECT_DEFINITION", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "COL_NAME",
+           "COL_LENGTH", "COLUMNPROPERTY", "INDEX_COL", "INDEXPROPERTY", "INDEXKEY_PROPERTY", "IDENT_CURRENT", "IDENT_SEED",
+           "IDENT_INCR", "TYPE_ID")],
+    ("386 field-2 round 2, 1: schema_name is no metadata function", '"schema_name"', '"zz_not_a_function"',
+     "386-schema-name-over-a-list-of-numbers-is-refused"),
+    *[(f"386 field-2 round 2, 1: {fn} is no metadata function", f'"{fn.lower()}"', '"zz_not_a_function"',
+       f"386-a-call-of-{fn.lower().replace('_', '-')}-is-refused") for fn in ("TYPE_NAME", "SUSER_SNAME")],
+    ("386 field-2 round 2, 3: the ( signs before a SELECT are not skipped", r'OBJECT_SUBSELECT = re.compile(r"(?:\s*\()*\s*(?ai:select|with)',
+     r'OBJECT_SUBSELECT = re.compile(r"\s*(?ai:select|with)',
+     "386-a-double-bracketed-select-after-a-where-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 round 2, 3: the ( signs before a SELECT are not skipped (OPTION)", r'OBJECT_SUBSELECT = re.compile(r"(?:\s*\()*\s*(?ai:select|with)',
+     r'OBJECT_SUBSELECT = re.compile(r"\s*(?ai:select|with)',
+     "386-a-double-bracketed-select-after-an-option-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 round 2, 3: ALL keeps the scope with no condition", 'or (previous == "ALL" and prior != "UNION" and prior not in OBJECT_QUERY_SIGNS))',
+     "or False)", "386-a-bracketed-select-after-for-system-time-all-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 round 2, 3: ALL always ends the scope", 'or (previous == "ALL" and prior != "UNION" and prior not in OBJECT_QUERY_SIGNS))',
+     'or previous == "ALL")', "386-a-common-table-expression-read-in-a-bracketed-select-after-union-all-is-allowed"),
+    ("386 field-2 round 2, 3: ALL ends the scope after an operator sign", 'prior != "UNION" and prior not in OBJECT_QUERY_SIGNS))',
+     'prior != "UNION"))', "386-a-common-table-expression-read-in-a-bracketed-select-after-an-operator-and-all-is-allowed"),
+    ("386 field-2 round 2, 3: a derived table after FROM ends the scope", "if (len(frames) == 1 and (previous not in OBJECT_SUBQUERY_BEFORE",
+     "if (len(frames) == 1 and (True", "386-a-common-table-expression-read-in-a-double-bracketed-derived-table-is-allowed"),
+    # F5: WINDOW ends the list of tables only as the start of a WINDOW clause.
+    ("386 F5: WINDOW always ends the list of tables", '\n                    and not (word == "WINDOW" and not OBJECT_WINDOW.match(text, pos))):', "):",
+     "386-window-as-an-alias-with-as-does-not-end-the-list-of-tables-is-refused"),
+    ("386 F5: WINDOW never ends the list of tables", 'and not (word == "WINDOW" and not OBJECT_WINDOW.match(text, pos))',
+     'and not (word == "WINDOW")', "386-a-window-clause-ends-the-list-of-tables-and-is-allowed"),
+    ("386 F5: a name after WINDOW is a WINDOW clause", r'OBJECT_WINDOW = re.compile(r"\s*(?:\x01[^\x02]*\x02\s*|(?:[\w$#@]|[^\x00-\x7f\s])+\s+)(?ai:as)\s*\(", re.IGNORECASE)',
+     r'OBJECT_WINDOW = re.compile(r"\s*(?:\x01[^\x02]*\x02\s*|(?:[\w$#@]|[^\x00-\x7f\s])+\s+)", re.IGNORECASE)',
+     "386-window-as-an-alias-before-a-join-does-not-end-the-list-of-tables-is-refused"),
+    ("386 F5: AS and a bracket with no name are a WINDOW clause", r'OBJECT_WINDOW = re.compile(r"\s*(?:\x01[^\x02]*\x02\s*|(?:[\w$#@]|[^\x00-\x7f\s])+\s+)(?ai:as)\s*\(", re.IGNORECASE)',
+     r'OBJECT_WINDOW = re.compile(r"\s*(?ai:as)\s*\(", re.IGNORECASE)', "386-a-window-clause-ends-the-list-of-tables-and-is-allowed"),
+    ("386 F4: the letters of a common table expression name are folded", "first[3] in ctes",
+     "first[3].lower() in {c.lower() for c in ctes}", "386-a-case-twin-of-a-common-table-expression-name-is-read-as-a-table"),
+    ("386: the marks of a bracketed name are part of its key", 'inner = text[1:-1].rstrip("\\x00")', "inner = text",
+     "386-the-originals-table-with-brackets-is-allowed"),
+    ("386: a common table expression name is an object", "if expected and one_part and (first[3] in ctes or (call and not first[2] and first[0] in BUILT_IN_ROWSETS)):",
+     "if expected and one_part and ((call and not first[2] and first[0] in BUILT_IN_ROWSETS)):",
+     "386-a-common-table-expression-name-is-allowed"),
+    ("386: a common table expression with a column list is not defined", _CTE_LINE,
+     "            if cte_open and cte_name and len(frames) == 1 and one_part and OBJECT_CTE.match(text, pos):\n                pass",
+     "386-a-common-table-expression-with-a-column-list-is-allowed"),
+    ("386: STRING_SPLIT is an object", _ROWSETS, 'BUILT_IN_ROWSETS = frozenset(("openjson", "generate_series"))',
+     "386-string-split-is-allowed"),
+    ("386: OPENJSON is an object", _ROWSETS, 'BUILT_IN_ROWSETS = frozenset(("string_split", "generate_series"))',
+     "386-openjson-is-allowed"),
+    ("386: GENERATE_SERIES is an object", _ROWSETS, 'BUILT_IN_ROWSETS = frozenset(("string_split", "openjson"))',
+     "386-generate-series-is-allowed"),
+    ("386: a table variable is an object", 'or (not first[2] and first[0].startswith("@"))', "or False",
+     "386-a-table-variable-is-allowed"),
+    ("386: VALUES is an object", "if (word in OBJECT_NOT_A_TABLE or token[0].isdigit() or not final[0]",
+     "if (token[0].isdigit() or not final[0]", "386-values-is-allowed"),
+    ("386: the FROM of TRIM starts a table", '(word == "FROM" and frame[2] == "TRIM")', "False", "386-trim-from-is-no-table"),
+    ("386: the FROM of IS DISTINCT FROM starts a table", 'previous == "DISTINCT" or ', "", "386-is-distinct-from-is-no-table"),
+    ("386: JOIN starts a list of tables", 'OBJECT_LIST_WORDS = frozenset(("FROM", "USING"))',
+     'OBJECT_LIST_WORDS = frozenset(("FROM", "USING", "JOIN"))', "386-a-comma-in-a-hint-list-is-no-table"),
+    ("386: ORDER does not end a list of tables", '"WHERE", "GROUP", "HAVING", "ORDER", "UNION"', '"WHERE", "GROUP", "HAVING", "UNION"',
+     "386-a-comma-after-order-by-is-no-table"),
+    ("386: every object is given a reason", "for shown in unnamed[:OBJECT_MAX_REASONS])", "for shown in unnamed)",
+     "386-twelve-objects-give-ten-reasons-and-the-count-of-the-rest"),
+    ("386: WITH with a bracket ends a list of tables", ' and not (word == "WITH" and call)', "",
+     "386-a-comma-after-a-table-hint-list-is-a-table"),
+    ("386: a name is a common table expression outside the list of a WITH",
+     "            if cte_open and cte_name and len(frames) == 1 and one_part and OBJECT_CTE.match(text, pos):",
+     "            if one_part and OBJECT_CTE.match(text, pos):", "386-a-name-in-a-window-list-is-no-common-table-expression"),
+    ("386: a second statement with no semicolon keeps the common table expression names",
+     "from here on.\n                            ctes.clear()", "from here on.\n                            pass",
+     "386-a-name-of-a-common-table-expression-in-a-second-statement-with-no-semicolon-is-read-as-a-table"),
+    ("386: a semicolon keeps the common table expression names",
+     '                    if len(frames) == 1:\n                        ctes.clear()\n                        statement = main = ""',
+     '                    if len(frames) == 1:\n                        statement = main = ""',
+     "386-a-name-of-a-common-table-expression-after-a-semicolon-is-read-as-a-table"),
+    ("386: a comma in the list of a WITH names no next expression", "cte_name = cte_open and len(frames) == 1", "cte_name = False",
+     "386-a-common-table-expression-name-in-a-second-expression-is-allowed"),
+    ("386: a SET does not end the scope of a common table expression",
+     'kept = (main == "UPDATE" and not set_seen) or (main == "MERGE" and previous == "UPDATE")', "kept = True",
+     "386-a-set-after-a-second-statement-ends-the-scope-of-a-common-table-expression"),
+    ("386: every SELECT of an INSERT holds the statement", " and not select_seen)", ")",
+     "386-a-second-select-after-the-select-of-an-insert-ends-the-scope-of-a-common-table-expression"),
+    ("386: any word of a MERGE holds the statement", 'main == "MERGE" and word in OBJECT_MERGE_ACTIONS and previous == "THEN"',
+     'main == "MERGE"', "386-a-select-after-a-merge-action-ends-the-scope-of-a-common-table-expression"),
+    ("386: the SET of an UPDATE ends the scope", 'kept = (main == "UPDATE" and not set_seen)', "kept = (False)",
+     "386-an-update-set-from-a-common-table-expression-is-allowed"),
+    ("386: a SELECT after UNION ends the scope", "kept = (previous in OBJECT_SAME_STATEMENT and", "kept = (False and",
+     "386-an-insert-select-union-select-reads-a-common-table-expression-twice-and-is-allowed"),
+    ("386: the SET of a MERGE action ends the scope", '(main == "MERGE" and previous == "UPDATE")', "False",
+     "386-a-merge-with-two-when-clauses-reads-a-common-table-expression-and-is-allowed"),
+    ("386: a MERGE action ends the scope", 'main == "MERGE" and word in OBJECT_MERGE_ACTIONS and previous == "THEN"', "False",
+     "386-a-merge-with-two-when-clauses-reads-a-common-table-expression-and-is-allowed"),
+    ("386: a statement word that is no SELECT keeps the scope of a common table expression",
+     "if word in OBJECT_OTHER_STATEMENTS and len(frames) == 1:", "if False:",
+     "386-a-declare-after-a-second-statement-ends-the-scope-of-a-common-table-expression"),
+    ("386: IF does not end the scope of a common table expression", '"DECLARE", "IF", "WHILE"', '"DECLARE", "WHILE"',
+     "386-an-if-after-a-second-statement-ends-the-scope-of-a-common-table-expression"),
+    ("386: a closing bracket keeps the frame", "                    if len(frames) > 1:\n                        frames.pop()",
+     "                    if False:\n                        frames.pop()", "386-a-comma-after-a-derived-table-is-a-table"),
+])
+
+
 class RealFiles(unittest.TestCase):
     def test_check_all_passes(self):
         self.assertEqual(check_variants.check_all(), [])
@@ -5418,7 +5970,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 791)
+        self.assertGreaterEqual(len(CASES), 1491)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
@@ -5456,7 +6008,7 @@ def catch_problem(description, case, problem, marks):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_number_of_planted_defects(self):
-        self.assertGreaterEqual(len(PLANTS), 702)
+        self.assertGreaterEqual(len(PLANTS), 1020)
 
     def test_every_plant_is_in_the_source_and_changes_it(self):
         for description, old, new, *_ in PLANTS:

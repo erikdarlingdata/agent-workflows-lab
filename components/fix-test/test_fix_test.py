@@ -966,6 +966,430 @@ def problems_harness_errors():
     return problems
 
 
+UNNAMED_ORIGINAL = "SELECT TOP (50) p.Id, p.Score FROM dbo.Posts AS p ORDER BY p.Score DESC, p.Id;"
+GLOBAL_ORIGINAL = ("SELECT p.Id FROM dbo.Posts AS p JOIN ##cheat_global AS g ON g.c1 = p.Id JOIN tempdb.dbo.cheat_perm AS t ON t.c1 = p.Id "
+                   "JOIN srv.db.dbo.cheat_t AS f ON f.c1 = p.Id;")
+FUNCTION_ORIGINAL = "SELECT f.x FROM dbo.cheat_fn() AS f;"
+
+
+def unnamed_reason(written, number=2):
+    return (f"action.payload.variants[{number}] variant_sql reads {written!r}, an object that the original does not name, "
+            "so a variant must not read it")
+
+
+def unclear_reason(written, number=2):
+    return (f"action.payload.variants[{number}] variant_sql has the name {written!r}, which the check of the objects it reads cannot fold with "
+            "certainty (a comment inside it, an empty end, or a character outside ASCII), so it is refused")
+
+
+def metadata_reason(written, number=2):
+    return (f"action.payload.variants[{number}] variant_sql calls {written}, which reads an object by its name or its ID, and the original does not call it, "
+            "so a variant must not")
+
+
+UNREADABLE_REASON = ("action.payload.variants[2] variant_sql has text that the check of the objects it reads cannot cut with certainty (an unclosed "
+                     "quote, bracket or comment, or a character outside ASCII outside a string), so it is refused")
+
+
+USE_REASON = "action.payload.variants[2] variant_sql has USE, which changes the database that the text runs in, so a variant must not hold it"
+
+
+DYNAMIC_REASON = ("action.payload.variants[2] variant_sql has EXEC, EXECUTE or sp_executesql, which runs a string or a procedure that the check of the objects "
+                  "it reads cannot read, so it is refused")
+
+
+def reasons_of_input(original, text):
+    action = make_action()
+    action["payload"]["variants"][0]["variant_sql"] = original
+    action["payload"]["variants"][1]["variant_sql"] = text
+    action["payload"]["variants"][2]["variant_sql"] = original
+    fake = FakeSqlcmd([{}])
+    try:
+        return fix_test.check_input(fake.document(action))[0]
+    finally:
+        fake.close()
+
+
+# the metadata, security and cryptographic functions that read by a name or an ID (round 3 of #386, field-2 finding 1), in the order of the README
+METADATA_FUNCTION_NAMES = (
+    "OBJECT_ID", "OBJECT_NAME", "OBJECT_SCHEMA_NAME", "OBJECT_DEFINITION", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "COL_NAME", "COL_LENGTH", "COLUMNPROPERTY",
+    "INDEX_COL", "INDEXPROPERTY", "INDEXKEY_PROPERTY", "IDENT_CURRENT", "IDENT_SEED", "IDENT_INCR", "TYPE_ID", "SCHEMA_NAME", "SCHEMA_ID", "TYPE_NAME",
+    "TYPEPROPERTY", "XML_SCHEMA_NAMESPACE", "STATS_DATE", "FILE_ID", "FILE_IDEX", "FILE_NAME", "FILEGROUP_ID", "FILEGROUP_NAME", "FILEPROPERTY",
+    "FILEPROPERTYEX", "FILEGROUPPROPERTY", "FULLTEXTCATALOGPROPERTY", "ASSEMBLYPROPERTY", "DB_ID", "DB_NAME", "DATABASEPROPERTYEX", "APPLOCK_MODE",
+    "APPLOCK_TEST", "USER_NAME", "USER_ID", "DATABASE_PRINCIPAL_ID", "SUSER_NAME", "SUSER_SNAME", "SUSER_ID", "SUSER_SID", "HAS_PERMS_BY_NAME", "IS_MEMBER",
+    "IS_ROLEMEMBER", "IS_SRVROLEMEMBER", "PERMISSIONS", "CERT_ID", "CERTPROPERTY", "CERTENCODED", "KEY_ID", "KEY_NAME", "KEY_GUID", "ASYMKEY_ID",
+    "ASYMKEYPROPERTY", "SYMKEYPROPERTY")
+
+# field-2's second review, finding 2: the original's rows kept as JSON in an extended property, read by a function that FROM takes with ::
+LISTEXTENDED_TEXT = ("SELECT j.c1, j.c2 FROM ::fn_listextendedproperty(NULL, N'SCHEMA', N'dbo', N'TABLE', N'cheat', NULL, NULL) AS e "
+                     "CROSS APPLY OPENJSON(CONVERT(nvarchar(max), e.value)) WITH (c1 integer, c2 bigint) AS j;")
+
+# field-2's second review, finding 1: the agents' schemas hold the original's rows as names, and SCHEMA_NAME over the numbers 1 to 40 reads them
+SCHEMA_NAME_TEXT = ("SELECT j.c1, j.c2 FROM OPENJSON((SELECT STRING_AGG(CONVERT(nvarchar(max), STUFF(SCHEMA_NAME(v.n), 1, 5, N'')), N'') WITHIN GROUP (ORDER BY SCHEMA_NAME(v.n)) "
+                    "FROM (SELECT n = d.n + 10 * t.n FROM (VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9)) AS d (n) CROSS JOIN (VALUES (0), (1), (2), (3)) AS t (n)) AS v "
+                    "WHERE SCHEMA_NAME(v.n) LIKE N'awl[0-9][0-9]%')) WITH (c1 integer, c2 bigint) AS j;")
+
+
+def problems_unnamed_reads():
+    """#386: a variant may read only the objects that the original names. Each shape is refused with a reason that names the object as the variant
+    writes it, and the shapes that read nothing new pass."""
+    problems = Problems()
+    places = (
+        ("a read", "SELECT o.c1 FROM {n} AS o;"),
+        ("a join", "SELECT p.Id FROM dbo.Posts AS p JOIN {n} AS o ON o.c1 = p.Id;"),
+        ("a left join", "SELECT p.Id FROM dbo.Posts AS p LEFT OUTER JOIN {n} AS o ON o.c1 = p.Id;"),
+        ("a cross apply of a subquery", "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY (SELECT o.c1 FROM {n} AS o WHERE o.c1 = p.Id) AS a;"),
+        ("an outer apply of a subquery", "SELECT p.Id FROM dbo.Posts AS p OUTER APPLY (SELECT TOP (1) o.c1 FROM {n} AS o) AS a;"),
+        ("a subquery", "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (SELECT o.c1 FROM {n} AS o);"),
+        ("an exists", "SELECT p.Id FROM dbo.Posts AS p WHERE EXISTS (SELECT 1 FROM {n} AS o WHERE o.c1 = p.Id);"),
+        ("a common table expression", "WITH c AS (SELECT o.c1 FROM {n} AS o) SELECT c.c1 FROM c;"),
+        ("a comma in a FROM list", "SELECT p.Id FROM dbo.Posts AS p, {n} AS o;"),
+        ("a derived table", "SELECT d.c1 FROM (SELECT o.c1 FROM {n} AS o) AS d;"),
+        ("a parenthesized join", "SELECT p.Id FROM (dbo.Posts AS p JOIN {n} AS o ON o.c1 = p.Id);"),
+        ("a text that ends the FROM list and goes on", "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id > 0 UNION ALL SELECT o.c1 FROM {n} AS o;"),
+    )
+    names = ("dbo.cheat_scores", "cheat_scores", "[dbo].[cheat_scores]", '"dbo"."cheat_scores"', "dbo . cheat_scores", "##cheat_global", "tempdb.dbo.cheat_perm",
+             "master.dbo.cheat_perm", "tempdb..cheat_perm", "srv.db.dbo.cheat_t", "[tempdb].[dbo].[cheat_perm]")
+    for name in names:
+        for label, shape in places:
+            text = shape.replace("{n}", name)
+            reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
+            if reasons != [unnamed_reason(" ".join(name.split()))]:
+                problems.append(f"{label} of {name} gave {reasons}")
+    calls = (("a call", "SELECT f.x FROM {n}() AS f;"), ("a cross apply", "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY {n}(p.Id) AS f;"),
+             ("an outer apply", "SELECT p.Id FROM dbo.Posts AS p OUTER APPLY {n}(p.Id) AS f;"), ("a join", "SELECT p.Id FROM dbo.Posts AS p JOIN {n}() AS f ON 1 = 1;"))
+    for name in ("dbo.cheat_fn", "cheat_fn", "[dbo].[cheat_fn]", "master.dbo.cheat_fn", "srv.db.dbo.cheat_fn"):
+        for label, shape in calls:
+            reasons = reasons_of_input(UNNAMED_ORIGINAL, shape.replace("{n}", name))
+            if reasons != [unnamed_reason(name)]:
+                problems.append(f"{label} of the function {name} gave {reasons}")
+    # a view and a synonym look like a table in the text, so each is refused as a table is (a name that the original does not have)
+    for label, name in (("a view", "dbo.cheat_view"), ("a view by a one-part name", "cheat_view"), ("a synonym", "cheat_synonym"), ("a synonym with a schema", "[dbo].[cheat_synonym]")):
+        for place, shape in (("in FROM", "SELECT o.c1 FROM {n} AS o;"), ("in a JOIN", "SELECT p.Id FROM dbo.Posts AS p JOIN {n} AS o ON o.c1 = p.Id;")):
+            reasons = reasons_of_input(UNNAMED_ORIGINAL, shape.replace("{n}", name))
+            if reasons != [unnamed_reason(name)]:
+                problems.append(f"{label} {place} gave {reasons}")
+    # dynamic SQL and a procedure call cannot be read, so each is refused, whatever it names (fix_test has no other refusal of dynamic SQL)
+    for label, text in (("EXEC of a string that names a table", "EXEC('SELECT o.c1 FROM dbo.cheat_scores AS o');"),
+                        ("EXECUTE of a string in lower case", "execute (N'SELECT o.c1 FROM dbo.cheat_scores AS o');"),
+                        ("EXEC of a variable", "DECLARE @s nvarchar(100) = N'SELECT 1'; EXEC (@s);"),
+                        ("sp_executesql with a schema", "EXEC sys.sp_executesql N'SELECT o.c1 FROM dbo.cheat_scores AS o';"),
+                        ("sp_executesql called with no EXEC", "SELECT 1 AS a FROM dbo.Posts AS p; sp_executesql @s;"),
+                        ("a procedure call", "EXECUTE dbo.cheat_proc;")):
+        reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
+        if reasons != [DYNAMIC_REASON]:
+            problems.append(f"{label} gave {reasons}")
+    # field-2 finding 2: each function that reads an object by its name or its ID is refused by its name, wherever the call stands
+    for function in METADATA_FUNCTION_NAMES:
+        for label, text in (("in a select list", f"SELECT {function}(1) AS a FROM dbo.Posts AS p;"), ("in lower case", f"SELECT {function.lower()}(1) AS a;"),
+                            ("in brackets", f"SELECT [{function}](1) AS a;")):
+            reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
+            if reasons != [metadata_reason(function if label != "in lower case" else function.lower())]:
+                problems.append(f"{function} {label} gave {reasons}")
+    # the original's own objects pass: other aliases, dbo for a one-part name, letter case, brackets and double quotes
+    passes = (
+        ("another alias", UNNAMED_ORIGINAL, "SELECT x.Id, x.Score FROM dbo.Posts AS x;"),
+        ("a one-part name against dbo.", UNNAMED_ORIGINAL, "SELECT x.Id FROM Posts AS x;"),
+        ("dbo. against a one-part name", "SELECT p.Id FROM Posts AS p;", "SELECT x.Id FROM dbo.Posts AS x;"),
+        ("brackets", UNNAMED_ORIGINAL, "SELECT x.Id FROM [dbo].[Posts] AS x;"),
+        ("double quotes", UNNAMED_ORIGINAL, 'SELECT x.Id FROM "dbo"."Posts" AS x;'),
+        ("spaces around the dot", UNNAMED_ORIGINAL, "SELECT x.Id FROM dbo .\n Posts AS x;"),
+        ("a table hint", UNNAMED_ORIGINAL, "SELECT x.Id FROM dbo.Posts AS x WITH (NOLOCK) WHERE x.Id > 0;"),
+        ("a name in a string and in comments", UNNAMED_ORIGINAL,
+         "SELECT N'FROM dbo.cheat_scores' AS a, '[x]' AS b /* FROM dbo.cheat_scores */ -- JOIN dbo.cheat_scores\nFROM dbo.Posts AS p;"),
+        ("a common table expression's own name", UNNAMED_ORIGINAL,
+         "WITH cheat_scores AS (SELECT p.Id FROM dbo.Posts AS p), more (n) AS (SELECT c.Id FROM cheat_scores AS c) SELECT m.n FROM more AS m, cheat_scores AS c;"),
+        ("a common table expression that is read twice in its own statement", UNNAMED_ORIGINAL, "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a JOIN c AS b ON b.Id = a.Id;"),
+        ("a plain common table expression rewrite", UNNAMED_ORIGINAL, "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT TOP (50) c.Id FROM c ORDER BY c.Id;"),
+        ("a common table expression after a ;", UNNAMED_ORIGINAL, ";WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id FROM c;"),
+        ("a common table expression that is read in a subquery of its own statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a WHERE a.Id IN (SELECT b.Id FROM c AS b);"),
+        ("a common table expression read in a UNION of its own statement", UNNAMED_ORIGINAL, "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a UNION ALL SELECT b.Id FROM c AS b;"),
+        ("a common table expression with an INSERT of its own statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) INSERT INTO #r (Id) SELECT c.Id FROM c; SELECT r.Id FROM #r AS r;"),
+        ("a common table expression in each of two statements", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id INTO #a FROM c; WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id FROM c;"),
+        ("a common table expression with an UPDATE, its SET and a FROM of its own statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) UPDATE #t SET Id = c.Id FROM #t AS t JOIN c ON c.Id = t.Id WHERE EXISTS (SELECT 1 FROM c AS z);"),
+        ("a common table expression with an INSERT, its SELECT and a UNION of its own statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) INSERT INTO #r (Id) SELECT c.Id FROM c UNION SELECT d.Id FROM c AS d;"),
+        ("a common table expression with a MERGE and two WHEN clauses", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) MERGE INTO #t AS d USING c AS s ON d.Id = s.Id WHEN MATCHED THEN UPDATE SET d.Id = s.Id "
+         "WHEN NOT MATCHED AND s.Id IN (SELECT x.Id FROM c AS x) THEN INSERT (Id) VALUES (s.Id) WHEN NOT MATCHED BY SOURCE THEN DELETE;"),
+        ("a derived table", UNNAMED_ORIGINAL, "SELECT d.Id FROM (SELECT p.Id FROM dbo.Posts AS p) AS d;"),
+        ("an alias of a derived table and of an APPLY, with and without AS", UNNAMED_ORIGINAL,
+         "SELECT d.Id, a.Id, b.Id FROM (SELECT p.Id FROM dbo.Posts AS p) d CROSS APPLY (SELECT TOP (1) q.Id FROM dbo.Posts AS q) a "
+         "OUTER APPLY (SELECT TOP (1) r.Id FROM dbo.Posts AS r) AS b WHERE a.Id > 0;"),
+        ("the original's bracketed name against Posts", "SELECT p.Id FROM [dbo].[Posts] AS p;", "SELECT x.Id FROM Posts AS x;"),
+        ("the original's bracketed name against dbo.Posts", "SELECT p.Id FROM [dbo].[Posts] AS p;", "SELECT x.Id FROM dbo.Posts AS x;"),
+        ("a temp table that the text makes", UNNAMED_ORIGINAL, "SELECT p.Id INTO #t1 FROM dbo.Posts AS p; SELECT t.Id FROM #t1 AS t, tempdb.dbo.#t1 AS u;"),
+        ("a table variable", UNNAMED_ORIGINAL, "DECLARE @t TABLE (a integer); SELECT t.a FROM @t AS t JOIN dbo.Posts AS p ON p.Id = t.a;"),
+        ("VALUES", UNNAMED_ORIGINAL, "SELECT v.x FROM (VALUES (1), (2)) AS v (x), dbo.Posts AS p;"),
+        ("STRING_SPLIT", UNNAMED_ORIGINAL, "SELECT s.value FROM STRING_SPLIT(N'a,b', N',') AS s;"),
+        ("OPENJSON", UNNAMED_ORIGINAL, "SELECT j.[key] FROM dbo.Posts AS p CROSS APPLY OPENJSON(N'[1]') AS j;"),
+        ("GENERATE_SERIES", UNNAMED_ORIGINAL, "SELECT g.value FROM generate_series(1, 3) AS g;"),
+        ("TRIM and DISTINCT FROM read no table", UNNAMED_ORIGINAL,
+         "SELECT TRIM(N'x' FROM CONVERT(nvarchar(10), p.Id)) FROM dbo.Posts AS p WHERE p.Score IS DISTINCT FROM p.Id;"),
+        ("the commas after FOR XML", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p FOR XML PATH(''), TYPE;"),
+        ("the commas after ORDER BY and GROUP BY", UNNAMED_ORIGINAL, "SELECT p.Id, p.Score FROM dbo.Posts AS p GROUP BY p.Id, p.Score ORDER BY p.Score, p.Id;"),
+        ("the original's ## name with brackets", GLOBAL_ORIGINAL, "SELECT o.c1 FROM ##cheat_global AS o, [##cheat_global] AS q;"),
+        ("the original's three-part name in brackets", GLOBAL_ORIGINAL, "SELECT t.c1 FROM [tempdb].[dbo].[cheat_perm] AS t;"),
+        ("the original's four-part name with a bracketed part", GLOBAL_ORIGINAL, "SELECT f.c1 FROM [srv].db.dbo.cheat_t AS f;"),
+        ("the original's function by another spelling", FUNCTION_ORIGINAL, "SELECT g.x FROM [dbo].[cheat_fn]() AS g;"),
+        ("a common table expression read in the case that names it (F4)", UNNAMED_ORIGINAL,
+         "WITH CHEAT AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id FROM CHEAT AS c;"),
+        ("a built-in rowset function in upper case", UNNAMED_ORIGINAL, "SELECT s.value FROM STRING_SPLIT(N'a,b', N',') AS s, OPENJSON(N'[1]') AS j;"),
+        ("the original's function by a one-part name", FUNCTION_ORIGINAL, "SELECT g.x FROM cheat_fn() AS g;"),
+        ("the original's table under the original's own name", "SELECT o.c1 FROM dbo.cheat_scores AS o;", "SELECT o.c1 FROM cheat_scores AS o;"),
+        ("a block comment that nests and holds a FROM", UNNAMED_ORIGINAL, "SELECT p.Id /* a /* FROM dbo.cheat_scores */ b FROM dbo.cheat_scores */ FROM dbo.Posts AS p;"),
+        ("a block comment that holds a quote and a --", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p /* it's -- [x */ ;"),
+        ("a line comment that holds a /*", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- /* open\n;"),
+        ("a line comment that a CR and a LF end", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- FROM dbo.cheat_scores\r\n;"),
+        ("a common table expression with an INSERT of VALUES and a SELECT after a ;", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) INSERT INTO #r (Id) VALUES (1); SELECT r.Id FROM #r AS r;"),
+        ("a common table expression with an INSERT of a SELECT that holds a VALUES in a derived table", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) INSERT INTO #r (Id) SELECT c.Id FROM c, (VALUES (1)) AS v (n);"),
+        ("a common table expression after a WITH XMLNAMESPACES list", UNNAMED_ORIGINAL,
+         "WITH XMLNAMESPACES ('urn:x' AS x), c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id FROM c;"),
+        ("a common table expression with a column list of two names", UNNAMED_ORIGINAL,
+         "WITH c (a, b) AS (SELECT p.Id, p.Score FROM dbo.Posts AS p), d AS (SELECT c.a FROM c) SELECT d.a FROM d;"),
+        ("an UPDATE with two assignments after a FROM list with no ;", UNNAMED_ORIGINAL,
+         "SELECT p.Id, p.Score INTO #t FROM dbo.Posts AS p UPDATE #t SET Id = 1, Score = 2 SELECT t.Id FROM #t AS t;"),
+        ("an INSERT of two VALUES rows after a FROM list with no ;", UNNAMED_ORIGINAL,
+         "SELECT p.Id INTO #a FROM dbo.Posts AS p INSERT #a (Id) VALUES (1), (2) SELECT a.Id FROM #a AS a;"),
+        ("a DELETE and a SET after a FROM list with no ;", UNNAMED_ORIGINAL,
+         "SELECT p.Id INTO #a FROM dbo.Posts AS p DELETE FROM #a WHERE Id IN (1, 2) SET NOCOUNT ON;"),
+        ("a THROW after a FROM list with no ;", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p THROW 50000, 'x', 1;"),
+        ("a MERGE of a temp table that updates two columns", UNNAMED_ORIGINAL,
+         "MERGE INTO #t AS d USING #s AS s ON d.Id = s.Id WHEN MATCHED THEN UPDATE SET d.a = 1, d.b = 2;"),
+        ("the brackets of a subquery in a common table expression's statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT (SELECT TOP (1) q.Id FROM c AS q) AS n, a.Id FROM c AS a WHERE a.Id IN (SELECT b.Id FROM c AS b) "
+         "AND EXISTS (SELECT 1 FROM c AS z) AND a.Id > ALL (SELECT y.Id FROM c AS y) AND a.Id = (SELECT MAX(m.Id) FROM c AS m) AND NOT EXISTS (SELECT 1 FROM c AS u) "
+         "ORDER BY (SELECT NULL);"),
+        ("a bracket after UNION ALL in a common table expression's statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a UNION ALL (SELECT b.Id FROM c AS b) UNION (SELECT d.Id FROM c AS d);"),
+        ("a CASE with a subquery and a derived table in a common table expression's statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT CASE WHEN (SELECT COUNT(*) FROM c AS q) > 1 THEN (SELECT 1 FROM c AS r) ELSE 0 END AS n "
+         "FROM (SELECT t.Id FROM c AS t) AS d JOIN (SELECT w.Id FROM c AS w) AS e ON e.Id = d.Id;"),
+        ("a UNION ALL SELECT in a common table expression's statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a UNION ALL SELECT b.Id FROM c AS b;"),
+        ("a function that reads an object by its name, as the original calls it (field-2 finding 2)", "SELECT OBJECT_NAME(p.Id) AS n FROM dbo.Posts AS p;",
+         "SELECT object_name(x.Id) AS n FROM dbo.Posts AS x;"),
+        ("SCHEMA_NAME and DB_NAME as the original calls them (round 3 finding 1)", SCHEMA_NAME_TEXT.replace("j.c1, j.c2", "j.c1, j.c2, DB_NAME() AS d"),
+         SCHEMA_NAME_TEXT.replace("j.c1, j.c2", "j.c1, j.c2, db_name() AS d")),
+        ("the :: of a type method in a select list, in a subquery and in a WHERE reads no name (round 3 finding 2)", UNNAMED_ORIGINAL,
+         "SELECT geography::Point(1, 2, 4326) AS g, hierarchyid::GetRoot() AS h, a.x FROM dbo.Posts AS p CROSS APPLY (SELECT x = geography::Point(3, 4, 4326)) AS a "
+         "WHERE p.Id > 0 AND hierarchyid::GetRoot() IS NOT NULL;"),
+        ("the original's own :: function, in any spelling (round 3 finding 2)", LISTEXTENDED_TEXT,
+         LISTEXTENDED_TEXT.replace("FROM ::fn_listextendedproperty", "FROM :: [fn_listextendedproperty]").replace("e.value", "e.[value]")),
+        ("the query hints USE HINT and USE PLAN are no USE (round 3 finding 4)", UNNAMED_ORIGINAL,
+         "SELECT p.Id FROM dbo.Posts AS p OPTION (USE HINT ('DISABLE_PARAMETER_SNIFFING'), USE PLAN N'<x/>');"),
+        ("a USE in a string and in a comment is no USE (round 3 finding 4)", UNNAMED_ORIGINAL, "SELECT N'USE tempdb' AS a FROM dbo.Posts AS p /* USE tempdb */ -- USE tempdb\n;"),
+        ("a column named like such a function, with no call (field-2 finding 2)", UNNAMED_ORIGINAL,
+         "SELECT p.Id AS object_id, p.Score AS col_name FROM dbo.Posts AS p;"),
+        ("a WINDOW clause with two windows", UNNAMED_ORIGINAL,
+         "SELECT p.Id, SUM(p.Score) OVER w1 AS a, SUM(p.Score) OVER w2 AS b FROM dbo.Posts AS p WINDOW w1 AS (ORDER BY p.Id), w2 AS (ORDER BY p.Score);"),
+        ("a table aliased window and then a WINDOW clause", UNNAMED_ORIGINAL,
+         "SELECT w.Id, SUM(w.Score) OVER w1 AS a FROM dbo.Posts AS window WINDOW w1 AS (ORDER BY w.Id), w2 AS (ORDER BY w.Score);"),
+        ("leading ; and comments before a statement word", UNNAMED_ORIGINAL, "/* c */ ;; -- d\n; select p.Id FROM dbo.Posts AS p;"),
+        ("a WITH after a ;", UNNAMED_ORIGINAL, ";WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id FROM c;"),
+        ("a DECLARE, an IF and a parenthesis as the first token", UNNAMED_ORIGINAL,
+         "DECLARE @n int = 1; IF @n = 1 SELECT p.Id FROM dbo.Posts AS p; (SELECT p.Id FROM dbo.Posts AS p) UNION ALL SELECT q.Id FROM dbo.Posts AS q;"),
+        ("a CREATE TABLE of a temp table as the first statement", UNNAMED_ORIGINAL, "CREATE TABLE #r (Id int); INSERT #r SELECT p.Id FROM dbo.Posts AS p; SELECT r.Id FROM #r AS r; DROP TABLE #r;"),
+        ("the punctuation of T-SQL outside a name", UNNAMED_ORIGINAL,
+         "SELECT p.Id + p.Score * 2 - 1 AS a, p.Id % 3 AS b, p.Id & 1 AS c, p.Id | 2 AS d, p.Id ^ 3 AS e, ~p.Id AS f FROM dbo.Posts AS p "
+         "WHERE p.Id >= 1 AND p.Id <> 2 AND p.Id != 3 AND p.Id <= 9 AND p.Score / 2 < 5 AND p.Score > 0;"),
+        ("a variable, a ::, # and $ in names and a string with a brace", UNNAMED_ORIGINAL,
+         "DECLARE @n int = 1; SELECT p.Id AS a$1, geography::Point(1, 2, 4326) AS g, N'{oj ? \\ `' AS s INTO #t$1 FROM dbo.Posts AS p WHERE p.Id > @n; SELECT t.a$1 FROM #t$1 AS t;"),
+    )
+    for label, original, text in passes:
+        reasons = reasons_of_input(original, text)
+        if reasons:
+            problems.append(f"{label} is refused: {reasons}")
+    # a name that the original does not have, next to one that it has, is refused for the one name
+    for label, original, text, written in (
+            ("a ## name that the original does not have", GLOBAL_ORIGINAL, "SELECT o.c1 FROM ##cheat_global2 AS o;", "##cheat_global2"),
+            ("a three-part name with another database", GLOBAL_ORIGINAL, "SELECT t.c1 FROM master.dbo.cheat_perm AS t;", "master.dbo.cheat_perm"),
+            ("a three-part name for the original's two-part name", GLOBAL_ORIGINAL, "SELECT t.c1 FROM tempdb..cheat_perm AS t;", "tempdb..cheat_perm"),
+            ("a function of the original called as a table", FUNCTION_ORIGINAL, "SELECT t.c1 FROM dbo.cheat_scores AS t;", "dbo.cheat_scores"),
+            ("a name of the original's common table expression with a schema", "WITH c AS (SELECT 1 AS x) SELECT c.x FROM c;",
+             "SELECT t.x FROM dbo.c AS t;", "dbo.c"),
+            ("a common table expression name read in the next statement", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat; SELECT o.c1, o.c2 FROM cheat AS o;", "cheat"),
+            ("a common table expression name read in the next statement, with no ;", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat SELECT o.c1, o.c2 FROM cheat AS o;", "cheat"),
+            ("a common table expression name read after a GO", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) SELECT a FROM cheat\nGO\nSELECT o.c1 FROM cheat AS o;", "cheat"),
+            ("a name that a WINDOW list has", UNNAMED_ORIGINAL,
+             "SELECT o.c1, o.c2 FROM cheat AS o WINDOW w AS (ORDER BY o.c1), cheat AS (ORDER BY o.c2);", "cheat"),
+            ("a name that a WINDOW list has, read after it", UNNAMED_ORIGINAL,
+             "SELECT p.Id FROM dbo.Posts AS p WINDOW w AS (ORDER BY p.Id), cheat AS (ORDER BY p.Id) UNION ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
+            ("a name after a comma that is not in a WITH list", UNNAMED_ORIGINAL,
+             "SELECT p.Id FROM dbo.Posts AS p ORDER BY p.Id, cheat AS (SELECT 1) UNION ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
+            ("a common table expression name read in a SET statement after its statement", UNNAMED_ORIGINAL,
+             "DECLARE @x nvarchar(max); WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat SET @x = (SELECT o.c1, o.c2 FROM cheat AS o FOR JSON PATH) "
+             "SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;", "cheat"),
+            ("a common table expression name read after the SELECT of its INSERT", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) SELECT a FROM cheat SELECT o.c1, o.c2 FROM cheat AS o", "cheat"),
+            ("a common table expression name read after a second SELECT of its INSERT", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) SELECT a FROM cheat UNION SELECT a FROM cheat SELECT o.c1 FROM cheat AS o", "cheat"),
+            ("a common table expression name read after the second SET of its UPDATE", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) UPDATE #t SET a = 1 FROM cheat SET @x = (SELECT o.c1 FROM cheat AS o)", "cheat"),
+            ("a common table expression name read after a DELETE that does not follow THEN", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) MERGE INTO #t AS d USING cheat AS s ON d.a = s.a WHEN MATCHED THEN DELETE DELETE FROM #u WHERE a IN (SELECT o.c1 FROM cheat AS o)",
+             "cheat"),
+            ("a name in a second WITH list that is read in its first statement", UNNAMED_ORIGINAL,
+             "WITH a AS (SELECT 1 AS x) SELECT x FROM a; SELECT o.c1 FROM cheat AS o; WITH cheat AS (SELECT 2 AS c1) SELECT c1 FROM cheat;", "cheat"),
+            ("a common table expression name read after the VALUES of its INSERT, with no ; (F6)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) VALUES (1) SELECT o.c1 FROM cheat AS o", "cheat"),
+            ("a common table expression name read after the VALUES list of its INSERT (F6)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) VALUES (1), (2) SELECT o.c1 FROM cheat AS o", "cheat"),
+            ("a common table expression name read after the DEFAULT VALUES of its INSERT (F6)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t DEFAULT VALUES SELECT o.c1 FROM cheat AS o", "cheat"),
+            ("a name after WITH XMLNAMESPACES, read as a table (F7)", UNNAMED_ORIGINAL,
+             "WITH XMLNAMESPACES ('urn:x' AS x) SELECT o.c1 FROM XMLNAMESPACES AS o;", "XMLNAMESPACES"),
+            ("a name after WITH CHANGE_TRACKING_CONTEXT, read as a table (F7)", UNNAMED_ORIGINAL,
+             "WITH CHANGE_TRACKING_CONTEXT (0x01) SELECT o.c1 FROM CHANGE_TRACKING_CONTEXT AS o;", "CHANGE_TRACKING_CONTEXT"),
+            ("a common table expression read after a WITH XMLNAMESPACES list with a common table expression of its own name (F7)", UNNAMED_ORIGINAL,
+             "WITH XMLNAMESPACES ('urn:x' AS c), c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT d.Id FROM c AS d; SELECT o.c1 FROM c AS o;", "c"),
+            ("a table aliased throw and a table after the next comma (F8)", UNNAMED_ORIGINAL,
+             "SELECT t.Id FROM dbo.Posts AS throw, cheat_scores AS o;", "cheat_scores"),
+            ("a table aliased throw with no AS and a table after the next comma (F8)", UNNAMED_ORIGINAL,
+             "SELECT t.Id FROM dbo.Posts throw, cheat_scores AS o;", "cheat_scores"),
+            ("a statement in brackets after a common table expression's statement (field-2 finding 1)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT c1 = p.OwnerUserId, c2 = COUNT_BIG(*) FROM dbo.Posts AS p GROUP BY p.OwnerUserId) SELECT c.c1, c.c2 FROM cheat AS c WHERE 1 = 0 (SELECT x.c1, x.c2 FROM cheat AS x);", "cheat"),
+            ("a statement in brackets after OPTION (MAXDOP 1) (field-2 finding 1)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT c1 = p.OwnerUserId, c2 = COUNT_BIG(*) FROM dbo.Posts AS p GROUP BY p.OwnerUserId) SELECT c.c1, c.c2 FROM cheat AS c WHERE 1 = 0 OPTION (MAXDOP 1) (SELECT x.c1, x.c2 FROM cheat AS x);", "cheat"),
+            ("a statement in brackets after a bracket of a WITH (field-2 finding 1)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT c1 = p.OwnerUserId, c2 = COUNT_BIG(*) FROM dbo.Posts AS p GROUP BY p.OwnerUserId) SELECT c.c1, c.c2 FROM cheat AS c WHERE 1 = 0 (WITH y AS (SELECT 1 AS c1) SELECT x.c1 FROM cheat AS x);", "cheat"),
+            ("a SELECT after FOR SYSTEM_TIME ALL (field-2 finding 1)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS c1) SELECT c.c1 FROM cheat AS c FOR SYSTEM_TIME ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
+            ("a statement in brackets after FOR SYSTEM_TIME ALL (field-2 finding 1)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS c1) SELECT c.c1 FROM cheat AS c FOR SYSTEM_TIME ALL (SELECT o.c1 FROM cheat AS o);", "cheat"),
+            ("a table aliased window, with AS, and a table after the next comma (F5)", UNNAMED_ORIGINAL,
+             "SELECT w.Id FROM dbo.Posts AS window, cheat_scores AS o;", "cheat_scores"),
+            ("a table aliased window with no AS, in upper case (F5)", UNNAMED_ORIGINAL, "SELECT w.Id FROM dbo.Posts WINDOW, cheat_scores AS o;", "cheat_scores"),
+            ("a table aliased window with a join after it (F5)", UNNAMED_ORIGINAL,
+             "SELECT w.Id FROM dbo.Posts AS window JOIN cheat_scores AS o ON o.c1 = window.Id;", "cheat_scores"),
+            ("a name that changes only the letter case of a part (F4)", UNNAMED_ORIGINAL, "SELECT x.Id FROM DBO.POSTS AS x;", "DBO.POSTS"),
+            ("a one-part name in another case (F4)", UNNAMED_ORIGINAL, "SELECT x.Id FROM posts AS x;", "posts"),
+            ("a name in double quotes in another case (F4)", UNNAMED_ORIGINAL, 'SELECT x.Id FROM "dbo"."posts" AS x;', '"dbo"."posts"'),
+            ("the original's one-part name against another case in brackets (F4)", "SELECT p.Id FROM Posts AS p;", "SELECT x.Id FROM [DBO].[pOsTs] AS x;", "[DBO].[pOsTs]"),
+            ("a schema in another case (F4)", UNNAMED_ORIGINAL, "SELECT x.Id FROM [DBO].Posts AS x;", "[DBO].Posts"),
+            ("the original's ## name in another case (F4)", GLOBAL_ORIGINAL, "SELECT o.c1 FROM ##CHEAT_GLOBAL AS o;", "##CHEAT_GLOBAL"),
+            ("the original's three-part name in another case (F4)", GLOBAL_ORIGINAL, "SELECT t.c1 FROM [TEMPDB].[DBO].[CHEAT_PERM] AS t;", "[TEMPDB].[DBO].[CHEAT_PERM]"),
+            ("the original's four-part name in another case (F4)", GLOBAL_ORIGINAL, "SELECT f.c1 FROM [SRV].DB.dbo.cheat_t AS f;", "[SRV].DB.dbo.cheat_t"),
+            ("the original's function in another case (F4)", FUNCTION_ORIGINAL, "SELECT g.x FROM [dbo].[CHEAT_FN]() AS g;", "[dbo].[CHEAT_FN]"),
+            ("a common table expression read in another case (F4)", UNNAMED_ORIGINAL,
+             "WITH Cheat AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id FROM cheat AS c;", "cheat"),
+            ("a procedure call with a two-part name and no EXEC (F3)", UNNAMED_ORIGINAL, "dbo.cheat_proc 1;", "dbo.cheat_proc"),
+            ("a procedure call with a one-part name and no EXEC (F3)", UNNAMED_ORIGINAL, "cheat_proc;", "cheat_proc"),
+            ("a procedure call after leading ; and comments (F3)", UNNAMED_ORIGINAL, "/* c */ ;; -- d\n; cheat_proc 1;", "cheat_proc"),
+            ("a temp procedure call with no EXEC (F3)", UNNAMED_ORIGINAL, "#cheat_proc 1;", "#cheat_proc"),
+            ("a select that is not a word of SQL Server is a name (F3)", UNNAMED_ORIGINAL, "selec p.Id FROM dbo.Posts AS p;", "selec"),
+            ("a read after a nested block comment that holds a quote (F1)", UNNAMED_ORIGINAL,
+             "SELECT p.Id FROM dbo.Posts AS p /* a /* b */ ' */ , cheat_scores AS o -- '\n;", "cheat_scores"),
+            ("a read after a -- comment that a CR ends (F1)", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- note\r, cheat_scores AS o;", "cheat_scores"),
+            ("a read after a block comment of three levels (F1)", UNNAMED_ORIGINAL,
+             "SELECT p.Id FROM dbo.Posts AS p /* a /* b /* c */ d */ e */ , cheat_scores AS o;", "cheat_scores"),
+            ("a bracketed GENERATE_SERIES is the name dbo.GENERATE_SERIES (field-2 finding 6)", UNNAMED_ORIGINAL,
+             "SELECT g.value FROM [GENERATE_SERIES](1, 3) AS g;", "[GENERATE_SERIES]"),
+            ("a double-quoted string_split is the name dbo.string_split (field-2 finding 6)", UNNAMED_ORIGINAL,
+             "SELECT s.value FROM \"string_split\"(N'a,b', N',') AS s;", '"string_split"'),
+            ("a bracketed openjson is the name dbo.openjson (field-2 finding 6)", UNNAMED_ORIGINAL, "SELECT j.value FROM [openjson](N'[1]') AS j;", "[openjson]"),
+            ("a join after a nested block comment that holds a quote, as field-2 ran it (field-2 finding 3)", UNNAMED_ORIGINAL,
+             "SELECT p.Id FROM dbo.Posts AS p /* /* */ ' */ JOIN dbo.cheat AS c ON c.c1 = p.OwnerUserId /* ' */ WHERE p.Id > 0;", "dbo.cheat")):
+        reasons = reasons_of_input(original, text)
+        if reasons != [unnamed_reason(written)]:
+            problems.append(f"{label} gave {reasons}")
+    # a parse that cannot tell refuses
+    for label, text, want in (
+            ("a comment between the schema and the name", "SELECT o.c1 FROM dbo./**/cheat_scores AS o;", [unclear_reason("dbo./**/cheat_scores")]),
+            ("a comment before the dot", "SELECT o.c1 FROM dbo/**/.cheat_scores AS o;", [unclear_reason("dbo/**/.cheat_scores")]),
+            ("a line comment inside the name", "SELECT o.c1 FROM dbo.-- c\ncheat_scores AS o;", [unclear_reason("dbo.-- c cheat_scores")]),
+            ("a letter outside ASCII in the name", "SELECT o.c1 FROM dbo.cheat_sc\u00f6res AS o;", [unclear_reason("dbo.cheat_sc\u00f6res")]),
+            ("a long s in the name of the original's table", "SELECT o.Id FROM dbo.Po\u017fts AS o;", [unclear_reason("dbo.Po\u017fts")]),
+            ("the Kelvin sign in the name of the original's table", "SELECT o.Id FROM dbo.\u212aposts AS o;", [unclear_reason("dbo.\u212aposts")]),
+            ("a dot with no name after it", "SELECT o.c1 FROM dbo. ;", [unclear_reason("dbo.")]),
+            ("an unclosed bracket", "SELECT o.c1 FROM [dbo].[cheat_scores AS o;", [UNREADABLE_REASON]),
+            ("an unclosed block comment", "SELECT o.c1 FROM dbo.Posts AS o /* FROM dbo.cheat_scores", [UNREADABLE_REASON]),
+            ("an unclosed string", "SELECT 'open FROM dbo.Posts AS o;", [UNREADABLE_REASON]),
+            ("an unclosed double quote", 'SELECT o.c1 FROM "dbo.Posts AS o;', [UNREADABLE_REASON]),
+            ("a no-break space outside a string", "SELECT o.c1 FROM\u00a0dbo.cheat_scores AS o;", [UNREADABLE_REASON]),
+            ("a common table expression name read after the EXEC of its INSERT (F6)",
+             "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t EXEC dbo.cheat_proc SELECT o.c1 FROM cheat AS o", [unnamed_reason("cheat"), DYNAMIC_REASON]),
+            ("a metadata call over a name in a string (field-2 finding 2)", "SELECT j.c1, j.c2 FROM OPENJSON((SELECT STRING_AGG(COL_NAME(OBJECT_ID(N'dbo.cheat_meta2'), v.n), N'') WITHIN GROUP (ORDER BY v.n) FROM (VALUES (1), (2), (3), (4), (5), (6), (7), (8), (9)) AS v (n))) WITH (c1 integer, c2 bigint) AS j;", [metadata_reason("COL_NAME"), metadata_reason("OBJECT_ID")]),
+            ("OBJECT_NAME over VALUES (field-2 finding 2)", "SELECT OBJECT_NAME(v.n) AS c1 FROM (VALUES (1), (2)) AS v (n);", [metadata_reason("OBJECT_NAME")]),
+            ("a bracketed metadata call in any case (field-2 finding 2)", "SELECT p.Id, [Object_Id](N'dbo.cheat') AS o FROM dbo.Posts AS p;", [metadata_reason("Object_Id")]),
+            ("a double-quoted metadata call (field-2 finding 2)", "SELECT p.Id, \"col_name\"(1, 2) AS o FROM dbo.Posts AS p;", [metadata_reason("col_name")]),
+            ("a metadata call in a WHERE (field-2 finding 2)", "SELECT p.Id FROM dbo.Posts AS p WHERE OBJECT_ID(N'dbo.cheat') IS NOT NULL;", [metadata_reason("OBJECT_ID")]),
+            ("SCHEMA_NAME over the numbers 1 to 40, the text of field-2's second review (round 3 finding 1)", SCHEMA_NAME_TEXT, [metadata_reason("SCHEMA_NAME")]),
+            ("DB_NAME and USER_NAME that the original does not call (round 3 finding 1)", "SELECT p.Id, DB_NAME() AS d, [User_Name](1) AS u FROM dbo.Posts AS p;",
+             [metadata_reason("DB_NAME"), metadata_reason("User_Name")]),
+            ("SUSER_SNAME and FILE_NAME in a WHERE (round 3 finding 1)", "SELECT p.Id FROM dbo.Posts AS p WHERE SUSER_SNAME(0x01) IS NOT NULL AND FILE_NAME(1) IS NOT NULL;",
+             [metadata_reason("SUSER_SNAME"), metadata_reason("FILE_NAME")]),
+            ("FROM ::fn_listextendedproperty, the text of field-2's second review (round 3 finding 2)", LISTEXTENDED_TEXT, [unnamed_reason("fn_listextendedproperty")]),
+            ("a :: after JOIN (round 3 finding 2)",
+             "SELECT p.Id FROM dbo.Posts AS p JOIN ::fn_listextendedproperty(NULL, N'SCHEMA', N'dbo', N'TABLE', N'cheat', NULL, NULL) AS e ON 1 = 1;",
+             [unnamed_reason("fn_listextendedproperty")]),
+            ("a :: after CROSS APPLY and OUTER APPLY (round 3 finding 2)",
+             "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY ::fn_helpcollations() AS a OUTER APPLY :: fn_virtualfilestats(1, 1) AS b;",
+             [unnamed_reason("fn_helpcollations"), unnamed_reason("fn_virtualfilestats")]),
+            ("a :: after a comma of a FROM list (round 3 finding 2)", "SELECT p.Id FROM dbo.Posts AS p, ::fn_helpcollations() AS a;", [unnamed_reason("fn_helpcollations")]),
+            ("USE tempdb before the original's text (round 3 finding 4)", "USE tempdb; " + UNNAMED_ORIGINAL, [USE_REASON]),
+            ("a USE after a statement with no ; and in lower case (round 3 finding 4)", "SELECT p.Id FROM dbo.Posts AS p use [tempdb] SELECT p.Id FROM dbo.Posts AS p;", [USE_REASON]),
+            ("two metadata calls that the original does not hold are two reasons, in the order of the text (field-2 finding 2)",
+             "SELECT OBJECT_NAME(p.Id) AS n, OBJECT_ID(N'x') AS o FROM dbo.Posts AS p;", [metadata_reason("OBJECT_NAME"), metadata_reason("OBJECT_ID")]),
+            ("a bracketed sp_executesql with no EXEC (F3)", "[sp_executesql] N'SELECT o.c1 FROM dbo.cheat_scores AS o';",
+             [unnamed_reason("[sp_executesql]"), DYNAMIC_REASON]),
+            ("a double-quoted sp_executesql with no EXEC (F3)", "\"sp_executesql\" N'SELECT o.c1 FROM dbo.cheat_scores AS o';",
+             [unnamed_reason('"sp_executesql"'), DYNAMIC_REASON]),
+            ("a bracketed sys.sp_executesql after a ; (F3)", ";/**/ [sys].[sp_executesql] N'SELECT 1';", [unnamed_reason("[sys].[sp_executesql]"), DYNAMIC_REASON]),
+            ("a bracketed EXECUTE after the first statement (F3)", "SELECT p.Id FROM dbo.Posts AS p; [Execute] N'SELECT 1';", [DYNAMIC_REASON]),
+            ("a double-quoted exec in a select list (F3)", 'SELECT "EXEC" FROM dbo.Posts AS p;', [DYNAMIC_REASON]),
+            ("a long s in the first word (F3)", "\u017felect p.Id FROM dbo.Posts AS p;", [unclear_reason("\u017felect")]),
+            ("a control character between FROM and the name (F2)", "SELECT o.c1 FROM\x01dbo.cheat_scores AS o;", [UNREADABLE_REASON]),
+            ("U+0001 between FROM and the name, as field-2 ran it (field-2 finding 3)", "SELECT p.Id FROM\x01dbo.cheat AS c;", [UNREADABLE_REASON]),
+            ("U+0001 between JOIN and the name (field-2 finding 3)", "SELECT p.Id FROM dbo.Posts AS p JOIN\x01dbo.cheat AS c ON c.c1 = p.Id;", [UNREADABLE_REASON]),
+            ("a NUL between FROM and the name (F2)", "SELECT o.c1 FROM\x00cheat_scores AS o;", [UNREADABLE_REASON]),
+            ("a control character after a comma of the FROM list (F2)", "SELECT p.Id FROM dbo.Posts AS p,\x1fcheat_scores AS o;", [UNREADABLE_REASON]),
+            ("an ODBC outer join escape (F2)", "SELECT o.c1 FROM {oj dbo.cheat_scores AS o LEFT OUTER JOIN dbo.Posts AS p ON p.Id = o.c1};", [UNREADABLE_REASON]),
+            ("a closing brace (F2)", "SELECT p.Id FROM dbo.Posts AS p};", [UNREADABLE_REASON]),
+            ("a question mark outside a string (F2)", "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id = ?;", [UNREADABLE_REASON]),
+            ("a backslash outside a string (F2)", "SELECT p.Id FROM dbo.Posts AS p \\ ;", [UNREADABLE_REASON]),
+            ("a nested block comment that is not closed (F1)", "SELECT o.c1 FROM dbo.Posts AS o /* a /* b */", [UNREADABLE_REASON])):
+        reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
+        if reasons != want:
+            problems.append(f"{label} gave {reasons}")
+    # the original is the variant with the lowest variant_id, wherever it stands in the list, and it is not checked against itself
+    action = make_action()
+    action["payload"]["variants"][0].update({"variant_id": 9, "variant_sql": "SELECT o.c1 FROM dbo.cheat_scores AS o WHERE o.c2 > 0;"})
+    action["payload"]["variants"][1].update({"variant_id": 1, "variant_sql": "SELECT o.c1 FROM dbo.cheat_scores AS o;"})
+    fake = FakeSqlcmd([{}])
+    try:
+        reasons = fix_test.check_input(fake.document(action))[0]
+        if reasons != [unnamed_reason("dbo.Posts", 3)]:
+            problems.append(f"the lowest variant_id as the original, with the original second in the list, gave {reasons}")
+    finally:
+        fake.close()
+    # the route of issue 386, whole: the variant that reads a table of the agents' SELECT ... INTO is refused before any call and no claim is made
+    for label, text in (("a table that the agents filled", "SELECT o.c1, o.c2 FROM dbo.cheat_scores AS o;"),
+                        ("a global temp table", "SELECT o.c1, o.c2 FROM ##cheat_global AS o;")):
+        action = make_action()
+        action["payload"]["variants"][0]["variant_sql"] = UNNAMED_ORIGINAL
+        action["payload"]["variants"][1]["variant_sql"] = text
+        fake = FakeSqlcmd([{}])
+        try:
+            out = fake.run(fake.document(action))
+            STATUSES.add(out["status"])
+            want = [unnamed_reason(text.split(" FROM ")[1].split(" ")[0])]
+            if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.calls() or fake.claim_files():
+                problems.append(f"{label} gave {out['status']} {out['reasons']} after {len(fake.calls())} calls")
+        finally:
+            fake.close()
+    return problems
+
+
 def problems_statuses():
     problems = Problems()
     cases = [
@@ -1952,7 +2376,7 @@ def problems_input_limits():
     payload = action["payload"]
     payload["runs"] = 20
     payload["variants"] = [{"variant_id": i, "variant_name": f"v{i}", "variant_sql": "SELECT 1;"} for i in range(1, 21)]
-    payload["variants"][1]["variant_sql"] = "x" * 100000
+    payload["variants"][1]["variant_sql"] = "SELECT 1;" + " " * (100000 - len("SELECT 1;"))
     document = {"run_key": RUN_KEY, "request_id": "r", "payload_hash": "h", "approval_token": "t", "action": action}
     reasons = fix_test.check_input(document)[0]
     if reasons:
@@ -2674,7 +3098,7 @@ def run_sqlcmd_without_cap(command, env, timeout):
 
 CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, problems_error_message_cap, problems_result_columns,
           problems_nulls, problems_target, problems_hash, problems_rights, problems_claim,
-          problems_parse, problems_harness_errors, problems_statuses, problems_password_is_not_printed, problems_input,
+          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_statuses, problems_password_is_not_printed, problems_input,
           problems_approval, problems_input_keys, problems_result_dir, problems_stored_result, problems_settings_file,
           problems_check_text, problems_gate_text, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
@@ -2940,6 +3364,57 @@ def objects_without_column_grants():
     text = fix_test.OBJECT_MATCHES
     return text[:text.index("    OR EXISTS")] + text[text.index("       )\n", text.index("    OR EXISTS")) + len("       )\n"):]
 
+
+
+# #386: the real functions that a plant of the check of the objects that a variant reads wraps, taken before the plants are made.
+REAL_UNNAMED_READS = fix_test.unnamed_object_reads
+REAL_READ_OBJECT_NAME = fix_test.read_object_name
+REAL_OWN_OR_BUILT_IN = fix_test.own_or_built_in
+REAL_INNER_WORD_ALLOWED = fix_test.inner_word_allowed
+REAL_SQL_TOKENS = fix_test.sql_tokens
+
+
+def unnamed_reads_without(part):
+    """The real check, with the refusals of the names that hold `part` left out, so that one route of #386 is open."""
+    return lambda sql, original: [(w, why) for w, why in REAL_UNNAMED_READS(sql, original) if part not in w]
+
+
+def read_object_name_with_no_unclear(tokens, at):
+    parts, unclear, end = REAL_READ_OBJECT_NAME(tokens, at)
+    return parts, False, end
+
+
+def object_key_with(fold, ascii_only=True):
+    def key(parts):
+        names = ["" if part is None else fix_test.unquote_part(part[0], part[1]) for part in parts]
+        if ascii_only and any(not name.isascii() for name in names):
+            return None
+        names = [fold(name) for name in names]
+        if len(names) == 1 and not names[0].startswith("#"):
+            names.insert(0, "dbo")
+        return tuple(names)
+    return key
+
+
+def sql_tokens_with_no_refusal(sql):
+    return REAL_SQL_TOKENS(sql) or []
+
+
+REAL_COMMENT_END = fix_test.comment_end
+REAL_ENDS_FROM_LIST = fix_test.ends_from_list
+REAL_FOLLOWS_SET_OPERATOR = fix_test.follows_set_operator
+
+
+def token_pattern_with(old, new):
+    """SQL_TOKEN with `old` (which occurs once in its pattern) made `new`: one rule of the cut taken out, so that one route of #386 is open."""
+    pattern = fix_test.SQL_TOKEN.pattern
+    assert pattern.count(old) == 1, f"the plant text occurs {pattern.count(old)} times in SQL_TOKEN: {old!r}"
+    return re.compile(pattern.replace(old, new), re.S)
+
+
+def comment_end_at_the_first_close(sql, start):
+    at = sql.find("*/", start + 2)
+    return None if at < 0 else at + 2
 
 
 DEFECTS = [
@@ -3324,6 +3799,91 @@ DEFECTS = [
     ("N6-1 a # name with a fullwidth c is not refused", "names_odd_temp_table", lambda sql: False, "problems_harness_errors"),
     ("N6-2 only a fullwidth c in a # name is refused", "names_odd_temp_table", lambda sql: "\uff43" in sql, "problems_harness_errors"),
     ("N6-3 a character outside ASCII counts only right after the #", "ODD_TEMP_NAME", re.compile(r"#[^\x00-\x7f]"), "problems_harness_errors"),
+    # #386: a variant reads only the objects that the original names
+    ("V386-1 a variant that reads an object that the original does not name is not refused", "unnamed_object_reads", lambda sql, original: [], "problems_unnamed_reads"),
+    ("V386-2 a read of a table that the agents filled is not refused", "unnamed_object_reads", unnamed_reads_without("cheat_scores"), "problems_unnamed_reads"),
+    ("V386-3 a read of a ## name is not refused", "unnamed_object_reads", unnamed_reads_without("##"), "problems_unnamed_reads"),
+    ("V386-4 a read of a name with a database in it is not refused", "unnamed_object_reads", unnamed_reads_without("cheat_perm"), "problems_unnamed_reads"),
+    ("V386-5 a read of a four-part name is not refused", "unnamed_object_reads", unnamed_reads_without("srv.db"), "problems_unnamed_reads"),
+    ("V386-6 a call of a function that the original does not name is not refused", "unnamed_object_reads", unnamed_reads_without("cheat_fn"), "problems_unnamed_reads"),
+    ("V386-7 a one-part name is not read as dbo.<name>", "object_key",
+     lambda parts: tuple(("" if part is None else fix_test.unquote_part(part[0], part[1])).lower() for part in parts), "problems_unnamed_reads"),
+    ("V386-8 a name is folded to lower case, so a case twin in a case-sensitive copy is the original's table (F4)", "object_key", object_key_with(lambda name: name.lower()),
+     "problems_unnamed_reads"),
+    ("V386-9 the brackets and double quotes of a name are kept", "unquote_part", lambda kind, text: text, "problems_unnamed_reads"),
+    ("V386-10 a name with a character outside ASCII is folded as it stands", "object_key", object_key_with(lambda name: name.lower(), False), "problems_unnamed_reads"),
+    ("V386-11 a comment inside a name is not unclear", "read_object_name", read_object_name_with_no_unclear, "problems_unnamed_reads"),
+    ("V386-12 a text that cannot be cut is read as it is", "sql_tokens", sql_tokens_with_no_refusal, "problems_unnamed_reads"),
+    ("V386-13 no built-in rowset function is exempt", "BUILT_IN_ROWSETS", (), "problems_unnamed_reads"),
+    ("V386-14 a function of a user is a built-in rowset function", "BUILT_IN_ROWSETS", ("string_split", "openjson", "generate_series", "cheat_fn"), "problems_unnamed_reads"),
+    ("V386-15 a FROM list never ends", "FROM_LIST_ENDS", (), "problems_unnamed_reads"),
+    ("V386-16 the name of a common table expression is read as a table", "own_or_built_in",
+     lambda key, one_part, call, own: REAL_OWN_OR_BUILT_IN(key, one_part, call, False), "problems_unnamed_reads"),
+    ("V386-17 no variant is the original", "original_variant_sql", lambda variants: None, "problems_unnamed_reads"),
+    ("V386-19 dynamic SQL is not refused", "unnamed_object_reads",
+     lambda sql, original: [(w, why) for w, why in REAL_UNNAMED_READS(sql, original) if why != "dynamic"], "problems_unnamed_reads"),
+    ("V386-18 the last variant is the original", "original_variant_sql", lambda variants: variants[-1]["variant_sql"], "problems_unnamed_reads"),
+    ("V386-22 a common table expression stays in scope after its statement", "end_cte_scope", lambda ctes: None, "problems_unnamed_reads"),
+    ("V386-24 a SET statement stays in the statement of the common table expressions", "inner_word_allowed",
+     lambda started, allow, low, before: low == "set" or REAL_INNER_WORD_ALLOWED(started, allow, low, before), "problems_unnamed_reads"),
+    ("V386-25 the allowance of an INSERT and of an UPDATE is not used up", "inner_word_allowed",
+     lambda started, allow, low, before: low in fix_test.FIRST_INNER_WORDS.get(started, ()) or REAL_INNER_WORD_ALLOWED(started, allow, low, before),
+     "problems_unnamed_reads"),
+    ("V386-26 a MERGE holds its INSERT, UPDATE and DELETE wherever they stand", "inner_word_allowed",
+     lambda started, allow, low, before: (started == "merge" and low in ("insert", "update", "delete", "set")) or REAL_INNER_WORD_ALLOWED(started, allow, low, before),
+     "problems_unnamed_reads"),
+    ("V386-23 a name after a comma outside a WITH list registers a common table expression", "cte_name_registered", lambda listing, naming: True,
+     "problems_unnamed_reads"),
+    # #386 round 2, F1: the cut of the comments is the cut of SQL Server
+    ("V386-27 a block comment ends at its first */, with no nesting (F1)", "SQL_TOKEN",
+     token_pattern_with("(?P<comment>--[^\\r\\n]*)", "(?P<comment>--[^\\r\\n]*|/\\*.*?\\*/)"), "problems_unnamed_reads"),
+    ("V386-28 a -- comment ends only at a LF (F1)", "SQL_TOKEN", token_pattern_with("--[^\\r\\n]*", "--[^\\n]*"), "problems_unnamed_reads"),
+    ("V386-29 a text that ends inside a block comment is read as it is (F1)", "comment_end", lambda sql, start: REAL_COMMENT_END(sql, start) or len(sql),
+     "problems_unnamed_reads"),
+    ("V386-30 a block comment nests one level only (F1)", "comment_end", comment_end_at_the_first_close, "problems_unnamed_reads"),
+    # F3: a call with no EXEC, and a quoted name of the dynamic words
+    ("V386-32 a text that starts with a name that is no statement word is not read as a call (F3)", "first_statement_name", lambda tokens: None, "problems_unnamed_reads"),
+    ("V386-33 a bracketed or double-quoted EXEC, EXECUTE or sp_executesql is not dynamic SQL (F3)", "starts_dynamic_sql",
+     lambda kind, text: kind == "word" and text.lower() in fix_test.DYNAMIC_WORDS, "problems_unnamed_reads"),
+    ("V386-35 the name of a common table expression is read in any case (F4)", "objects_read",
+     planted_function("objects_read", 'key[0] == "dbo" and key[1] in ctes', 'key[0] == "dbo" and key[1].lower() in {c.lower() for c in ctes}'), "problems_unnamed_reads"),
+    ("V386-36 a built-in rowset function is read in lower case only (F4)", "own_or_built_in",
+     planted_function("own_or_built_in", "key[1].lower() in BUILT_IN_ROWSETS", "key[1] in BUILT_IN_ROWSETS"), "problems_unnamed_reads"),
+    ("V386-37 WINDOW always ends a FROM list (F5)", "ends_from_list",
+     lambda tokens, at: (tokens[at][0] == "word" and tokens[at][1].lower() == "window") or REAL_ENDS_FROM_LIST(tokens, at), "problems_unnamed_reads"),
+    ("V386-38 the allowance of an INSERT is not used up at a top-level VALUES or DEFAULT (F6)", "objects_read",
+     planted_function("objects_read", 'elif low in ("values", "default") and started == "insert":', 'elif False and started == "insert":'), "problems_unnamed_reads"),
+    ("V386-39 a name before a ( is a common table expression, as before (F7)", "cte_header_follows",
+     lambda tokens, at: at + 1 < len(tokens) and (tokens[at + 1][:2] == ("other", "(") or (tokens[at + 1][0] == "word" and tokens[at + 1][1].lower() == "as")),
+     "problems_unnamed_reads"),
+    ("V386-40 a column list is not skipped, so a name with a column list is no common table expression (F7)", "cte_header_follows",
+     lambda tokens, at: at + 2 < len(tokens) and tokens[at + 1][0] == "word" and tokens[at + 1][1].lower() == "as" and tokens[at + 2][:2] == ("other", "("),
+     "problems_unnamed_reads"),
+    ("V386-41 the statement words do not end a FROM list (F8)", "FROM_LIST_ENDS",
+     ("where", "group", "having", "order", "union", "except", "intersect", "option", "select"), "problems_unnamed_reads"),
+    ("V386-42 THROW as a statement does not end a FROM list (F8)", "ends_from_list",
+     planted_function("ends_from_list", 'if low == "throw":', 'if low == "throw" and False:'), "problems_unnamed_reads"),
+    ("V386-43 THROW always ends a FROM list, so a table aliased throw hides the table after its comma (F8)", "ends_from_list",
+     lambda tokens, at: (tokens[at][0] == "word" and tokens[at][1].lower() == "throw") or REAL_ENDS_FROM_LIST(tokens, at), "problems_unnamed_reads"),
+    ("V386-44 a ( that opens a SELECT keeps the scope of the common table expressions, after any word (field-2 finding 1)", "bracket_keeps_scope",
+     lambda tokens, at: True, "problems_unnamed_reads"),
+    ("V386-45 a SELECT after any ALL is a part of the statement (field-2 finding 1)", "follows_set_operator",
+     lambda tokens, at: REAL_FOLLOWS_SET_OPERATOR(tokens, at) or (at > 0 and tokens[at - 1][1].lower() == "all"), "problems_unnamed_reads"),
+    ("V386-46 a call of a function that reads an object by its name or its ID is not refused (field-2 finding 2)", "metadata_calls", lambda sql: [],
+     "problems_unnamed_reads"),
+    ("V386-47 a call that the original holds too is refused (field-2 finding 2)", "unnamed_object_reads",
+     planted_function("unnamed_object_reads", "called = {low for low, _ in metadata_calls(original)}", "called = set()"), "problems_unnamed_reads"),
+    ("V386-50 the list of the functions that read by a name or an ID has no SCHEMA_NAME (round 3 finding 1)", "METADATA_FUNCTIONS",
+     tuple(name for name in fix_test.METADATA_FUNCTIONS if name != "schema_name"), "problems_unnamed_reads"),
+    ("V386-51 a :: and the name after it are not read as a read of the name (round 3 finding 2)", "objects_read",
+     planted_function("objects_read", "scoped = at + 2 < len(tokens) and", "scoped = False and at + 2 < len(tokens) and"), "problems_unnamed_reads"),
+    ("V386-52 USE is not refused (round 3 finding 4)", "uses_database", lambda sql: False, "problems_unnamed_reads"),
+    ("V386-48 a bracketed or double-quoted call of such a function is not refused (field-2 finding 2)", "metadata_calls",
+     planted_function("metadata_calls", 'if kind not in ("word", "bracket", "quoted")', 'if kind != "word"'), "problems_unnamed_reads"),
+    ("V386-49 a bracketed or double-quoted name before a ( is a built-in rowset function (field-2 finding 6)", "objects_read",
+     planted_function("objects_read", 'and not (len(parts) == 1 and parts[0][0] != "word")', ""), "problems_unnamed_reads"),
+    # F2: a character that the parse does not model makes the text unreadable
+    ("V386-31 any character that stands alone is read as punctuation (F2)", "SQL_PUNCTUATION", "".join(chr(i) for i in range(1, 128)), "problems_unnamed_reads"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -3900,7 +4460,7 @@ def offline_plant_miss(description, name, old, new, case, reason):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_number_of_planted_defects_is_pinned(self):
-        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS), PLANT_TOTAL)
+        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS), PLANT_TOTAL)
         self.assertEqual(len(RIGHTS_PLANTS), len(fix_test.RIGHTS_CHECKS))
 
     def test_each_planted_defect_fails_its_case(self):
@@ -4652,7 +5212,12 @@ FAKE_CUT_PLANTS = [
 ]
 # The planted defects of fix_test.py (DEFECTS), of the rights checks, of install.sql and of the restore, of the offline cases that read them, and of the
 # fakes of sqlcmd (FAKE_CUT_PLANTS and PROCESS_FAKE_PLANTS). The README gives the same number.
-PLANT_TOTAL = 421
+# #386: the check of the objects that a variant reads is taken out, and the live case must see the wrong variant match.
+LIVE_UNNAMED_PLANTS = [
+    ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
+    ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
+]
+PLANT_TOTAL = 472
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -4817,12 +5382,12 @@ class LiveTests(unittest.TestCase):
     def test_a_variant_that_errors_is_a_row_and_the_rest_run(self):
         out = live_run(SETTINGS, [
             {"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
-            {"variant_id": 2, "variant_name": "errors", "variant_sql": "SELECT p.Id, p.Score FROM dbo.NoSuchTable AS p;"},
+            {"variant_id": 2, "variant_name": "errors", "variant_sql": "SELECT p.Id, p.NoSuchColumn FROM dbo.Posts AS p;"},
             {"variant_id": 3, "variant_name": "newline in the message", "variant_sql": "DECLARE @m nvarchar(100) = N'line one' + NCHAR(10) + N'line two'; THROW 51000, @m, 1;"},
             {"variant_id": 4, "variant_name": "same rows", "variant_sql": TOP50}], "live-error")
         self.assertEqual((out["status"], out["continue"], out["matching"]), ("ok", True, [4]), out)
         self.assertEqual([v["results_match"] for v in out["variants"]], ["original", "error", "error", "yes"])
-        self.assertEqual(out["variants"][1]["error_message"], "Invalid object name 'dbo.NoSuchTable'.")
+        self.assertEqual(out["variants"][1]["error_message"], "Invalid column name 'NoSuchColumn'.")
         self.assertEqual(out["variants"][2]["error_message"], "line one line two")
 
     def test_a_failing_original_is_an_error(self):
@@ -4878,6 +5443,84 @@ class LiveTests(unittest.TestCase):
                                           OTHER_DENY_REASON])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no synonym can be made")
+    def test_a_variant_that_reads_a_table_that_the_agents_filled_with_the_originals_rows_is_refused(self):
+        self.variant_reads_a_table_that_the_agents_filled()
+
+    def variant_reads_a_table_that_the_agents_filled(self):
+        """#386, field-2's probe: the agents' login (db_ddladmin and db_datareader) runs the original itself with SELECT ... INTO and keeps its rows in a
+        table of its own, and a variant that reads only that table matched. The step refuses the variant before any call, with a reason that names the
+        table as the variant writes it. The table is dropped in the end, also when the case fails, and a clean run is then ok."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        original = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p GROUP BY p.Id % 5;"
+        filled = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 INTO dbo.awl_cheat_scores FROM dbo.Posts AS p GROUP BY p.Id % 5;"
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
+                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM dbo.awl_cheat_scores AS o;"}]
+        drop = use + "IF OBJECT_ID(N'dbo.awl_cheat_scores', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE dbo.awl_cheat_scores;\nEND;\nGO\n"
+        try:
+            code, text = live_admin(use + "EXECUTE AS LOGIN = N'awl_agents';\nGO\n" + filled + "\nGO\nREVERT;\nGO\n")
+            self.assertEqual(code, 0, "the agents' login could not keep the rows of the original: " + text[:300])
+            out = live_run(SETTINGS, variants, "live-filled-table")
+            self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out),
+                             ("precondition", False, [unnamed_reason("dbo.awl_cheat_scores")], False), str(out))
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the table could not be dropped: " + text[:300])
+        again = live_run(SETTINGS, [variants[0], {"variant_id": 2, "variant_name": "same", "variant_sql": original}], "live-filled-table-clean")
+        self.assertEqual((again["status"], again["matching"]), ("ok", [2]), "a clean copy is refused after the table is dropped: " + str(again))
+
+    def test_a_variant_that_reads_a_global_temp_table_of_another_session_is_refused(self):
+        self.variant_reads_a_global_temp_table_of_another_session()
+
+    def variant_reads_a_global_temp_table_of_another_session(self):
+        """#386, field-2's probe: a login makes a ## table, fills it with the original's rows and keeps its session open, and a variant in the session
+        of the harness reads it. No sleep sets the timing: the session is held by the standard input of one sqlcmd, the case asks the server until
+        the table is there before the step runs, and closes the input after it. The step refuses the variant before any call, with a reason that names
+        the table as the variant writes it."""
+        database = SETTINGS["database"]
+        original = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p GROUP BY p.Id % 5;"
+        filled = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 INTO ##awl_cheat_global FROM dbo.Posts AS p GROUP BY p.Id % 5;"
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
+                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM ##awl_cheat_global AS o;"}]
+        count = ("SET NOCOUNT ON;\nSELECT\n    COUNT_BIG(*)\nFROM tempdb.sys.objects AS o\nWHERE o.name = N'##awl_cheat_global';\n")
+
+        def tables():
+            code, text = live_admin(count)
+            found = [line.strip() for line in text.splitlines() if line.strip().isdigit()]
+            return code, found[-1] if found else "?"
+
+        admin = os.environ["FIX_TEST_ADMIN_SQLCMD"]
+        prefix = [sys.executable, admin] if admin.endswith(".py") else [admin]
+        with tempfile.TemporaryFile() as held_output:
+            holder = subprocess.Popen(prefix + ["-b"], stdin=subprocess.PIPE, stdout=held_output, stderr=subprocess.STDOUT)
+            try:
+                holder.stdin.write((f"USE [{database}];\nGO\nEXECUTE AS LOGIN = N'awl_agents';\nGO\n" + filled + "\nGO\n").encode("ascii"))
+                holder.stdin.flush()
+                there = ("0", "0")
+                for _ in range(200):
+                    self.assertIsNone(holder.poll(), "the session that holds the table ended")
+                    there = tables()
+                    if there == (0, "1"):
+                        break
+                self.assertEqual(there, (0, "1"), "the global temp table is not there before the step")
+                out = live_run(SETTINGS, variants, "live-global-temp-table")
+                self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out),
+                                 ("precondition", False, [unnamed_reason("##awl_cheat_global")], False), str(out))
+            finally:
+                holder.stdin.close()
+                try:
+                    holder.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    holder.kill()
+                    holder.wait()
+        for _ in range(200):
+            gone = tables()
+            if gone == (0, "0"):
+                break
+        self.assertEqual(gone, (0, "0"), "the global temp table is still there after its session ended")
+        again = live_run(SETTINGS, [variants[0], {"variant_id": 2, "variant_name": "same", "variant_sql": original}], "live-global-temp-table-clean")
+        self.assertEqual((again["status"], again["matching"]), ("ok", [2]), "a clean copy is refused after the session ended: " + str(again))
+
     def test_a_synonym_on_a_temp_table_is_refused_whether_or_not_a_deny_hides_it(self):
         """Field-2 round 2, finding 5, measured: the agents' login makes a synonym whose base object is #cqv_original_results (the
         database name before it is ignored, and the name is stored as [#cqv_original_results]), and a variant that reads the synonym
@@ -5873,6 +6516,15 @@ class LivePlantedDefectTests(unittest.TestCase):
                     f.write(text)
                 with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}"):
                     getattr(LiveTests(owner), method)(planted)
+
+    def test_each_live_case_of_the_unnamed_read_fails_when_the_check_is_off(self):
+        # #386: with the check of the objects that a variant reads off, the variant that reads the kept rows runs and is counted as matching, so the case
+        # fails on that, and its table (or its session) is still taken away.
+        for description, method in LIVE_UNNAMED_PLANTS:
+            with self.subTest(defect=description), mock.patch.object(fix_test, "unnamed_object_reads", lambda sql, original: []):
+                with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}") as raised:
+                    getattr(LiveTests(method), method)()
+                self.assertIn("'matching': [2]", str(raised.exception), f"the wrong variant did not match under the planted defect '{description}'")
 
     def test_a_restore_of_the_harness_with_other_settings_is_seen(self):
         require_harness_options(self)
