@@ -32,6 +32,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from temp_folders import lab_folder, run_and_clean
+
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE.parent
 ROOT = ENGINE.parents[1]
@@ -324,7 +326,7 @@ def night_case(results):
     server = lite_replay.make_server(lite_replay.Replay("lab-night-1"), 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     lite_url = f"http://127.0.0.1:{server.server_address[1]}/"
-    d = Path(tempfile.mkdtemp(prefix="lg-night-"))
+    d = lab_folder("lg-night-")
     repo = copy_runner_root(d)
     real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
     night_real = REAL + NIGHT_NEW
@@ -465,7 +467,7 @@ def first_run(steps_text, settings_file=False):
     server = lite_replay.make_server(lite_replay.Replay("lab-night-1"), 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     lite_url = f"http://127.0.0.1:{server.server_address[1]}/"
-    d = Path(tempfile.mkdtemp(prefix="lg-first-"))
+    d = lab_folder("lg-first-")
     repo = copy_runner_root(d)
     (repo / "engines" / "langgraph" / "tests").mkdir(parents=True)
     for helper in ("stub_step.py", "call_log.py"):  # stub_step.py appends its call through call_log.py
@@ -721,7 +723,7 @@ def refused_build_case(d, repo, first, results, port):
 
 
 def main():
-    d = Path(tempfile.mkdtemp(prefix="lg-offline-"))
+    d = lab_folder("lg-offline-")
     repo = copy_runner_root(d)
     reports = repo / "engines" / "morning-check" / "reports"
     real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
@@ -942,4 +944,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

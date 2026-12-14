@@ -34,6 +34,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from temp_folders import lab_folder, remove_folder, run_and_clean  # noqa: E402
 import test_offline as off  # noqa: E402
 
 ROOT = off.ROOT
@@ -97,30 +98,32 @@ def night(workflow, max_body_bytes=None):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     lite_url = f"http://127.0.0.1:{server.server_address[1]}/"
     d = Path(tempfile.mkdtemp(prefix="lg-trim-"))
-    repo = off.copy_runner_root(d)
-    real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
-    night_real = off.REAL + off.NIGHT_NEW
-    steps = [{"name": s["name"], "timeout_seconds": s["timeout_seconds"],
-              "command": ([sys.executable, str(HERE / "record_step.py"), s["name"], sys.executable, *s["command"][1:]]
-                          if s["name"] in night_real else [sys.executable, str(HERE / "stub_step.py"), s["name"]])}
-             for s in real]
-    (d / "steps.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
-    config = json.loads((repo / "engines" / "step-runner" / "config.json").read_text(encoding="utf-8"))
-    config.update({"lite_mcp_url": lite_url, "lite_token_command": [sys.executable, "-c", f"print('{off.NIGHT_TOKEN}')"],
-                   "claude_command": [sys.executable, str(ROOT / "engines" / "lite-replay" / "replay_claude.py")],
-                   "model": "replay"})
-    (d / "config.json").write_text(json.dumps(config), encoding="utf-8")
-    (d / "home" / ".step-runner").mkdir(parents=True)
-    (d / "home" / ".step-runner" / "fix-test.json").write_text(json.dumps(
-        {**off.SETTINGS, "copy_of": "StackOverflow2013", "result_dir": str(d / "home" / "fix-results")}), encoding="utf-8")
-    (d / "request.json").write_text(json.dumps({"window_end": off.NIGHT_END}), encoding="utf-8")
-    port = off.free_port()
-    with open(d / "runner.log", "w") as log:
-        runner = subprocess.Popen([sys.executable, "engines/step-runner/step_runner.py", "--port", str(port), "--steps",
-                                   str(d / "steps.json"), "--key-file", str(d / "key"), "--config", str(d / "config.json")],
-                                  cwd=repo, env=off.home_env(d / "home", STUB_DIR=str(d), LITE_REPLAY_NIGHT="lab-night-1"),
-                                  stdout=subprocess.DEVNULL, stderr=log)
+    passed = False
+    runner = None
     try:
+        repo = off.copy_runner_root(d)
+        real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
+        night_real = off.REAL + off.NIGHT_NEW
+        steps = [{"name": s["name"], "timeout_seconds": s["timeout_seconds"],
+                  "command": ([sys.executable, str(HERE / "record_step.py"), s["name"], sys.executable, *s["command"][1:]]
+                              if s["name"] in night_real else [sys.executable, str(HERE / "stub_step.py"), s["name"]])}
+                 for s in real]
+        (d / "steps.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
+        config = json.loads((repo / "engines" / "step-runner" / "config.json").read_text(encoding="utf-8"))
+        config.update({"lite_mcp_url": lite_url, "lite_token_command": [sys.executable, "-c", f"print('{off.NIGHT_TOKEN}')"],
+                       "claude_command": [sys.executable, str(ROOT / "engines" / "lite-replay" / "replay_claude.py")],
+                       "model": "replay"})
+        (d / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        (d / "home" / ".step-runner").mkdir(parents=True)
+        (d / "home" / ".step-runner" / "fix-test.json").write_text(json.dumps(
+            {**off.SETTINGS, "copy_of": "StackOverflow2013", "result_dir": str(d / "home" / "fix-results")}), encoding="utf-8")
+        (d / "request.json").write_text(json.dumps({"window_end": off.NIGHT_END}), encoding="utf-8")
+        port = off.free_port()
+        with open(d / "runner.log", "w") as log:
+            runner = subprocess.Popen([sys.executable, "engines/step-runner/step_runner.py", "--port", str(port), "--steps",
+                                       str(d / "steps.json"), "--key-file", str(d / "key"), "--config", str(d / "config.json")],
+                                      cwd=repo, env=off.home_env(d / "home", STUB_DIR=str(d), LITE_REPLAY_NIGHT="lab-night-1"),
+                                      stdout=subprocess.DEVNULL, stderr=log)
         if not off.wait_health(port, d):
             return None, [], "the runner did not answer /health"
         cli = [sys.executable, str(off.ENGINE / "interpreter.py"), "--workflow", str(workflow)]
@@ -131,12 +134,18 @@ def night(workflow, max_body_bytes=None):
                             "--steps", str(d / "steps.json"), "--lite-url", lite_url, "--request", str(d / "request.json")],
                            cwd=ROOT, capture_output=True, text=True, timeout=900,
                            env={**os.environ, "LITE_MCP_TOKEN": off.NIGHT_TOKEN})
+        passed = p.returncode == 0
         return p.returncode, off.calls(d), p.stderr[-300:]
     finally:
-        runner.terminate()
-        runner.wait(timeout=15)
+        if runner is not None:
+            runner.terminate()
+            runner.wait(timeout=15)
         server.shutdown()
         server.server_close()
+        if passed:
+            remove_folder(d)
+        else:
+            print(f"FLAG kept the folder of the failed night: {d}", file=sys.stderr)
 
 
 def bodies(cs, name):
@@ -180,7 +189,7 @@ def records_ok(body, key, allowed):
 
 
 def main():
-    scratch = Path(tempfile.mkdtemp(prefix="lg-trim-wf-"))
+    scratch = lab_folder("lg-trim-wf-")
     trimmed = trimmed_copy(scratch / "morning-check-trimmed.json")
     rc_t, cs_t, err_t = night(trimmed)
     rc_w, cs_w, err_w = night(whole_copy(scratch / "morning-check-whole.json"))
@@ -233,4 +242,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

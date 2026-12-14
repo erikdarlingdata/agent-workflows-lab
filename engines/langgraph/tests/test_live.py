@@ -35,6 +35,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import test_offline as t  # noqa: E402
 
 SQL_STEPS = [t.LEDGER, "morning-check-write-report-with-ledger", "fix-test"]
@@ -75,7 +76,7 @@ class Night:
     """A copy of the runner root, a runner on it with every step real and the ledger settings, and the graph's calls."""
 
     def __init__(self, lite_url, rerun):
-        self.d = Path(tempfile.mkdtemp(prefix="lg-live-"))
+        self.d = lab_folder("lg-live-")
         self.repo = t.copy_runner_root(self.d)
         real = json.loads((self.repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
         steps = [{"name": s["name"], "timeout_seconds": s["timeout_seconds"],
@@ -246,4 +247,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

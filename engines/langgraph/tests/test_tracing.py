@@ -50,6 +50,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import test_offline as t  # noqa: E402
 
 WORKFLOW = t.ROOT / "workflows" / "morning-check.json"
@@ -289,7 +290,7 @@ def all_off(seen):
 
 def main():
     t.NIGHTS.update(MINE)
-    d = Path(tempfile.mkdtemp(prefix="lg-tracing-"))
+    d = lab_folder("lg-tracing-")
     repo = t.copy_runner_root(d)
     real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
     steps = []
@@ -348,4 +349,4 @@ def flag(results, name, ok, detail):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--engine"]:
         sys.exit(engine(sys.argv[2:]))
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

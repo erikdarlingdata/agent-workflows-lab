@@ -40,6 +40,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import test_offline as t  # noqa: E402
 
 MINE = {"waitback": "2026-11-21T06:00:00Z", "listenback": "2026-11-22T06:00:00Z", "forward": "2026-11-23T06:00:00Z",
@@ -231,7 +232,7 @@ def listen_logs_closed(d, port, base, results, clock):
 def main():
     import test_wait as w
     t.NIGHTS.update(MINE)
-    d = Path(tempfile.mkdtemp(prefix="lg-clock-"))
+    d = lab_folder("lg-clock-")
     repo = t.copy_runner_root(d)
     real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
     steps = []
@@ -359,4 +360,4 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--engine"]:
         sys.exit(engine(sys.argv[2:]))
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

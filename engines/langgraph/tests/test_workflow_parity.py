@@ -71,6 +71,7 @@ import os
 import random
 import re
 import subprocess
+import shutil
 import sys
 import tempfile
 import threading
@@ -336,14 +337,30 @@ def run_case(name, plant, resume):
     of None, "signed" (the wait ends with the signed answer), "two-rounds" (a refused answer, then the signed one), "ran-out"
     (the wait's end has passed, so the process that resumes it reads the wait as run out), "refused-too-large" and
     "refused-runner-413" (a refused answer, then a signed one refused for its size, then the wake: SIZE_REFUSED). Every process
-    is interpreter.py on workflows/morning-check.json. Returns the case's dict."""
+    is interpreter.py on workflows/morning-check.json. Returns the case's dict. The case's folder is removed once the case
+    returned; a case that raised keeps it and prints its path."""
+    d = Path(tempfile.mkdtemp(prefix="lg-parity-"))
+    made = False
+    try:
+        case = _run_case(name, plant, resume, d)
+        made = True
+        return case
+    finally:
+        if made:
+            shutil.rmtree(d, ignore_errors=True)
+            if d.exists():
+                print(f"FLAG could not remove the folder: {d}", file=sys.stderr)
+        else:
+            print(f"FLAG kept the folder of the failed case: {d}", file=sys.stderr)
+
+
+def _run_case(name, plant, resume, d):
     sys.path.insert(0, str(ROOT / "engines" / "lite-replay"))
     import lite_replay  # noqa: E402
     events = Events()
     lite =lite_replay.make_server(recording_replay(lite_replay, events), 0)
     threading.Thread(target=lite.serve_forever, daemon=True).start()
     lite_url = f"http://127.0.0.1:{lite.server_address[1]}/"
-    d = Path(tempfile.mkdtemp(prefix="lg-parity-"))
     repo = t.copy_runner_root(d)
     shipped = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
     real = t.REAL + t.NIGHT_NEW

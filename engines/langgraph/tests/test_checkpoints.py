@@ -33,6 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import call_log  # noqa: E402
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import test_offline as t  # noqa: E402
 
 # Nights of this file, oldest first; its temporary folder is its own, so they do not meet the nights of test_offline.py.
@@ -283,7 +284,7 @@ def schedules_first(d, port):
 
 
 def main():
-    d = Path(tempfile.mkdtemp(prefix="lg-checkpoints-"))
+    d = lab_folder("lg-checkpoints-")
     runner, port = start(d)
     if runner is None:
         print("FLAG setup FAIL: the runner did not answer /health")
@@ -302,4 +303,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))
