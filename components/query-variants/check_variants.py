@@ -551,9 +551,10 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
     kept without its quotes or brackets, between \x01 and \x02, with each white space character in it made \x00, so that
     a name is one token that holds no word of its own. When plain_names is true it is kept without its marks and with its
     white space, so EXEC [sys].[sp_executesql] @s reads as the call that it is (#43). A list in at gets, for each part that
-    parts gets, how long the cleaned text is where the part stands (#493). A list in literals gets one ("string", n) for each
-    '...' text, n being its index in parts (None when no list is given), and one ("number", None) for each number or money
-    constant, in order of appearance (#390)."""
+    parts gets, how long the cleaned text is where the part stands (#493). A list in literals gets one ("string", n, length, written) for
+    each '...' text, n being its index in parts (None when no list is given), length the characters between the quotes (a doubled quote is
+    one) and written the text with its N and its quotes, and one ("number", None, length, written) for each number or money constant, in
+    order of appearance (#390)."""
     out, shape = _Pieces(), ""
     calls = _CallReader()
     i, n = 0, len(sql)
@@ -591,7 +592,8 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
             # (EXEC (--.<newline>"...")) does not make the text after it a name (#43, field-2 review of PR 44, round 3).
             dotted = close == '"' and (_ends_with_dot(out) or DOT_AFTER.match(sql, end))
             if close == "'" and literals is not None:
-                literals.append(("string", None if parts is None else len(parts)))
+                written = ("N" if i > 0 and sql[i - 1] in "Nn" and (i == 1 or not re.match(r"[\w$#@]", sql[i - 2])) else "") + sql[i:end]
+                literals.append(("string", None if parts is None else len(parts), len(sql[i + 1:j].replace("''", "'")), written))
             if close != "]" and parts is not None and not dotted:
                 parts.append(sql[i + 1:j].replace(close * 2, close))
                 if at is not None:
@@ -659,7 +661,7 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
                 number = None
             if number:
                 if literals is not None:
-                    literals.append(("number", None))
+                    literals.append(("number", None, len(number.group(0)), number.group(0)))
                 # A letter or _ right after the number starts the next word, so a space stands where the number ends (#119).
                 tail = " " if number.end() < n and re.match(r"\w", sql[number.end()]) else ""
                 out.append(number.group(0) + tail)
@@ -1379,17 +1381,53 @@ def unnamed_objects(sql, original_sql):
     return tuple(shown for key, shown, source in objects_read(sql) if key not in sources and (source or key not in calls))
 
 
-# A variant may hold at most the original's count of literals plus this many (#390). A literal is a number (integer, decimal, float, money, 0x
-# binary) or a string ('...' or N'...'), outside comments. A sign before a number is no part of it, and one string is one literal however long it is.
+# A variant may hold at most the original's weight of literals plus this many (#390). A literal is a number (integer, decimal, float, money, 0x
+# binary) or a string ('...' or N'...'), outside comments. A sign before a number is no part of it. A literal weighs one for each LITERAL_CHARS
+# characters of its text, rounded up, and at least one: the characters inside the quotes of a string (a doubled quote is one), or the characters of
+# a number, 0x included. So a long string, or a long 0x literal, weighs what the rows that it can hold weigh.
 LITERAL_MARGIN = 10
+LITERAL_CHARS = 10
+# A literal of the variant whose text is exactly the text of a literal of the original, as written (N'a' and 'a' differ), is a reuse. A reuse weighs
+# nothing until the variant holds REUSE_FACTOR times as many reuses as the original holds literals in all (5 covers a rewrite of OR into 5 arms),
+# and weighs as usual past that. A rewrite of OR into UNION repeats the shared filters of the original in each arm.
+REUSE_FACTOR = 5
+
+
+def literal_weight(chars):
+    """What a literal of that many characters weighs: one for each LITERAL_CHARS, rounded up, at least one."""
+    return max(1, -(-chars // LITERAL_CHARS))
 
 
 @functools.lru_cache(maxsize=8)
-def literal_count(sql):
-    """The literals of the text (#390). A '...' text that runs as a batch, under EXEC or sp_executesql (runs_parts), counts as the literals inside
-    it, and as one when it holds none, so that a text with a run of its own somewhere cannot hide a string in it."""
+def literal_list(sql):
+    """[(written, weight)], the literals of the text in order (#390). A '...' text that runs as a batch, under EXEC or sp_executesql (runs_parts),
+    stands for the literals inside it, and for itself when it holds none, so that a text with a run of its own somewhere cannot hide a string in it."""
     _, parts, runs, literals = _named_scan(sql)
-    return sum(max(1, literal_count(parts[at])) if kind == "string" and runs else 1 for kind, at in literals)
+    found = []
+    for kind, at, chars, written in literals:
+        inside = literal_list(parts[at]) if kind == "string" and runs else ()
+        found.extend(inside or ((written, literal_weight(chars)),))
+    return tuple(found)
+
+
+def literal_count(sql):
+    """The weight of the literals of the text, as written, with no reuse (#390)."""
+    return sum(weight for _, weight in literal_list(sql))
+
+
+@functools.lru_cache(maxsize=8)
+def variant_literal_count(sql, original_sql):
+    """The weight of the literals of a variant against its original (#390): each reuse of a literal text of the original weighs nothing, up to
+    REUSE_FACTOR times the count of the original's literals, and the rest weigh as usual."""
+    held = {written for written, _ in literal_list(original_sql)}
+    free = REUSE_FACTOR * len(literal_list(original_sql))
+    total = 0
+    for written, weight in literal_list(sql):
+        if written in held and free > 0:
+            free -= 1
+        else:
+            total += weight
+    return total
 
 
 @functools.lru_cache(maxsize=8)
@@ -1923,9 +1961,9 @@ def variant_problems(variant, original_sql, max_chars, earlier_names, parameters
         if reads_none_of_the_originals(sql, original_sql):
             problems.append("the text reads none of the objects that the original reads, so its results cannot come from the data, and the "
                             "check refuses it")
-        count, base = literal_count(sql), literal_count(original_sql)
+        count, base = variant_literal_count(sql, original_sql), literal_count(original_sql)
         if count > base + LITERAL_MARGIN:
-            problems.append(f"the text holds {count} literals, more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out "
+            problems.append(f"the text holds {count} literals (a long one counts one for each {LITERAL_CHARS} characters), more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out "
                             "results instead of reading them, and the check refuses it")
     return problems
 

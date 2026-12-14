@@ -666,6 +666,14 @@ def check_input(document):
         return reasons, run_key, request_id, action
     seen = set()
     original = original_variant_sql(variants)
+    if original is not None and sql_tokens(original) is None:
+        # The checks of the objects and of the literals compare each variant with the original. An original that cannot be cut (an ODBC escape such
+        # as {d '2013-01-01'} or {fn ...}, an unclosed quote, bracket or comment, a character outside ASCII outside a string) gives them nothing to
+        # compare with, and a variant that types out its rows would pass them, so the run is refused.
+        reasons.append("the original (the variant with the lowest variant_id) has text that the checks cannot read (an ODBC escape such as {d '...'} or "
+                       "{fn ...}, an unclosed quote, bracket or comment, or a character outside ASCII outside a string), so no variant can be compared "
+                       "with it and the run is refused")
+        return reasons, run_key, request_id, action
     for number, variant in enumerate(variants, 1):
         where = f"action.payload.variants[{number}]"
         if not isinstance(variant, dict) or not is_int(variant.get("variant_id")):
@@ -709,9 +717,9 @@ def check_input(document):
                     reasons.append(f"{where} variant_sql reads {written[:80]!r}, an object that the original does not name, so a variant must not read it")
             if sql.strip() and reads_none_of_the_originals(sql, original):
                 reasons.append(f"{where} variant_sql reads none of the objects that the original reads, so its results cannot come from the data, and it is refused")
-            count, base = literal_count(sql), literal_count(original)
+            count, base = variant_literal_count(sql, original), literal_count(original)
             if count is not None and base is not None and count > base + LITERAL_MARGIN:
-                reasons.append(f"{where} variant_sql holds {count} literals, more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out results "
+                reasons.append(f"{where} variant_sql holds {count} literals (a long one counts one for each {LITERAL_CHARS} characters), more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out results "
                                "instead of reading them, and it is refused")
         for field, text in (("variant_name", name), ("variant_sql", sql), ("result_columns", columns)):
             try:
@@ -1874,25 +1882,60 @@ def unnamed_object_reads(sql, original):
     return found
 
 
-# A variant may hold at most the original's count of literals plus this many (#390). A literal is a number (integer, decimal, float, money, 0x binary) or
-# a string ('...' or N'...'), outside comments. A sign before a number is no part of it, and one string is one literal however long it is.
+# A variant may hold at most the original's weight of literals plus this many (#390). A literal is a number (integer, decimal, float, money, 0x binary)
+# or a string ('...' or N'...'), outside comments. A sign before a number is no part of it. A literal weighs one for each LITERAL_CHARS characters of
+# its text, rounded up, and at least one: the characters inside the quotes of a string (a doubled quote is one), or the characters of a number, 0x
+# included. So a long string, or a long 0x literal, weighs what the rows that it can hold weigh.
 LITERAL_MARGIN = 10
+LITERAL_CHARS = 10
+# A literal of the variant whose text is exactly the text of a literal of the original, as written (N'a' and 'a' differ), is a reuse. A reuse weighs
+# nothing until the variant holds REUSE_FACTOR times as many reuses as the original holds literals in all (5 covers a rewrite of OR into 5 arms), and
+# weighs as usual past that. A rewrite of OR into UNION repeats the shared filters of the original in each arm.
+REUSE_FACTOR = 5
 LITERAL_NUMBER = re.compile(r"(?<![\w$#@])(?:0x[0-9a-f]*|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e[-+]?[0-9]*)?|\$ *[-+]? *(?:[0-9]+\.?[0-9]*|\.[0-9]+))", re.IGNORECASE)
 
 
-def literal_count(sql):
-    """The literals of the text (#390), or None when the text cannot be cut. A string is one token, and a name, a comment and a bracketed or double-quoted
-    name hold none; a number is read from the rest of the text, where each of those is white space."""
+def literal_weight(chars):
+    """What a literal of that many characters weighs: one for each LITERAL_CHARS, rounded up, at least one."""
+    return max(1, -(-chars // LITERAL_CHARS))
+
+
+def literal_list(sql):
+    """[(written, weight)], the literals of the text in order (#390), or None when the text cannot be cut. A string is one token, and a name, a comment
+    and a bracketed or double-quoted name hold none; a number is read from the rest of the text, where each of those is white space."""
     tokens = sql_tokens(sql)
     if tokens is None:
         return None
-    rest, strings = [" "] * len(sql), 0
+    rest, found = [" "] * len(sql), []
     for kind, text, _, start, end in tokens:
         if kind == "string":
-            strings += 1
+            found.append((start, text, literal_weight(len(text[text.index("'") + 1:-1].replace("''", "'")))))
         elif kind not in ("bracket", "quoted"):
             rest[start:end] = text
-    return strings + len(LITERAL_NUMBER.findall("".join(rest)))
+    found.extend((m.start(), m.group(0), literal_weight(len(m.group(0)))) for m in LITERAL_NUMBER.finditer("".join(rest)))
+    return [(written, weight) for _, written, weight in sorted(found)]
+
+
+def literal_count(sql):
+    """The weight of the literals of the text, as written, with no reuse (#390), or None when the text cannot be cut."""
+    found = literal_list(sql)
+    return None if found is None else sum(weight for _, weight in found)
+
+
+def variant_literal_count(sql, original):
+    """The weight of the literals of a variant against its original (#390): each reuse of a literal text of the original weighs nothing, up to
+    REUSE_FACTOR times the count of the original's literals, and the rest weigh as usual. None when either text cannot be cut."""
+    mine, theirs = literal_list(sql), literal_list(original)
+    if mine is None or theirs is None:
+        return None
+    held = {written for written, _ in theirs}
+    free, total = REUSE_FACTOR * len(theirs), 0
+    for written, weight in mine:
+        if written in held and free > 0:
+            free -= 1
+        else:
+            total += weight
+    return total
 
 
 def reads_none_of_the_originals(sql, original):
