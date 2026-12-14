@@ -1464,7 +1464,7 @@ def names_odd_temp_table(sql):
 # where it follows FROM, JOIN, APPLY or USING, or a comma of a FROM list. A text that cannot be cut with certainty (an unclosed quote, bracket or
 # comment, a character outside ASCII outside a string, a comment inside a name) is refused, because a parse that cannot tell must not pass.
 SQL_TOKEN = re.compile(
-    r"(?P<space>[ \t\r\n\f\v]+)|(?P<comment>--[^\n]*|/\*.*?\*/)|(?P<open>/\*)|(?P<string>[Nn]?'(?:[^']|'')*')|(?P<bracket>\[(?:[^\]]|\]\])*\])"
+    r"(?P<space>[ \t\r\n\f\v]+)|(?P<comment>--[^\r\n]*)|(?P<open>/\*)|(?P<string>[Nn]?'(?:[^']|'')*')|(?P<bracket>\[(?:[^\]]|\]\])*\])"
     r"|(?P<quoted>\"(?:[^\"]|\"\")*\")|(?P<variable>@+[\w$#@]*)|(?P<temp>#+[\w$#@]*)|(?P<word>[\w$][\w$#@]*)|(?P<other>.)", re.S)
 NAME_KINDS = ("word", "bracket", "quoted", "temp")
 # built-in rowset functions, by a one-part name, which read no object of the copy
@@ -1482,17 +1482,40 @@ FIRST_INNER_WORDS = {"insert": ("select",), "update": ("set",)}
 FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "window", "select")
 
 
+def comment_end(sql, start):
+    """The index after the block comment that opens at sql[start:start + 2], or None when the text ends inside it. SQL Server nests /* */, so a /* inside
+    the comment needs a */ of its own, and a -- or a quote inside it is no more than text."""
+    depth, at = 1, start + 2
+    while depth:
+        opened, closed = sql.find("/*", at), sql.find("*/", at)
+        if closed < 0:
+            return None
+        if 0 <= opened < closed:
+            depth, at = depth + 1, opened + 2
+        else:
+            depth, at = depth - 1, closed + 2
+    return at
+
+
 def sql_tokens(sql):
-    """[(kind, text, after_comment, start, end)] without the spaces and the comments, or None when the text cannot be cut with certainty."""
-    tokens, comment = [], False
-    for found in SQL_TOKEN.finditer(sql):
-        kind, text = found.lastgroup, found.group()
+    """[(kind, text, after_comment, start, end)] without the spaces and the comments, or None when the text cannot be cut with certainty. A -- comment
+    ends at a CR or a LF, as it does in SQL Server, and a block comment nests."""
+    tokens, comment, pos = [], False, 0
+    while pos < len(sql):
+        found = SQL_TOKEN.match(sql, pos)
+        kind, text, pos = found.lastgroup, found.group(), found.end()
         if kind == "space":
+            continue
+        if kind == "open":
+            pos = comment_end(sql, found.start())
+            if pos is None:
+                return None
+            comment = True
             continue
         if kind == "comment":
             comment = True
             continue
-        if kind == "open" or (kind == "other" and (text in "'\"[" or ord(text) > 127)):
+        if kind == "other" and (text in "'\"[" or ord(text) > 127):
             return None
         tokens.append((kind, text, comment, found.start(), found.end()))
         comment = False

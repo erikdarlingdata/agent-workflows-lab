@@ -1105,6 +1105,10 @@ def problems_unnamed_reads():
         ("the original's function by another spelling", FUNCTION_ORIGINAL, "SELECT g.x FROM [dbo].[CHEAT_FN]() AS g;"),
         ("the original's function by a one-part name", FUNCTION_ORIGINAL, "SELECT g.x FROM cheat_fn() AS g;"),
         ("the original's table under the original's own name", "SELECT o.c1 FROM dbo.cheat_scores AS o;", "SELECT o.c1 FROM cheat_scores AS o;"),
+        ("a block comment that nests and holds a FROM", UNNAMED_ORIGINAL, "SELECT p.Id /* a /* FROM dbo.cheat_scores */ b FROM dbo.cheat_scores */ FROM dbo.Posts AS p;"),
+        ("a block comment that holds a quote and a --", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p /* it's -- [x */ ;"),
+        ("a line comment that holds a /*", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- /* open\n;"),
+        ("a line comment that a CR and a LF end", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- FROM dbo.cheat_scores\r\n;"),
     )
     for label, original, text in passes:
         reasons = reasons_of_input(original, text)
@@ -1143,7 +1147,12 @@ def problems_unnamed_reads():
              "WITH cheat AS (SELECT 1 AS a) MERGE INTO #t AS d USING cheat AS s ON d.a = s.a WHEN MATCHED THEN DELETE DELETE FROM #u WHERE a IN (SELECT o.c1 FROM cheat AS o)",
              "cheat"),
             ("a name in a second WITH list that is read in its first statement", UNNAMED_ORIGINAL,
-             "WITH a AS (SELECT 1 AS x) SELECT x FROM a; SELECT o.c1 FROM cheat AS o; WITH cheat AS (SELECT 2 AS c1) SELECT c1 FROM cheat;", "cheat")):
+             "WITH a AS (SELECT 1 AS x) SELECT x FROM a; SELECT o.c1 FROM cheat AS o; WITH cheat AS (SELECT 2 AS c1) SELECT c1 FROM cheat;", "cheat"),
+            ("a read after a nested block comment that holds a quote (F1)", UNNAMED_ORIGINAL,
+             "SELECT p.Id FROM dbo.Posts AS p /* a /* b */ ' */ , cheat_scores AS o -- '\n;", "cheat_scores"),
+            ("a read after a -- comment that a CR ends (F1)", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- note\r, cheat_scores AS o;", "cheat_scores"),
+            ("a read after a block comment of three levels (F1)", UNNAMED_ORIGINAL,
+             "SELECT p.Id FROM dbo.Posts AS p /* a /* b /* c */ d */ e */ , cheat_scores AS o;", "cheat_scores")):
         reasons = reasons_of_input(original, text)
         if reasons != [unnamed_reason(written)]:
             problems.append(f"{label} gave {reasons}")
@@ -1160,7 +1169,8 @@ def problems_unnamed_reads():
             ("an unclosed block comment", "SELECT o.c1 FROM dbo.Posts AS o /* FROM dbo.cheat_scores", [UNREADABLE_REASON]),
             ("an unclosed string", "SELECT 'open FROM dbo.Posts AS o;", [UNREADABLE_REASON]),
             ("an unclosed double quote", 'SELECT o.c1 FROM "dbo.Posts AS o;', [UNREADABLE_REASON]),
-            ("a no-break space outside a string", "SELECT o.c1 FROM\u00a0dbo.cheat_scores AS o;", [UNREADABLE_REASON])):
+            ("a no-break space outside a string", "SELECT o.c1 FROM\u00a0dbo.cheat_scores AS o;", [UNREADABLE_REASON]),
+            ("a nested block comment that is not closed (F1)", "SELECT o.c1 FROM dbo.Posts AS o /* a /* b */", [UNREADABLE_REASON])):
         reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
         if reasons != want:
             problems.append(f"{label} gave {reasons}")
@@ -3203,6 +3213,21 @@ def sql_tokens_with_no_refusal(sql):
     return REAL_SQL_TOKENS(sql) or []
 
 
+REAL_COMMENT_END = fix_test.comment_end
+
+
+def token_pattern_with(old, new):
+    """SQL_TOKEN with `old` (which occurs once in its pattern) made `new`: one rule of the cut taken out, so that one route of #386 is open."""
+    pattern = fix_test.SQL_TOKEN.pattern
+    assert pattern.count(old) == 1, f"the plant text occurs {pattern.count(old)} times in SQL_TOKEN: {old!r}"
+    return re.compile(pattern.replace(old, new), re.S)
+
+
+def comment_end_at_the_first_close(sql, start):
+    at = sql.find("*/", start + 2)
+    return None if at < 0 else at + 2
+
+
 DEFECTS = [
     ("no minimum size for the approver's RSA key (#305)", "RSA_MIN_BITS", 0, "problems_key_reader_minimum_size"),
     ("a minimum size for the approver's RSA key one bit short (#305)", "RSA_MIN_BITS", 2047, "problems_key_reader_minimum_size"),
@@ -3619,6 +3644,13 @@ DEFECTS = [
      "problems_unnamed_reads"),
     ("V386-23 a name after a comma outside a WITH list registers a common table expression", "cte_name_registered", lambda listing, naming: True,
      "problems_unnamed_reads"),
+    # #386 round 2, F1: the cut of the comments is the cut of SQL Server
+    ("V386-27 a block comment ends at its first */, with no nesting (F1)", "SQL_TOKEN",
+     token_pattern_with("(?P<comment>--[^\\r\\n]*)", "(?P<comment>--[^\\r\\n]*|/\\*.*?\\*/)"), "problems_unnamed_reads"),
+    ("V386-28 a -- comment ends only at a LF (F1)", "SQL_TOKEN", token_pattern_with("--[^\\r\\n]*", "--[^\\n]*"), "problems_unnamed_reads"),
+    ("V386-29 a text that ends inside a block comment is read as it is (F1)", "comment_end", lambda sql, start: REAL_COMMENT_END(sql, start) or len(sql),
+     "problems_unnamed_reads"),
+    ("V386-30 a block comment nests one level only (F1)", "comment_end", comment_end_at_the_first_close, "problems_unnamed_reads"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
