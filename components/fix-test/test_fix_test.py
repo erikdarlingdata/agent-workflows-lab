@@ -1127,6 +1127,17 @@ def problems_unnamed_reads():
         ("a THROW after a FROM list with no ;", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p THROW 50000, 'x', 1;"),
         ("a MERGE of a temp table that updates two columns", UNNAMED_ORIGINAL,
          "MERGE INTO #t AS d USING #s AS s ON d.Id = s.Id WHEN MATCHED THEN UPDATE SET d.a = 1, d.b = 2;"),
+        ("the brackets of a subquery in a common table expression's statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT (SELECT TOP (1) q.Id FROM c AS q) AS n, a.Id FROM c AS a WHERE a.Id IN (SELECT b.Id FROM c AS b) "
+         "AND EXISTS (SELECT 1 FROM c AS z) AND a.Id > ALL (SELECT y.Id FROM c AS y) AND a.Id = (SELECT MAX(m.Id) FROM c AS m) AND NOT EXISTS (SELECT 1 FROM c AS u) "
+         "ORDER BY (SELECT NULL);"),
+        ("a bracket after UNION ALL in a common table expression's statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a UNION ALL (SELECT b.Id FROM c AS b) UNION (SELECT d.Id FROM c AS d);"),
+        ("a CASE with a subquery and a derived table in a common table expression's statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT CASE WHEN (SELECT COUNT(*) FROM c AS q) > 1 THEN (SELECT 1 FROM c AS r) ELSE 0 END AS n "
+         "FROM (SELECT t.Id FROM c AS t) AS d JOIN (SELECT w.Id FROM c AS w) AS e ON e.Id = d.Id;"),
+        ("a UNION ALL SELECT in a common table expression's statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a UNION ALL SELECT b.Id FROM c AS b;"),
         ("a WINDOW clause with two windows", UNNAMED_ORIGINAL,
          "SELECT p.Id, SUM(p.Score) OVER w1 AS a, SUM(p.Score) OVER w2 AS b FROM dbo.Posts AS p WINDOW w1 AS (ORDER BY p.Id), w2 AS (ORDER BY p.Score);"),
         ("a table aliased window and then a WINDOW clause", UNNAMED_ORIGINAL,
@@ -1196,6 +1207,16 @@ def problems_unnamed_reads():
              "SELECT t.Id FROM dbo.Posts AS throw, cheat_scores AS o;", "cheat_scores"),
             ("a table aliased throw with no AS and a table after the next comma (F8)", UNNAMED_ORIGINAL,
              "SELECT t.Id FROM dbo.Posts throw, cheat_scores AS o;", "cheat_scores"),
+            ("a statement in brackets after a common table expression's statement (field-2 finding 1)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT c1 = p.OwnerUserId, c2 = COUNT_BIG(*) FROM dbo.Posts AS p GROUP BY p.OwnerUserId) SELECT c.c1, c.c2 FROM cheat AS c WHERE 1 = 0 (SELECT x.c1, x.c2 FROM cheat AS x);", "cheat"),
+            ("a statement in brackets after OPTION (MAXDOP 1) (field-2 finding 1)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT c1 = p.OwnerUserId, c2 = COUNT_BIG(*) FROM dbo.Posts AS p GROUP BY p.OwnerUserId) SELECT c.c1, c.c2 FROM cheat AS c WHERE 1 = 0 OPTION (MAXDOP 1) (SELECT x.c1, x.c2 FROM cheat AS x);", "cheat"),
+            ("a statement in brackets after a bracket of a WITH (field-2 finding 1)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT c1 = p.OwnerUserId, c2 = COUNT_BIG(*) FROM dbo.Posts AS p GROUP BY p.OwnerUserId) SELECT c.c1, c.c2 FROM cheat AS c WHERE 1 = 0 (WITH y AS (SELECT 1 AS c1) SELECT x.c1 FROM cheat AS x);", "cheat"),
+            ("a SELECT after FOR SYSTEM_TIME ALL (field-2 finding 1)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS c1) SELECT c.c1 FROM cheat AS c FOR SYSTEM_TIME ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
+            ("a statement in brackets after FOR SYSTEM_TIME ALL (field-2 finding 1)", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS c1) SELECT c.c1 FROM cheat AS c FOR SYSTEM_TIME ALL (SELECT o.c1 FROM cheat AS o);", "cheat"),
             ("a table aliased window, with AS, and a table after the next comma (F5)", UNNAMED_ORIGINAL,
              "SELECT w.Id FROM dbo.Posts AS window, cheat_scores AS o;", "cheat_scores"),
             ("a table aliased window with no AS, in upper case (F5)", UNNAMED_ORIGINAL, "SELECT w.Id FROM dbo.Posts WINDOW, cheat_scores AS o;", "cheat_scores"),
@@ -3301,6 +3322,7 @@ def sql_tokens_with_no_refusal(sql):
 
 REAL_COMMENT_END = fix_test.comment_end
 REAL_ENDS_FROM_LIST = fix_test.ends_from_list
+REAL_FOLLOWS_SET_OPERATOR = fix_test.follows_set_operator
 
 
 def token_pattern_with(old, new):
@@ -3763,6 +3785,10 @@ DEFECTS = [
      planted_function("ends_from_list", 'if low == "throw":', 'if low == "throw" and False:'), "problems_unnamed_reads"),
     ("V386-43 THROW always ends a FROM list, so a table aliased throw hides the table after its comma (F8)", "ends_from_list",
      lambda tokens, at: (tokens[at][0] == "word" and tokens[at][1].lower() == "throw") or REAL_ENDS_FROM_LIST(tokens, at), "problems_unnamed_reads"),
+    ("V386-44 a ( that opens a SELECT keeps the scope of the common table expressions, after any word (field-2 finding 1)", "bracket_keeps_scope",
+     lambda tokens, at: True, "problems_unnamed_reads"),
+    ("V386-45 a SELECT after any ALL is a part of the statement (field-2 finding 1)", "follows_set_operator",
+     lambda tokens, at: REAL_FOLLOWS_SET_OPERATOR(tokens, at) or (at > 0 and tokens[at - 1][1].lower() == "all"), "problems_unnamed_reads"),
     # F2: a character that the parse does not model makes the text unreadable
     ("V386-31 any character that stands alone is read as punctuation (F2)", "SQL_PUNCTUATION", "".join(chr(i) for i in range(1, 128)), "problems_unnamed_reads"),
 ]

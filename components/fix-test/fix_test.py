@@ -1664,7 +1664,7 @@ def objects_read(sql):
             if low == "with" and not started and at + 1 < len(tokens) and tokens[at + 1][0] in NAME_KINDS:
                 listing, naming = True, True
             elif low in STATEMENT_WORDS:
-                if before[0] == "word" and before[1].lower() in ("union", "all", "except", "intersect"):
+                if follows_set_operator(tokens, at):
                     pass
                 elif listing:
                     listing, naming, started, allow = False, False, low, set(FIRST_INNER_WORDS.get(low, ()))
@@ -1695,6 +1695,8 @@ def objects_read(sql):
         elif (kind, text) == ("other", ",") and stack[-1]["from"]:
             expect = True
         elif (kind, text) == ("other", "("):
+            if top and not bracket_keeps_scope(tokens, at):
+                end_cte_scope(ctes)
             stack.append({"from": False, "opener": before[1].lower() if before[0] == "word" else ""})
         elif (kind, text) == ("other", ")"):
             if len(stack) > 1:
@@ -1705,6 +1707,44 @@ def objects_read(sql):
             stack[-1]["from"] = False
         at += 1
     return reads, dynamic
+
+
+# The words before a ( where a SELECT or a WITH in the brackets is a subquery of the statement that stands there, and the signs: an operator, a comma, another
+# bracket. After any other word, a name, a number, a ) or a ;, the bracket starts a statement of its own, and SQL Server ends the statement before it.
+QUERY_BRACKET_WORDS = ("from", "join", "apply", "in", "exists", "union", "except", "intersect", "as", "any", "some", "where", "and", "or", "not", "on", "when",
+                       "then", "else", "case", "having", "by", "select", "distinct", "between", "like")
+QUERY_BRACKET_SIGNS = ",=<>!+-*/%&|^~:("
+
+
+def bracket_keeps_scope(tokens, at):
+    """True when the ( at tokens[at], at depth 0, does not start a statement of its own: it holds no SELECT or WITH, or the word or sign before it takes a
+    subquery there. ALL takes one after UNION or an operator (x > ALL (SELECT ...)), and not after FOR SYSTEM_TIME. Where the reader cannot tell, it is False,
+    and a name of a common table expression that the bracket reads is read as dbo.<name>."""
+    nxt = at + 1
+    while nxt < len(tokens) and tokens[nxt][:2] == ("other", "("):
+        nxt += 1
+    if not (nxt < len(tokens) and tokens[nxt][0] == "word" and tokens[nxt][1].lower() in ("select", "with")) or at == 0:
+        return True
+    kind, text = tokens[at - 1][:2]
+    if kind == "other":
+        return text in QUERY_BRACKET_SIGNS
+    if kind != "word":
+        return False
+    low = text.lower()
+    if low == "all":
+        before = tokens[at - 2] if at >= 2 else ("", "")
+        return (before[0] == "word" and before[1].lower() == "union") or (before[0] == "other" and before[1] in QUERY_BRACKET_SIGNS)
+    return low in QUERY_BRACKET_WORDS
+
+
+def follows_set_operator(tokens, at):
+    """True when the SELECT at tokens[at] follows UNION, EXCEPT or INTERSECT, or UNION ALL: a part of the same statement. A SELECT after another ALL (FOR
+    SYSTEM_TIME ALL) is a statement of its own."""
+    kind, text = tokens[at - 1][:2] if at else ("", "")
+    low = text.lower()
+    if kind == "word" and low in ("union", "except", "intersect"):
+        return True
+    return kind == "word" and low == "all" and at >= 2 and tokens[at - 2][0] == "word" and tokens[at - 2][1].lower() == "union"
 
 
 def inner_word_allowed(started, allow, low, before):
