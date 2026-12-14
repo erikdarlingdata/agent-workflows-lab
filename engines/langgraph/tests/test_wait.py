@@ -95,6 +95,7 @@ import os
 import socket
 import sqlite3
 import subprocess
+import shutil
 import sys
 import tempfile
 import threading
@@ -482,7 +483,7 @@ def call_log_self_check():
     A's first, and the order must be Lsls (B found the lock held). With no lock B writes its longer line at A's offset,
     over A's: the log holds B's line only, as wait-end lost its fixes write (steps=[check-resume, decide] with rc 0 and
     next [])."""
-    d = Path(tempfile.mkdtemp(prefix="lg-calllog-"))
+    d = lab_folder("lg-calllog-")
     srv = socket.create_server(("127.0.0.1", 0))
     srv.settimeout(120)
     env = {**os.environ, "STUB_DIR": str(d)}
@@ -1128,7 +1129,7 @@ def listener_end(d, thread):
 
 def main():
     t.NIGHTS.update(MINE)
-    d = Path(tempfile.mkdtemp(prefix="lg-wait-"))
+    d = lab_folder("lg-wait-")
     repo = t.copy_runner_root(d)
     # The runner's cap on runs of one step at once (1 in config.json) is not what this file tests: the short nights' wakes
     # come in one short burst, and a second call of a step that is still running would get the runner's 429.
@@ -1537,5 +1538,32 @@ def main():
     return finish(code, unjudged, json.loads(os.environ.get(RERUN_ENV) or "null"), rerun_file)
 
 
+MADE_FOLDERS = []
+
+
+def lab_folder(prefix):
+    """A temp folder that run_and_clean removes when the run ends."""
+    made = Path(tempfile.mkdtemp(prefix=prefix))
+    MADE_FOLDERS.append(made)
+    return made
+
+
+def run_and_clean(run, *args, keep_failed=True):
+    """Runs run(*args) and removes the folders that lab_folder made once it ends. A run that fails (a result that is not 0, or an
+    exception) keeps them and prints their paths, so the failure can be read."""
+    code = 1
+    try:
+        code = run(*args)
+        return code
+    finally:
+        keep = bool(code) and keep_failed
+        for made in MADE_FOLDERS:
+            if keep:
+                print(f"FLAG kept the folder of the failed run: {made}", file=sys.stderr)
+            else:
+                shutil.rmtree(made, ignore_errors=True)
+        MADE_FOLDERS.clear()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

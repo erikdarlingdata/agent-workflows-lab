@@ -26,6 +26,7 @@ write stops the run before `investigations` and the night shows nothing. The lim
 import json
 import os
 import subprocess
+import shutil
 import sys
 import tempfile
 import threading
@@ -97,6 +98,7 @@ def night(workflow, max_body_bytes=None):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     lite_url = f"http://127.0.0.1:{server.server_address[1]}/"
     d = Path(tempfile.mkdtemp(prefix="lg-trim-"))
+    passed = False
     repo = off.copy_runner_root(d)
     real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
     night_real = off.REAL + off.NIGHT_NEW
@@ -131,12 +133,17 @@ def night(workflow, max_body_bytes=None):
                             "--steps", str(d / "steps.json"), "--lite-url", lite_url, "--request", str(d / "request.json")],
                            cwd=ROOT, capture_output=True, text=True, timeout=900,
                            env={**os.environ, "LITE_MCP_TOKEN": off.NIGHT_TOKEN})
+        passed = p.returncode == 0
         return p.returncode, off.calls(d), p.stderr[-300:]
     finally:
         runner.terminate()
         runner.wait(timeout=15)
         server.shutdown()
         server.server_close()
+        if passed:
+            shutil.rmtree(d, ignore_errors=True)
+        else:
+            print(f"FLAG kept the folder of the failed night: {d}", file=sys.stderr)
 
 
 def bodies(cs, name):
@@ -180,7 +187,7 @@ def records_ok(body, key, allowed):
 
 
 def main():
-    scratch = Path(tempfile.mkdtemp(prefix="lg-trim-wf-"))
+    scratch = lab_folder("lg-trim-wf-")
     trimmed = trimmed_copy(scratch / "morning-check-trimmed.json")
     rc_t, cs_t, err_t = night(trimmed)
     rc_w, cs_w, err_w = night(whole_copy(scratch / "morning-check-whole.json"))
@@ -232,5 +239,32 @@ def main():
     return 0 if ok else 1
 
 
+MADE_FOLDERS = []
+
+
+def lab_folder(prefix):
+    """A temp folder that run_and_clean removes when the run ends."""
+    made = Path(tempfile.mkdtemp(prefix=prefix))
+    MADE_FOLDERS.append(made)
+    return made
+
+
+def run_and_clean(run, *args, keep_failed=True):
+    """Runs run(*args) and removes the folders that lab_folder made once it ends. A run that fails (a result that is not 0, or an
+    exception) keeps them and prints their paths, so the failure can be read."""
+    code = 1
+    try:
+        code = run(*args)
+        return code
+    finally:
+        keep = bool(code) and keep_failed
+        for made in MADE_FOLDERS:
+            if keep:
+                print(f"FLAG kept the folder of the failed run: {made}", file=sys.stderr)
+            else:
+                shutil.rmtree(made, ignore_errors=True)
+        MADE_FOLDERS.clear()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

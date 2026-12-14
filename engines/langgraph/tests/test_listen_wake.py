@@ -53,6 +53,7 @@ import os
 import queue
 import socket
 import subprocess
+import shutil
 import sys
 import tempfile
 import threading
@@ -248,7 +249,7 @@ def append_self_check():
     ("L") and is let move to the same end ("s"), or moves to the same end with no lock at all ("s"); a writes; b
     writes. Both lines must be in the file, a's first, and the order must be Lsls (b found the lock held). With a plain
     append b writes its longer line at a's offset, over a's, and the file holds b's line only."""
-    d = Path(tempfile.mkdtemp(prefix="lg-wake-append-"))
+    d = lab_folder("lg-wake-append-")
     reads = d / "reads-check.jsonl"
     said = {"a": queue.Queue(), "b": queue.Queue()}
     go = {"a": threading.Event(), "b": threading.Event()}
@@ -340,7 +341,7 @@ def append_self_check():
 def main():
     import test_wait as w
     t.NIGHTS.update(MINE)
-    d = Path(tempfile.mkdtemp(prefix="lg-wake-"))
+    d = lab_folder("lg-wake-")
     repo = t.copy_runner_root(d)
     # The nights call steps at about the same time, and the runner's cap on runs of one step at once (1 in
     # config.json) is not what this file tests.
@@ -486,9 +487,36 @@ def main():
     return 0 if all(results.values()) and len(results) == CASES else 1
 
 
+MADE_FOLDERS = []
+
+
+def lab_folder(prefix):
+    """A temp folder that run_and_clean removes when the run ends."""
+    made = Path(tempfile.mkdtemp(prefix=prefix))
+    MADE_FOLDERS.append(made)
+    return made
+
+
+def run_and_clean(run, *args, keep_failed=True):
+    """Runs run(*args) and removes the folders that lab_folder made once it ends. A run that fails (a result that is not 0, or an
+    exception) keeps them and prints their paths, so the failure can be read."""
+    code = 1
+    try:
+        code = run(*args)
+        return code
+    finally:
+        keep = bool(code) and keep_failed
+        for made in MADE_FOLDERS:
+            if keep:
+                print(f"FLAG kept the folder of the failed run: {made}", file=sys.stderr)
+            else:
+                shutil.rmtree(made, ignore_errors=True)
+        MADE_FOLDERS.clear()
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--engine"]:
         sys.exit(engine(sys.argv[2:]))
     if sys.argv[1:2] == ["--two"]:
         sys.exit(two(sys.argv[2:]))
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

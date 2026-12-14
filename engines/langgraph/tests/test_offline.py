@@ -324,7 +324,7 @@ def night_case(results):
     server = lite_replay.make_server(lite_replay.Replay("lab-night-1"), 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     lite_url = f"http://127.0.0.1:{server.server_address[1]}/"
-    d = Path(tempfile.mkdtemp(prefix="lg-night-"))
+    d = lab_folder("lg-night-")
     repo = copy_runner_root(d)
     real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
     night_real = REAL + NIGHT_NEW
@@ -465,7 +465,7 @@ def first_run(steps_text, settings_file=False):
     server = lite_replay.make_server(lite_replay.Replay("lab-night-1"), 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     lite_url = f"http://127.0.0.1:{server.server_address[1]}/"
-    d = Path(tempfile.mkdtemp(prefix="lg-first-"))
+    d = lab_folder("lg-first-")
     repo = copy_runner_root(d)
     (repo / "engines" / "langgraph" / "tests").mkdir(parents=True)
     for helper in ("stub_step.py", "call_log.py"):  # stub_step.py appends its call through call_log.py
@@ -721,7 +721,7 @@ def refused_build_case(d, repo, first, results, port):
 
 
 def main():
-    d = Path(tempfile.mkdtemp(prefix="lg-offline-"))
+    d = lab_folder("lg-offline-")
     repo = copy_runner_root(d)
     reports = repo / "engines" / "morning-check" / "reports"
     real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
@@ -941,5 +941,32 @@ def main():
     return 0 if all(results.values()) and len(results) == 19 + len(REAL) + len(NIGHT_NEW) else 1
 
 
+MADE_FOLDERS = []
+
+
+def lab_folder(prefix):
+    """A temp folder that run_and_clean removes when the run ends."""
+    made = Path(tempfile.mkdtemp(prefix=prefix))
+    MADE_FOLDERS.append(made)
+    return made
+
+
+def run_and_clean(run, *args, keep_failed=True):
+    """Runs run(*args) and removes the folders that lab_folder made once it ends. A run that fails (a result that is not 0, or an
+    exception) keeps them and prints their paths, so the failure can be read."""
+    code = 1
+    try:
+        code = run(*args)
+        return code
+    finally:
+        keep = bool(code) and keep_failed
+        for made in MADE_FOLDERS:
+            if keep:
+                print(f"FLAG kept the folder of the failed run: {made}", file=sys.stderr)
+            else:
+                shutil.rmtree(made, ignore_errors=True)
+        MADE_FOLDERS.clear()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

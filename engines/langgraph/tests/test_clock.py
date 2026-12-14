@@ -33,6 +33,7 @@ import os
 import socket
 import sqlite3
 import subprocess
+import shutil
 import sys
 import tempfile
 import time
@@ -231,7 +232,7 @@ def listen_logs_closed(d, port, base, results, clock):
 def main():
     import test_wait as w
     t.NIGHTS.update(MINE)
-    d = Path(tempfile.mkdtemp(prefix="lg-clock-"))
+    d = lab_folder("lg-clock-")
     repo = t.copy_runner_root(d)
     real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
     steps = []
@@ -356,7 +357,34 @@ def main():
     return 0 if all(results.values()) and len(results) == CASES else 1
 
 
+MADE_FOLDERS = []
+
+
+def lab_folder(prefix):
+    """A temp folder that run_and_clean removes when the run ends."""
+    made = Path(tempfile.mkdtemp(prefix=prefix))
+    MADE_FOLDERS.append(made)
+    return made
+
+
+def run_and_clean(run, *args, keep_failed=True):
+    """Runs run(*args) and removes the folders that lab_folder made once it ends. A run that fails (a result that is not 0, or an
+    exception) keeps them and prints their paths, so the failure can be read."""
+    code = 1
+    try:
+        code = run(*args)
+        return code
+    finally:
+        keep = bool(code) and keep_failed
+        for made in MADE_FOLDERS:
+            if keep:
+                print(f"FLAG kept the folder of the failed run: {made}", file=sys.stderr)
+            else:
+                shutil.rmtree(made, ignore_errors=True)
+        MADE_FOLDERS.clear()
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--engine"]:
         sys.exit(engine(sys.argv[2:]))
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

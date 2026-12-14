@@ -76,6 +76,7 @@ import random
 import re
 import socket
 import subprocess
+import shutil
 import sys
 import tempfile
 import threading
@@ -279,7 +280,7 @@ def free_port():
 def refusals(engine):
     """The refusal cases against the engine file `engine`; exit 0 only when all REFUSAL_CASES pass."""
     mc = load(engine)
-    d = Path(tempfile.mkdtemp(prefix="lg-token-shape-"))
+    d = lab_folder("lg-token-shape-")
     (d / "key").write_text("test-runner-key", encoding="utf-8")
     (d / "request.json").write_text(json.dumps({"window_end": "2026-12-02T06:00:00Z"}), encoding="utf-8")
     (d / "approval.json").write_text("{}", encoding="utf-8")
@@ -533,7 +534,7 @@ def changed(changes, text):
 
 def plants_caught():
     source = ENGINE_FILE.read_text(encoding="utf-8")
-    d = Path(tempfile.mkdtemp(prefix="lg-token-plants-"))
+    d = lab_folder("lg-token-plants-")
     missed, wrong = [], []
     for kind, items, want_fail in (("plant", PLANTS, True), ("control", CONTROLS, False)):
         for i, (description, changes) in enumerate(items):
@@ -940,7 +941,7 @@ def split_cases(mc, path, only="", quiet=False):
 
 def split_plants_caught():
     source = ENGINE_FILE.read_text(encoding="utf-8")
-    d = Path(tempfile.mkdtemp(prefix="lg-token-split-plants-"))
+    d = lab_folder("lg-token-split-plants-")
     missed = []
     for i, (description, changes, case) in enumerate(SPLIT_PLANTS):
         name, _, only = case.partition(":")
@@ -969,7 +970,7 @@ def main():
         print(line, flush=True)
     results = [flag("refusal-cases", rc == 0 and passed == REFUSAL_CASES and failed == 0,
                     f"{passed} of {REFUSAL_CASES} pass, {failed} fail, exit {rc}"), rule_of_read_token()]
-    d = Path(tempfile.mkdtemp(prefix="lg-token-night-"))
+    d = lab_folder("lg-token-night-")
     runner, port = c.start(d)
     if runner is None:
         results.append(flag("good-token-runs-the-night", False, "the runner did not answer /health"))
@@ -987,9 +988,36 @@ def main():
     return 0 if len(results) == 6 + len(SPLIT_CASES) and all(results) else 1
 
 
+MADE_FOLDERS = []
+
+
+def lab_folder(prefix):
+    """A temp folder that run_and_clean removes when the run ends."""
+    made = Path(tempfile.mkdtemp(prefix=prefix))
+    MADE_FOLDERS.append(made)
+    return made
+
+
+def run_and_clean(run, *args, keep_failed=True):
+    """Runs run(*args) and removes the folders that lab_folder made once it ends. A run that fails (a result that is not 0, or an
+    exception) keeps them and prints their paths, so the failure can be read."""
+    code = 1
+    try:
+        code = run(*args)
+        return code
+    finally:
+        keep = bool(code) and keep_failed
+        for made in MADE_FOLDERS:
+            if keep:
+                print(f"FLAG kept the folder of the failed run: {made}", file=sys.stderr)
+            else:
+                shutil.rmtree(made, ignore_errors=True)
+        MADE_FOLDERS.clear()
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--refusals"]:
-        sys.exit(refusals(Path(sys.argv[2])))
+        sys.exit(run_and_clean(refusals, Path(sys.argv[2]), keep_failed=False))
     if sys.argv[1:2] == ["--launch"]:
         sys.exit(launch(Path(sys.argv[2]), sys.argv[3:]))
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

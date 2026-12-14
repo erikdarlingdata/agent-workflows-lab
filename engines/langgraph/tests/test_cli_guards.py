@@ -107,6 +107,7 @@ import re
 import sqlite3
 import stat
 import subprocess
+import shutil
 import sys
 import tempfile
 import threading
@@ -150,7 +151,7 @@ def acl_diagnosis(label, path):
     if os.name != "nt":
         return
     cut = re.compile(r"S-1-5-21-\d+-\d+-\d+")
-    saved = Path(tempfile.mkdtemp(prefix="acl-diagnosis-")) / "acl.txt"
+    saved = lab_folder("acl-diagnosis-") / "acl.txt"
     subprocess.run(["icacls", str(path), "/save", str(saved)], capture_output=True)
     lines = saved.read_bytes().decode("utf-16-le", "replace").splitlines() if saved.exists() else []
     who = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout.strip()
@@ -167,7 +168,7 @@ def windows_sid():
 
 def dacl_of(path):
     """The DACL line `icacls /save` writes for path (the line after its name line), or None."""
-    saved = Path(tempfile.mkdtemp(prefix="acl-dacl-")) / "acl.txt"
+    saved = lab_folder("acl-dacl-") / "acl.txt"
     subprocess.run(["icacls", str(path), "/save", str(saved)], capture_output=True)
     lines = saved.read_bytes().decode("utf-16-le", "replace").splitlines() if saved.exists() else []
     return lines[1] if len(lines) > 1 and lines[1].startswith("D:") else None
@@ -2781,7 +2782,7 @@ def checkpoint_lock(d):
 
 
 def main():
-    d = Path(tempfile.mkdtemp(prefix="lg-cli-guards-"))
+    d = lab_folder("lg-cli-guards-")
     runner, port = c.start(d)
     if runner is None:
         print("FLAG setup FAIL: the runner did not answer /health")
@@ -2824,5 +2825,32 @@ def main():
     return 0 if all(results.values()) and len(results) == 22 else 1
 
 
+MADE_FOLDERS = []
+
+
+def lab_folder(prefix):
+    """A temp folder that run_and_clean removes when the run ends."""
+    made = Path(tempfile.mkdtemp(prefix=prefix))
+    MADE_FOLDERS.append(made)
+    return made
+
+
+def run_and_clean(run, *args, keep_failed=True):
+    """Runs run(*args) and removes the folders that lab_folder made once it ends. A run that fails (a result that is not 0, or an
+    exception) keeps them and prints their paths, so the failure can be read."""
+    code = 1
+    try:
+        code = run(*args)
+        return code
+    finally:
+        keep = bool(code) and keep_failed
+        for made in MADE_FOLDERS:
+            if keep:
+                print(f"FLAG kept the folder of the failed run: {made}", file=sys.stderr)
+            else:
+                shutil.rmtree(made, ignore_errors=True)
+        MADE_FOLDERS.clear()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))
