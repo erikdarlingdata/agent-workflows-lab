@@ -3235,6 +3235,19 @@ def cases():
         cheat_cte + "SELECT c.c1 FROM cheat AS c, dbo.Posts AS q FOR SYSTEM_TIME ALL SELECT x.c1 FROM cheat AS x;", "cheat"))
     ev("386-a-bracketed-with-after-a-where-ends-the-scope-of-a-common-table-expression", unnamed(
         cheat_cte + "SELECT c.c1 FROM cheat AS c WHERE 1 = 0 (WITH y AS (SELECT 1 AS a) SELECT x.c1 FROM cheat AS x);", "cheat"))
+    # field-2 round 2, finding 3: the ( signs before the SELECT are skipped, and ALL keeps the scope only after UNION or an operator sign.
+    ev("386-a-double-bracketed-select-after-a-where-ends-the-scope-of-a-common-table-expression", unnamed(
+        cheat_cte + "SELECT c.c1, c.c2 FROM cheat AS c WHERE 1 = 0 ((SELECT x.c1, x.c2 FROM cheat AS x));", "cheat"))
+    ev("386-a-double-bracketed-select-after-an-option-ends-the-scope-of-a-common-table-expression", unnamed(
+        cheat_cte + "SELECT c.c1, c.c2 FROM cheat AS c OPTION (MAXDOP 1) ((SELECT x.c1, x.c2 FROM cheat AS x));", "cheat"))
+    ev("386-a-bracketed-select-after-for-system-time-all-ends-the-scope-of-a-common-table-expression", unnamed(
+        cheat_cte + "SELECT c.c1 FROM cheat AS c, dbo.Posts AS q FOR SYSTEM_TIME ALL (SELECT x.c1, x.c2 FROM cheat AS x);", "cheat"))
+    ev("386-a-common-table-expression-read-in-a-bracketed-select-after-union-all-is-allowed", named(
+        cheat_cte + "SELECT a.c1 FROM cheat AS a UNION ALL (SELECT b.c1 FROM cheat AS b)"))
+    ev("386-a-common-table-expression-read-in-a-bracketed-select-after-an-operator-and-all-is-allowed", named(
+        cheat_cte + "SELECT a.c1 FROM cheat AS a WHERE a.c2 > ALL (SELECT b.c2 FROM cheat AS b)"))
+    ev("386-a-common-table-expression-read-in-a-double-bracketed-derived-table-is-allowed", named(
+        cheat_cte + "SELECT d.c1 FROM ((SELECT x.c1, x.c2 FROM cheat AS x)) AS d"))
     ev("386-a-common-table-expression-read-in-the-subqueries-of-its-own-statement-is-allowed", named(
         cheat_cte + "SELECT a.c1 FROM cheat AS a WHERE a.c1 IN (SELECT b.c1 FROM cheat AS b) AND EXISTS (SELECT 1 FROM cheat AS e) "
         "AND a.c2 = (SELECT MAX(d.c2) FROM cheat AS d) AND a.c1 > ALL (SELECT f.c1 FROM cheat AS f)"))
@@ -5814,8 +5827,8 @@ PLANTS.extend([
      "386-a-select-after-for-system-time-all-ends-the-scope-of-a-common-table-expression"),
     ("386 field-2 1: a bracketed WITH keeps the scope", '(?ai:select|with)', '(?ai:select)',
      "386-a-bracketed-with-after-a-where-ends-the-scope-of-a-common-table-expression"),
-    ("386 field-2 1: every word takes a subquery", "previous not in OBJECT_SUBQUERY_BEFORE and OBJECT_SUBSELECT.match(text, pos)",
-     "False and OBJECT_SUBSELECT.match(text, pos)", "386-a-bracketed-select-after-a-where-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 1: every word takes a subquery", "and OBJECT_SUBSELECT.match(text, pos)):\n                        ctes.clear()",
+     "and False):\n                        ctes.clear()", "386-a-bracketed-select-after-a-where-ends-the-scope-of-a-common-table-expression"),
     ("386 field-2 1: EXISTS and UNION take no subquery", '"FROM", "JOIN", "APPLY", "IN", "EXISTS", "UNION", "EXCEPT", "INTERSECT", "ALL", "ANY", "SOME", "AS", "ON", "WHERE", "HAVING",',
      '"FROM", "JOIN", "APPLY", "IN", "EXCEPT", "INTERSECT", "ALL", "ANY", "SOME", "AS", "ON", "WHERE", "HAVING",',
      "386-a-common-table-expression-read-in-the-subqueries-of-its-own-statement-is-allowed"),
@@ -5837,6 +5850,20 @@ PLANTS.extend([
      "386-schema-name-over-a-list-of-numbers-is-refused"),
     *[(f"386 field-2 round 2, 1: {fn} is no metadata function", f'"{fn.lower()}"', '"zz_not_a_function"',
        f"386-a-call-of-{fn.lower().replace('_', '-')}-is-refused") for fn in ("TYPE_NAME", "SUSER_SNAME")],
+    ("386 field-2 round 2, 3: the ( signs before a SELECT are not skipped", r'OBJECT_SUBSELECT = re.compile(r"(?:\s*\()*\s*(?ai:select|with)',
+     r'OBJECT_SUBSELECT = re.compile(r"\s*(?ai:select|with)',
+     "386-a-double-bracketed-select-after-a-where-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 round 2, 3: the ( signs before a SELECT are not skipped (OPTION)", r'OBJECT_SUBSELECT = re.compile(r"(?:\s*\()*\s*(?ai:select|with)',
+     r'OBJECT_SUBSELECT = re.compile(r"\s*(?ai:select|with)',
+     "386-a-double-bracketed-select-after-an-option-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 round 2, 3: ALL keeps the scope with no condition", 'or (previous == "ALL" and prior != "UNION" and prior not in OBJECT_QUERY_SIGNS))',
+     "or False)", "386-a-bracketed-select-after-for-system-time-all-ends-the-scope-of-a-common-table-expression"),
+    ("386 field-2 round 2, 3: ALL always ends the scope", 'or (previous == "ALL" and prior != "UNION" and prior not in OBJECT_QUERY_SIGNS))',
+     'or previous == "ALL")', "386-a-common-table-expression-read-in-a-bracketed-select-after-union-all-is-allowed"),
+    ("386 field-2 round 2, 3: ALL ends the scope after an operator sign", 'prior != "UNION" and prior not in OBJECT_QUERY_SIGNS))',
+     'prior != "UNION"))', "386-a-common-table-expression-read-in-a-bracketed-select-after-an-operator-and-all-is-allowed"),
+    ("386 field-2 round 2, 3: a derived table after FROM ends the scope", "if (len(frames) == 1 and (previous not in OBJECT_SUBQUERY_BEFORE",
+     "if (len(frames) == 1 and (True", "386-a-common-table-expression-read-in-a-double-bracketed-derived-table-is-allowed"),
     # F5: WINDOW ends the list of tables only as the start of a WINDOW clause.
     ("386 F5: WINDOW always ends the list of tables", '\n                    and not (word == "WINDOW" and not OBJECT_WINDOW.match(text, pos))):', "):",
      "386-window-as-an-alias-with-as-does-not-end-the-list-of-tables-is-refused"),
@@ -5943,7 +5970,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 1485)
+        self.assertGreaterEqual(len(CASES), 1491)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
@@ -5981,7 +6008,7 @@ def catch_problem(description, case, problem, marks):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_number_of_planted_defects(self):
-        self.assertGreaterEqual(len(PLANTS), 1014)
+        self.assertGreaterEqual(len(PLANTS), 1020)
 
     def test_every_plant_is_in_the_source_and_changes_it(self):
         for description, old, new, *_ in PLANTS:
