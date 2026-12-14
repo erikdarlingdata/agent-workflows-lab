@@ -2689,8 +2689,8 @@ def problems_install_refuses_an_unset_password():
     if guard is not None and " ".join(guard.split()) != " ".join(GUARD_PINNED.split()):
         problems.append("the guard batch of install.sql is not the pinned text of GUARD_PINNED")
     names = re.findall(r"\$\((\w*)\)", INSTALL_TEXT)
-    if INSTALL_TEXT.count("$(") != len(names) or set(names) - {"copy_db", "agents_principal", "fix_test_password"}:
-        problems.append("install.sql has a $( that is not a reference to copy_db, agents_principal or fix_test_password")
+    if INSTALL_TEXT.count("$(") != len(names) or set(names) - {"copy_db", "agents_principal", "fix_test_password", "retake_snapshot"}:
+        problems.append("install.sql has a $( that is not a reference to copy_db, agents_principal, fix_test_password or retake_snapshot")
     return problems
 
 
@@ -5098,12 +5098,12 @@ OFFLINE_INSTALL_PLANTS = [
     ("t4: an :on error ignore and a GO come after the :on error exit, before the first check of the copy (plant 19)", "INSTALL_TEXT",
      ":on error exit\nGO\n\nSET NOCOUNT ON;\nGO\n", ":on error exit\nGO\n\n:on error ignore\nGO\n\nSET NOCOUNT ON;\nGO\n", "problems_install_stops_at_an_error", "':on error ignore' outside its comments"),
     ("t4: a GRANT EXEC batch comes before the role batch of the user (plant 11)", "INSTALL_TEXT", USER_DENY + "ALTER ROLE db_datareader",
-     USER_DENY + "GRANT EXEC ON dbo.sp_CompareQueryVariants TO [fix_test];\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+     USER_DENY + "GRANT EXEC ON dbo.sp_CompareQueryVariants TO [fix_test];\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION on the copy"),
     ("t4: the DENY of the user batch is not in install.sql (plant 12)", "INSTALL_TEXT", USER_DENY, "GO\n\n", "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     ("t4: the DENY of the user batch has no CASCADE (plant 13)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace(" CASCADE", ""), "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     ("t4: the DENY of the user batch is to public (plant 14)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace("[fix_test]", "[public]"), "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     ("t4: a GRANT EXEC in dynamic SQL comes before the role batch of the user (plant 20)", "INSTALL_TEXT", USER_DENY + "ALTER ROLE db_datareader",
-     USER_DENY + "EXECUTE sys.sp_executesql N'GRANT EXEC ON dbo.sp_CompareQueryVariants TO [fix_test]';\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+     USER_DENY + "EXECUTE sys.sp_executesql N'GRANT EXEC ON dbo.sp_CompareQueryVariants TO [fix_test]';\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION on the copy"),
     ("t4: the DENY of the user batch is moved to just before the last batch (plant 21)", "INSTALL_TEXT", MOVED_DENY_TAIL,
      MOVED_DENY_TAIL.replace(USER_DENY, "", 1).replace(LAST_GRANT, USER_DENY + LAST_GRANT), "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     # #148: the guard of the login batch against an empty password and the text of an unset variable (the Go sqlcmd leaves the reference as text)
@@ -5114,7 +5114,7 @@ OFFLINE_INSTALL_PLANTS = [
      "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     ("t4: a GRANT ALL on the harness, which gives EXECUTE on a procedure (#157 plant M5 of field-2)", "INSTALL_TEXT",
      "GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\n",
-     "GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\nGRANT ALL ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+     "GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\nGRANT ALL ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION on the copy"),
     ("t4: a REVOKE of EXECUTE after the DENY of the user batch (#157 plant M6 of field-2)", "INSTALL_TEXT", "ALTER ROLE db_datareader ADD MEMBER [fix_test];\n",
      "REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM [fix_test];\nALTER ROLE db_datareader ADD MEMBER [fix_test];\n", "problems_install_stops_at_an_error", "has a REVOKE outside its comments"),
     ("t4: a REVOKE of EXECUTE between a line comment that holds a block comment start and a line comment that holds its end (#175, field-2 A4)", "INSTALL_TEXT",
@@ -5127,7 +5127,7 @@ OFFLINE_INSTALL_PLANTS = [
      "             + N'DENY CONTROL ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';'\n", "", "problems_install_master_rights", "does not DENY CONTROL"),
     ("t6: the agents' users are not denied TAKE OWNERSHIP on the procedure (#384 D4)", "INSTALL_TEXT",
      "\n             + N'DENY TAKE OWNERSHIP ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';';", ";", "problems_install_master_rights", "does not DENY TAKE OWNERSHIP"),
-    ("t6: the proof runs as the login of the script, not as the agents' login (#384 D4)", "INSTALL_TEXT", "    EXECUTE AS LOGIN = @login;\n", "",
+    ("t6: the proof runs as the login of the script, not as the agents' login (#384 D4)", "INSTALL_TEXT", "    EXECUTE AS LOGIN = @login;\n\n    SELECT\n        @alter = ", "    SELECT\n        @alter = ",
      "problems_install_master_rights", "does not run EXECUTE AS LOGIN"),
     ("t6: the proof counts an answer of NULL as no right (#384 D4)", "INSTALL_TEXT",
      "@alter = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER'), 1)", "@alter = HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER')",
@@ -6682,6 +6682,9 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(code, 0, text[:300])
             code, text = live_admin(use + self.SNAPSHOT_SETUP)
             self.assertEqual(code, 0, text[:600])
+            # fix_test holds VIEW DEFINITION from an earlier install, so it is taken away here: only the install under test can give it back
+            code, text = live_admin(use + "REVOKE VIEW DEFINITION FROM [fix_test];\nGO\n")
+            self.assertEqual(code, 0, text[:300])
             code, text = self.snapshot_install_from_scratch(install_sql)
             self.assertEqual(code, 0, "the install failed: " + text[:600])
             code, text = live_admin(read)
