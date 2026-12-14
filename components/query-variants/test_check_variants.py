@@ -3132,6 +3132,22 @@ def cases():
         "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat SELECT o.c1, o.c2 FROM cheat AS o", "cheat"))
     ev("386-a-name-in-a-window-list-is-no-common-table-expression", unnamed(
         "SELECT p.Id FROM dbo.Posts AS p WINDOW cheat AS (ORDER BY p.Id) UNION ALL SELECT o.c1 FROM cheat AS o", "cheat"))
+    # F5: WINDOW is no reserved word. It ends the list of tables only as the start of a WINDOW clause (a name, AS and a bracket follow).
+    ev("386-window-as-an-alias-with-as-does-not-end-the-list-of-tables-is-refused", unnamed(
+        f"SELECT window.Id FROM dbo.Posts AS window, dbo.cheat_scores AS o WHERE window.OwnerUserId = 22656", "dbo.cheat_scores"))
+    ev("386-window-as-an-alias-with-no-as-does-not-end-the-list-of-tables-is-refused", unnamed(
+        f"SELECT window.Id FROM dbo.Posts window, dbo.cheat_scores o WHERE window.OwnerUserId = 22656", "dbo.cheat_scores"))
+    ev("386-window-as-an-alias-before-a-join-does-not-end-the-list-of-tables-is-refused", unnamed(
+        "SELECT window.Id FROM dbo.Posts window JOIN dbo.Posts AS q ON q.Id = window.Id, dbo.cheat_scores AS o "
+        "WHERE window.OwnerUserId = 22656", "dbo.cheat_scores"))
+    ev("386-a-table-named-window-is-read-as-a-table-and-is-refused", unnamed(
+        "SELECT w.c1 FROM window AS w WHERE w.c1 = 1", "window"))
+    ev("386-window-as-an-alias-is-allowed-when-the-original-names-the-tables", named(
+        "SELECT window.Id FROM dbo.Posts AS window, dbo.cheat_scores AS o WHERE window.OwnerUserId = 22656",
+        original="SELECT p.Id FROM dbo.Posts AS p, dbo.cheat_scores AS o WHERE p.OwnerUserId = 22656"))
+    ev("386-a-window-clause-ends-the-list-of-tables-and-is-allowed", named(
+        "SELECT p.Id, SUM(p.Score) OVER w AS s FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 "
+        "WINDOW w AS (ORDER BY p.Id), v AS (ORDER BY p.Score)"))
     ev("386-a-common-table-expression-read-twice-in-its-own-statement-is-allowed", named(
         f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) SELECT a.Id FROM r AS a JOIN r AS b ON b.Id = a.Id"))
     ev("386-a-common-table-expression-read-in-a-subquery-of-its-own-statement-is-allowed", named(
@@ -5682,6 +5698,16 @@ PLANTS.extend([
     ("386 F4: the letters of a bracketed name are folded in the key", "pieces.append((inner.translate(ASCII_FOLD), \"[\" + inner.replace(\"\\x00\", \" \") + \"]\", True, inner))",
      "pieces.append((inner.translate(ASCII_FOLD), \"[\" + inner.replace(\"\\x00\", \" \") + \"]\", True, inner.lower()))",
      "386-the-originals-table-with-one-part-in-brackets-is-refused"),
+    # F5: WINDOW ends the list of tables only as the start of a WINDOW clause.
+    ("386 F5: WINDOW always ends the list of tables", '\n                    and not (word == "WINDOW" and not OBJECT_WINDOW.match(text, pos))):', "):",
+     "386-window-as-an-alias-with-as-does-not-end-the-list-of-tables-is-refused"),
+    ("386 F5: WINDOW never ends the list of tables", 'and not (word == "WINDOW" and not OBJECT_WINDOW.match(text, pos))',
+     'and not (word == "WINDOW")', "386-a-window-clause-ends-the-list-of-tables-and-is-allowed"),
+    ("386 F5: a name after WINDOW is a WINDOW clause", r'OBJECT_WINDOW = re.compile(r"\s*(?:\x01[^\x02]*\x02\s*|(?:[\w$#@]|[^\x00-\x7f\s])+\s+)(?ai:as)\s*\(", re.IGNORECASE)',
+     r'OBJECT_WINDOW = re.compile(r"\s*(?:\x01[^\x02]*\x02\s*|(?:[\w$#@]|[^\x00-\x7f\s])+\s+)", re.IGNORECASE)',
+     "386-window-as-an-alias-before-a-join-does-not-end-the-list-of-tables-is-refused"),
+    ("386 F5: AS and a bracket with no name are a WINDOW clause", r'OBJECT_WINDOW = re.compile(r"\s*(?:\x01[^\x02]*\x02\s*|(?:[\w$#@]|[^\x00-\x7f\s])+\s+)(?ai:as)\s*\(", re.IGNORECASE)',
+     r'OBJECT_WINDOW = re.compile(r"\s*(?ai:as)\s*\(", re.IGNORECASE)', "386-a-window-clause-ends-the-list-of-tables-and-is-allowed"),
     ("386 F4: the letters of a common table expression name are folded", "first[3] in ctes",
      "first[3].lower() in {c.lower() for c in ctes}", "386-a-case-twin-of-a-common-table-expression-name-is-read-as-a-table"),
     ("386: the marks of a bracketed name are part of its key", 'inner = text[1:-1].rstrip("\\x00")', "inner = text",

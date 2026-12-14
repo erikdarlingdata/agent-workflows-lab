@@ -1160,6 +1160,9 @@ OBJECT_PIECE_OR_DOT = re.compile(OBJECT_PIECE + r"|\.")
 OBJECT_CALL = re.compile(r"\s*\(")
 OBJECT_CTE = re.compile(r"\s*(?:\([^()]*\)\s*)?as\s*\(", re.IGNORECASE)
 OBJECT_SYSTEM_TIME = re.compile(r"\s*system_time\b", re.IGNORECASE)
+# WINDOW is no reserved word: it starts a WINDOW clause only when a name, AS and ( follow it, and any other WINDOW is a table or an alias,
+# so a comma after it goes on with the list of tables (#386).
+OBJECT_WINDOW = re.compile(r"\s*(?:\x01[^\x02]*\x02\s*|(?:[\w$#@]|[^\x00-\x7f\s])+\s+)(?ai:as)\s*\(", re.IGNORECASE)
 # The rowset functions of SQL Server that a variant may call without the original: they read the values that they are given and no
 # object. Any other call in a FROM list is an object (OPENROWSET, OPENQUERY, CONTAINSTABLE, a system function).
 BUILT_IN_ROWSETS = frozenset(("string_split", "openjson", "generate_series"))
@@ -1266,7 +1269,8 @@ def objects_read(sql):
                 # These words start a statement of their own, so the scope of a common table expression ends before them.
                 cte_open = cte_name = False
                 ctes.clear()
-            if word in OBJECT_LIST_ENDS and not (word == "WITH" and call) and not (word == "FOR" and OBJECT_SYSTEM_TIME.match(text, pos)):
+            if (word in OBJECT_LIST_ENDS and not (word == "WITH" and call) and not (word == "FOR" and OBJECT_SYSTEM_TIME.match(text, pos))
+                    and not (word == "WINDOW" and not OBJECT_WINDOW.match(text, pos))):
                 frame[0] = False
                 if len(frames) == 1:
                     if word == "WITH" and not statement:
