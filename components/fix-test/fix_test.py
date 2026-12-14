@@ -226,6 +226,358 @@ AND
 
 """
 
+# The SELECT of the catalog of the copy (#391). install.sql writes the snapshot with exactly this text (it is the derived table of its INSERT), and the
+# step reads the copy now with it, as fix_test, so the two sides of the compare are one definition. An offline case fails when install.sql holds
+# another text. The text is ASCII and holds no sqlcmd variable, since the batch is sent with sqlcmd -x.
+CATALOG_SELECT = """        SELECT
+            kind = 'object',
+            schema_name = SCHEMA_NAME(o.schema_id),
+            object_name = o.name,
+            object_type = o.type,
+            object_id = o.object_id,
+            create_date = o.create_date,
+            value = CONVERT(nvarchar(max), NULL)
+        FROM sys.objects AS o
+        WHERE o.is_ms_shipped = 0
+
+        UNION ALL
+
+        SELECT
+            'columns',
+            SCHEMA_NAME(o.schema_id),
+            o.name,
+            o.type,
+            o.object_id,
+            o.create_date,
+            (
+                SELECT
+                    STRING_AGG
+                    (
+                        CONVERT
+                        (
+                            nvarchar(max),
+                            CONCAT
+                            (
+                                c.column_id, N':', c.name, N':', c.user_type_id, N':', c.max_length, N':', c.precision, N':', c.scale, N':',
+                                c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',
+                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)
+                            )
+                        ),
+                        N','
+                    )
+                    WITHIN GROUP (ORDER BY c.column_id)
+                FROM sys.columns AS c
+                LEFT JOIN sys.computed_columns AS cc
+                  ON  cc.object_id = c.object_id
+                  AND cc.column_id = c.column_id
+                WHERE c.object_id = o.object_id
+            )
+        FROM sys.objects AS o
+        WHERE o.is_ms_shipped = 0
+        AND   o.type IN ('U', 'V')
+
+        UNION ALL
+
+        SELECT
+            'module',
+            SCHEMA_NAME(o.schema_id),
+            o.name,
+            o.type,
+            o.object_id,
+            o.create_date,
+            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)
+        FROM sys.sql_modules AS m
+        JOIN sys.objects AS o
+          ON o.object_id = m.object_id
+        WHERE o.is_ms_shipped = 0
+
+        UNION ALL
+
+        SELECT
+            'row_count',
+            SCHEMA_NAME(o.schema_id),
+            o.name,
+            o.type,
+            o.object_id,
+            o.create_date,
+            CONVERT(nvarchar(30), SUM(p.rows))
+        FROM sys.objects AS o
+        JOIN sys.partitions AS p
+          ON  p.object_id = o.object_id
+          AND p.index_id IN (0, 1)
+        WHERE o.is_ms_shipped = 0
+        AND   o.type IN ('U', 'V')
+        GROUP BY
+            o.schema_id,
+            o.name,
+            o.type,
+            o.object_id,
+            o.create_date
+
+        UNION ALL
+
+        SELECT
+            'schema',
+            sc.name,
+            N'',
+            N'SCHEMA',
+            NULL,
+            NULL,
+            USER_NAME(sc.principal_id)
+        FROM sys.schemas AS sc
+        WHERE sc.schema_id < 16384
+        AND   sc.name NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest')
+
+        UNION ALL
+
+        SELECT
+            'type',
+            SCHEMA_NAME(t.schema_id),
+            t.name,
+            N'TYPE',
+            NULL,
+            NULL,
+            CONCAT(t.user_type_id, N':', t.system_type_id, N':', t.max_length, N':', t.precision, N':', t.scale, N':', t.is_nullable, N':', t.is_table_type)
+        FROM sys.types AS t
+        WHERE t.is_user_defined = 1
+
+        UNION ALL
+
+        SELECT
+            'xml_schema_collection',
+            SCHEMA_NAME(x.schema_id),
+            x.name,
+            N'XML SCHEMA COLLECTION',
+            NULL,
+            x.create_date,
+            CONVERT(nvarchar(20), x.xml_collection_id)
+        FROM sys.xml_schema_collections AS x
+        WHERE x.schema_id <> SCHEMA_ID(N'sys')
+
+        UNION ALL
+
+        SELECT
+            'partition_function',
+            N'',
+            pf.name,
+            N'PARTITION FUNCTION',
+            NULL,
+            pf.create_date,
+            CONCAT
+            (
+                pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',
+                (
+                    SELECT
+                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)
+                    FROM sys.partition_range_values AS r
+                    WHERE r.function_id = pf.function_id
+                )
+            )
+        FROM sys.partition_functions AS pf
+
+        UNION ALL
+
+        SELECT
+            'partition_scheme',
+            N'',
+            ps.name,
+            N'PARTITION SCHEME',
+            NULL,
+            NULL,
+            CONCAT(ps.data_space_id, N':', ps.function_id)
+        FROM sys.partition_schemes AS ps
+
+        UNION ALL
+
+        SELECT
+            'sequence',
+            SCHEMA_NAME(q.schema_id),
+            q.name,
+            q.type,
+            q.object_id,
+            q.create_date,
+            CONCAT
+            (
+                CONVERT(nvarchar(100), q.start_value), N':', CONVERT(nvarchar(100), q.increment), N':', CONVERT(nvarchar(100), q.minimum_value), N':',
+                CONVERT(nvarchar(100), q.maximum_value), N':', q.is_cycling, N':', q.user_type_id
+            )
+        FROM sys.sequences AS q
+
+        UNION ALL
+
+        SELECT
+            'synonym',
+            SCHEMA_NAME(sy.schema_id),
+            sy.name,
+            sy.type,
+            sy.object_id,
+            sy.create_date,
+            sy.base_object_name
+        FROM sys.synonyms AS sy
+
+        UNION ALL
+
+        SELECT
+            'extended_property',
+            ISNULL(CASE e.class WHEN 1 THEN OBJECT_SCHEMA_NAME(e.major_id) WHEN 3 THEN SCHEMA_NAME(e.major_id) END, N''),
+            CASE e.class
+                WHEN 0 THEN N''
+                WHEN 1 THEN ISNULL(OBJECT_NAME(e.major_id), N'') + CASE WHEN e.minor_id > 0 THEN N'.' + ISNULL(COL_NAME(e.major_id, e.minor_id), N'') ELSE N'' END
+                WHEN 3 THEN N''
+                ELSE CONCAT(e.major_id, N':', e.minor_id)
+            END,
+            e.class_desc,
+            CASE e.class WHEN 1 THEN e.major_id END,
+            NULL,
+            CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))
+        FROM sys.extended_properties AS e"""
+
+CATALOG_COLUMNS = ("kind", "schema_name", "object_name", "object_type", "object_id", "create_date", "value")
+CATALOG_TEXT_COLUMN = {"kind": "varchar(30)", "schema_name": "nvarchar(128)", "object_name": "nvarchar(128)", "object_type": "nvarchar(60)", "value": "nvarchar(max)"}
+CATALOG_LISTED = 5  # the items that the reason of a changed catalog names; the count of the rest follows
+
+
+def catalog_compare(tag):
+    """T-SQL that reads the catalog of the copy now and the snapshot of it, and leaves the differences in #fix_test_diff<tag> (one `item` text each).
+    The snapshot is the rows of master.dbo.fix_test_copy_catalog for DB_NAME() and the create_date of this database. A compare is made again
+    from both sides with a tag of its own, so the compare after the variants reads nothing that the one before it left. The columns are
+    compared in a binary collation, so the collation of master or of the copy cannot hide a change of case or of a name.
+    What index work moves is not a difference: indexes and statistics are not in the snapshot, and two kinds of row move with them. An `object`
+    row of type PK or UQ whose parent is a table of the snapshot is a key constraint, which is an index. A `row_count` row of a view that is in the
+    snapshot, and is the same view now, appears when an index on the view gives it partitions. Nothing else is left out."""
+    now, then, diff = f"#fix_test_now{tag}", f"#fix_test_then{tag}", f"#fix_test_diff{tag}"
+    columns = ",\n    ".join(f"{name} {CATALOG_TEXT_COLUMN[name]} COLLATE Latin1_General_100_BIN2 {'NOT NULL' if name != 'value' else 'NULL'}" if name in CATALOG_TEXT_COLUMN
+                              else f"{name} {'integer' if name == 'object_id' else 'datetime'} NULL" for name in CATALOG_COLUMNS)
+    listed = ", ".join(CATALOG_COLUMNS)
+    plain = ", ".join(f"s.{name}" for name in CATALOG_COLUMNS)
+    same_view = lambda table, row: (f"EXISTS\n            (\n                SELECT\n                    1/0\n                FROM {table} AS v\n"
+                                    f"                WHERE v.kind = N'object'\n                AND   v.object_type = N'V'\n"
+                                    f"                AND   v.object_id = {row}.object_id\n                AND   v.create_date = {row}.create_date\n            )")
+    view_rows = (f"{{row}}.kind = N'row_count'\n        AND   {{row}}.object_type = N'V'\n        AND   {same_view(then, '{row}')}\n"
+                 f"        AND   {same_view(now, '{row}')}")
+    exempt_added = ("NOT\n    (\n        x.kind = N'object'\n        AND   x.object_type IN (N'PK', N'UQ')\n        AND   EXISTS\n            (\n"
+                    "                SELECT\n                    1/0\n                FROM sys.objects AS o\n"
+                    f"                JOIN {then} AS t\n                  ON  t.kind = N'object'\n                  AND t.object_type = N'U'\n"
+                    "                  AND t.object_id = o.parent_object_id\n                WHERE o.object_id = x.object_id\n            )\n    )")
+    return f"""CREATE TABLE {now}
+(
+    {columns}
+);
+
+CREATE TABLE {then}
+(
+    {columns}
+);
+
+INSERT {now} ({listed})
+SELECT
+    {plain}
+FROM
+(
+{CATALOG_SELECT}
+) AS s;
+
+INSERT {then} ({listed})
+SELECT
+    {", ".join(f"c.{name}" for name in CATALOG_COLUMNS)}
+FROM master.dbo.fix_test_copy_catalog AS c
+WHERE c.copy_name = DB_NAME()
+AND   c.copy_create_date =
+      (
+          SELECT
+              d.create_date
+          FROM sys.databases AS d
+          WHERE d.database_id = DB_ID()
+      );
+
+SELECT
+    item = CONVERT(nvarchar(400), CONCAT(d.kind, N' ', CASE WHEN d.schema_name = N'' THEN N'' ELSE d.schema_name + N'.' END, d.object_name, N' ', d.change))
+INTO {diff}
+FROM
+(
+    SELECT
+        x.kind,
+        x.schema_name,
+        x.object_name,
+        change = CASE
+                     WHEN EXISTS
+                          (
+                              SELECT
+                                  1/0
+                              FROM {then} AS t
+                              WHERE t.kind = x.kind
+                              AND   t.schema_name = x.schema_name
+                              AND   t.object_name = x.object_name
+                              AND   t.object_type = x.object_type
+                          )
+                     THEN N'changed'
+                     ELSE N'added'
+                 END
+    FROM
+    (
+        SELECT {listed} FROM {now}
+        EXCEPT
+        SELECT {listed} FROM {then}
+    ) AS x
+    WHERE {exempt_added}
+    AND   NOT
+          (
+              {view_rows.format(row="x")}
+          )
+
+    UNION ALL
+
+    SELECT
+        g.kind,
+        g.schema_name,
+        g.object_name,
+        N'gone'
+    FROM
+    (
+        SELECT {listed} FROM {then}
+        EXCEPT
+        SELECT {listed} FROM {now}
+    ) AS g
+    WHERE NOT EXISTS
+          (
+              SELECT
+                  1/0
+              FROM {now} AS n
+              WHERE n.kind = g.kind
+              AND   n.schema_name = g.schema_name
+              AND   n.object_name = g.object_name
+              AND   n.object_type = g.object_type
+          )
+    AND   NOT
+          (
+              {view_rows.format(row="g")}
+          )
+) AS d;
+
+"""
+
+
+def catalog_count_sql(tag):
+    return f"(SELECT COUNT_BIG(*) FROM #fix_test_diff{tag})"
+
+
+def catalog_names_sql(tag):
+    """The first CATALOG_LISTED items of the differences, in the order of their text, as one text. NULL when there is none."""
+    return (f"STUFF\n    (\n        (\n            SELECT TOP ({CATALOG_LISTED})\n                N', ' + d.item\n            FROM #fix_test_diff{tag} AS d\n"
+            "            ORDER BY\n                d.item\n            FOR XML PATH(N''), TYPE\n        ).value(N'.[1]', N'nvarchar(max)'),\n        1,\n        2,\n        N''\n    )")
+
+
+def catalog_difference_text(count, names):
+    """The differences between the catalog of the copy and its snapshot as one text, for the reason of the check and of the compare after the
+    variants: the count, the items that were listed, and the count of the rest."""
+    try:
+        rest = int(count) - CATALOG_LISTED
+    except ValueError:
+        rest = 0
+    more = f" and {rest} more" if rest > 0 else ""
+    return f"{count} items differ from the snapshot: {names}{more}"
+
+
 # The checks, in the order of the columns of the one row that the run batch returns first. Each is (column, T-SQL, wanted).
 # A wanted value is the text of the 0 or 1 that passes. None is a value that is only read, for the reason of another check.
 # {database_hex}, {source_hex} and {sha_hex} are the hex of the configured copy, the source instance and the harness hash.
@@ -507,6 +859,12 @@ CHECKS = (
         THEN 0
         ELSE 1
     END""", "1"),
+    # The catalog of the copy against its snapshot (#391). The compare is made before the check row (build_checks), into temp tables of the
+    # session, so the count and the names read one answer. No row of the snapshot for this database name and create_date means that the copy
+    # has no snapshot or was made again since, and the differences are then not asked.
+    ("catalog_snapshot_present", "CASE WHEN EXISTS (SELECT 1/0 FROM #fix_test_then) THEN 1 ELSE 0 END", "1"),
+    ("catalog_differences", catalog_count_sql(""), "0"),
+    ("catalog_differences_names", catalog_names_sql(""), None),
 )
 CHECK_COLUMNS = tuple(name for name, _, _ in CHECKS)
 
@@ -949,7 +1307,7 @@ def build_checks(payload, settings):
     # The empty RAISERROR WITH NOWAIT sends the check row to the client now. A small result stays in the server's output buffer
     # until it fills or something flushes it, so without this a call that ends in the variants (the -t limit, a killed client)
     # would show no check row, although the checks had passed and the variants had started.
-    return (OBJECT_MATCHES + f"SELECT\n{columns}\nINTO #fix_test_checks;\n\nSELECT\n{shown}\nFROM #fix_test_checks AS c;\n\n"
+    return (OBJECT_MATCHES + catalog_compare("") + f"SELECT\n{columns}\nINTO #fix_test_checks;\n\nSELECT\n{shown}\nFROM #fix_test_checks AS c;\n\n"
             "RAISERROR(N'', 0, 1) WITH NOWAIT;\n\n")
 
 
@@ -987,6 +1345,18 @@ VARIANTS_HASH = """HASHBYTES
     )"""
 
 
+def build_catalog_after():
+    """The compare of the catalog after the harness returns, in the same batch and session, next to the FIXTEST_TAMPER compare. It is the compare of the
+    check row again, with temp tables of its own, and it returns one row marked FIXTEST_CATALOG with the count of differences and the first of them. An
+    error in it returns the row with the word error and the message. Either voids the run (parse_variants)."""
+    return ("BEGIN TRY\n" + catalog_compare("_after") +
+            f"    IF EXISTS (SELECT 1/0 FROM #fix_test_diff_after)\n    BEGIN\n        SELECT 'FIXTEST_CATALOG', {catalog_count_sql('_after')}, {catalog_names_sql('_after')};\n    END;\n"
+            "END TRY\n"
+            "BEGIN CATCH\n"
+            "    SELECT 'FIXTEST_CATALOG', N'error', ERROR_MESSAGE();\n"
+            "END CATCH;\n")
+
+
 def build_run_batch(payload, settings):
     """The one batch, pure ASCII. It checks, stops when a check fails, and only then runs the variants, all in one session.
     Variants are hex, so nothing in them is read as T-SQL, GO or a sqlcmd variable."""
@@ -1015,7 +1385,8 @@ def build_run_batch(payload, settings):
             "END TRY\n"
             "BEGIN CATCH\n"
             "    SELECT 'FIXTEST_TAMPER';\n"
-            "END CATCH;\n")
+            "END CATCH;\n" +
+            "\n" + build_catalog_after())
 
 
 def read_password(settings):
@@ -1289,6 +1660,11 @@ def extra_names(cells, column):
     return cells[column + "_names"]
 
 
+NO_SNAPSHOT_REASON = ("the master.dbo.fix_test_copy_catalog table holds no snapshot of this copy for its name and create_date: the copy has no snapshot, "
+                      "or it was made again since. The admin takes it with install.sql, run on the copy with retake_snapshot=1")
+CATALOG_CHANGED_AFTER = "the catalog of the copy changed while the variants ran, so the run is void: "
+CATALOG_ERROR_AFTER = "the compare of the catalog of the copy after the variants failed, so the run is void: "
+
 # In the order of CHECKS. Every one must pass before anything runs. Each reason is exact.
 RIGHTS_CHECKS = (
     flag_check("database_is_copy", lambda cells, settings:
@@ -1346,6 +1722,10 @@ RIGHTS_CHECKS = (
     flag_check("no_other_deny", lambda cells, settings:
                "the database has a DENY for the login, for public or for a role of the login other than the database-level DENY EXECUTE of the login, "
                "which can hide a synonym or another object from the checks of this step"),
+    flag_check("catalog_snapshot_present", lambda cells, settings: NO_SNAPSHOT_REASON),
+    flag_check("catalog_differences", lambda cells, settings:
+               "the copy differs from the snapshot of its catalog: " + catalog_difference_text(cells["catalog_differences"], cells["catalog_differences_names"]),
+               when=lambda cells: cells["catalog_snapshot_present"] == "1"),
 )
 
 
@@ -1889,6 +2269,9 @@ def parse_variants(stdout, names):
     rows = rows_of(stdout)
     if any(row[0] == "FIXTEST_TAMPER" for row in rows):
         return None, ("tamper", "", "")
+    for row in rows:
+        if row[0] == "FIXTEST_CATALOG":
+            return None, ("catalog", row[1] if len(row) > 1 else "", row[2] if len(row) > 2 else "")
     if len(rows) == 1 and rows[0][0] == "FIXTEST_ERROR":
         if len(rows[0]) != 4:
             raise ValueError("the harness error row is short")
@@ -2007,6 +2390,10 @@ def run_after_claim(run_key, request_id, action, settings):
         number, severity, text = harness_error
         if number == "tamper":
             return kept_error("a variant changed the rows of #variants while it ran, so the results are not those of the approved variants"), True
+        if number == "catalog":
+            if severity == "error":
+                return kept_error(CATALOG_ERROR_AFTER + " ".join(text.split())[:300]), True
+            return kept_error(CATALOG_CHANGED_AFTER + catalog_difference_text(severity, text)), True
         text = " ".join(text.split())[:300]
         if is_harness_refusal(number, severity, text):
             return fail("precondition", [f"{HARNESS} refused its input: {text}"]), False
