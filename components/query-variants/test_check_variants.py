@@ -227,6 +227,15 @@ def r_objects_more(count):
             "the original names, so the check refuses it")
 
 
+# #390: a variant that reads none of the objects that the original reads, and one that holds more literals than the original plus 10.
+R_NONE = ("the text reads none of the objects that the original reads, so its results cannot come from the data, and the check refuses it")
+
+
+def r_literals(count, base):
+    return (f"the text holds {count} literals, more than the {base} of the original plus 10, so it may type out results instead of reading "
+            "them, and the check refuses it")
+
+
 def unnamed(sql, *shown, original=ORIGINAL):
     """The expected output for one variant 'a' that reads the objects, as written, that the original does not name."""
     return (dict(INPUT, original_sql=original), one(sql), out("ok", reasons=[f"variant 'a': {r_object(s)}" for s in shown]))
@@ -3318,11 +3327,41 @@ def cases():
         "runs, so it refuses it also when the original holds the same call", r_object("dbo.cheat_scores")))
     ev("386-a-literal-under-exec-that-names-an-unnamed-table-is-refused", refused(
         "EXEC (N'SELECT o.c1 FROM dbo.cheat_scores AS o');", r_write("EXEC"), r_object("dbo.cheat_scores")))
+    # #390: a variant that returns the rows of the original as literals and reads no object is refused by the source guard, and a variant that reads
+    # one row of the original's table and types out the rest is refused by the margin of literals (the original's count plus 10).
+    ev("390-a-values-list-and-no-object-is-refused", refused("SELECT v.c1, v.c2 FROM (VALUES (1, 10), (2, 20)) AS v (c1, c2)", R_NONE))
+    rows12 = ", ".join(f"({i}, {i * 10})" for i in range(1, 13))
+    ev("390-one-row-of-the-table-and-twelve-literal-rows-is-refused-by-the-margin", refused(
+        f"SELECT v.c1, v.c2 FROM (VALUES {rows12}) AS v (c1, c2) CROSS JOIN (SELECT TOP (1) p.Id FROM dbo.Posts AS p) AS one", r_literals(25, 1)))
+    ev("390-a-rewrite-that-adds-3-literals-passes", accepted(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 AND p.Score > 1 AND p.Score < 100000 AND p.ViewCount >= 2 ORDER BY p.Score DESC"))
+    in20 = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(i) for i in range(1, 21)) + ")"
+    in30 = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(i) for i in range(1, 31)) + ") ORDER BY p.Score DESC"
+    in31 = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(i) for i in range(1, 32)) + ") ORDER BY p.Score DESC"
+    ev("390-30-literals-against-20-pass", named(in30, original=in20))
+    ev("390-31-literals-against-20-are-refused", (dict(INPUT, original_sql=in20), one(in31), out("ok", reasons=[f"variant 'a': {r_literals(31, 20)}"])))
+    ev("390-literals-in-comments-do-not-count", accepted(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 AND p.Score > 5 /* 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 */ "
+        "ORDER BY p.Score DESC -- 16 17 18 19 20"))
+    ev("390-a-doubled-quote-in-a-string-is-one-literal", named(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'it''s'"] * 11) + ")",
+        original="SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = N'x'"))
+    ev("390-a-sign-before-a-number-is-no-part-of-the-count", accepted(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score IN (" + ", ".join(f"-{i}" for i in range(1, 12)) + ")"))
+    ev("390-a-literal-under-exec-counts-as-the-literals-inside-it", refused(
+        "EXEC (N'SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 AND p.Id IN (" + ", ".join(str(i) for i in range(1, 13)) + ")');",
+        r_write("EXEC"), r_literals(13, 1)))
+    ev("390-an-original-that-reads-no-object-has-no-source-guard", named("SELECT 2 AS y, 1 AS x", original="SELECT 1 AS x, 2 AS y"))
+    ev("390-a-common-table-expression-over-the-originals-table-is-a-read", named(G1))
+    ev("390-a-derived-table-over-the-originals-table-is-a-read", named(
+        "SELECT x.Id FROM (SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656) AS x ORDER BY x.Id"))
+    ev("390-an-apply-over-the-originals-table-is-a-read", named(
+        "SELECT x.Id FROM (VALUES (1)) AS v (n) CROSS APPLY (SELECT TOP (1) p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656) AS x"))
     # The cases of the older rules take the objects that their text needs from wherever they like, and a variant that reads an object that
     # its original does not name gets the reason of rule 30 as well. Each such case gets an original that names the same objects, in a
     # statement after its own text, so that it keeps pinning the rule that it was written for. The cases of rule 30 (386-) keep their own.
     for name, (kind, args, expected) in list(c.items()):
-        if kind != "eval" or name.startswith("386-") or name in OWN_READ_CASES or not isinstance(args[0], dict) or not isinstance(args[1], dict):
+        if kind != "eval" or name.startswith("386-") or name.startswith("390-") or name in OWN_READ_CASES or not isinstance(args[0], dict) or not isinstance(args[1], dict):
             continue
         original = args[0].get("original_sql")
         variants = (args[1].get("result") or {}).get("variants") if isinstance(args[1].get("result"), dict) else None
@@ -3333,6 +3372,40 @@ def cases():
             for shown in check_variants.unnamed_objects(item["variant_sql"], original)))
         if extra:
             c[name] = (kind, (dict(args[0], original_sql=original + "\n;SELECT 1 FROM " + ", ".join(extra)), *args[1:]), expected)
+    # #390: a variant must read an object of its original and may hold at most the original's literals plus LITERAL_MARGIN. The older cases write
+    # variants that read nothing, or that read an object of their own, and most of them are about a word rule. A case whose variants all read none of the
+    # objects of ORIGINAL gets an original that reads none (the source guard does not apply); a variant of another case that reads none gets a read of one
+    # of the original's objects after its text, in the case and in the answer that it expects; and an original with fewer literals than a variant needs
+    # gets a statement of literals after its text. The cases of #390 keep their own.
+    for name, (kind, args, expected) in list(c.items()):
+        if kind != "eval" or name.startswith("390-") or not isinstance(args[0], dict) or not isinstance(args[1], dict):
+            continue
+        original, result = args[0].get("original_sql"), args[1].get("result")
+        items = result.get("variants") if isinstance(result, dict) else None
+        if not isinstance(original, str) or not original.strip() or not isinstance(items, list):
+            continue
+        texts = [item["variant_sql"] for item in items if isinstance(item, dict) and isinstance(item.get("variant_sql"), str)]
+        if not texts:
+            continue
+        sources = sorted(check_variants.table_sources(original))
+        silent = [t for t in texts if check_variants.reads_none_of_the_originals(t, original)]
+        changes = {}
+        if silent and len(silent) == len(texts) and original == ORIGINAL:
+            original = "SELECT 12345 AS cqv_no_object"
+        elif silent:
+            changes = {t: t + "\n;SELECT 1 FROM " + ".".join(sources[0]) for t in silent}
+        most = max(check_variants.literal_count(changes.get(t, t)) for t in texts)
+        base = check_variants.literal_count(original)
+        if most > base + check_variants.LITERAL_MARGIN:
+            original += "\n;SELECT " + ", ".join(["0"] * (most - base - check_variants.LITERAL_MARGIN))
+        if original == args[0]["original_sql"] and not changes:
+            continue
+        new_items = [dict(item, variant_sql=changes[item["variant_sql"]]) if isinstance(item, dict) and item.get("variant_sql") in changes else item
+                     for item in items]
+        if changes and isinstance(expected, dict) and isinstance(expected.get("variants"), list):
+            expected = dict(expected, variants=[dict(item, variant_sql=changes[item["variant_sql"]]) if item.get("variant_sql") in changes else item
+                                                for item in expected["variants"]])
+        c[name] = (kind, (dict(args[0], original_sql=original), dict(args[1], result=dict(result, variants=new_items)), *args[2:]), expected)
     return c
 
 
@@ -5970,7 +6043,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 1491)
+        self.assertGreaterEqual(len(CASES), 1504)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
@@ -5993,6 +6066,30 @@ class CasesOnTheRealCheck(unittest.TestCase):
             self.assertEqual(check_variants.main(["check_variants.py", "--bogus"]), 2)
 
 
+PLANTS.extend([
+    ("390: no variant is refused for reading none of the original's objects", "        if reads_none_of_the_originals(sql, original_sql):",
+     "        if False:", "390-a-values-list-and-no-object-is-refused"),
+    ("390: a read inside a common table expression is no read of its table",
+     "    return bool(sources) and sources.isdisjoint(table_sources(sql))",
+     '    return bool(sources) and sources.isdisjoint(table_sources(sql.rsplit(")", 1)[-1]))',
+     "390-a-common-table-expression-over-the-originals-table-is-a-read"),
+    ("390: the margin of literals is 11", "LITERAL_MARGIN = 10", "LITERAL_MARGIN = 11", "390-31-literals-against-20-are-refused"),
+    ("390: the literals in comments are counted", "    _, parts, runs, literals = _named_scan(sql)\n",
+     '    _, parts, runs, literals = _named_scan(sql)\n    literals += tuple(("number", None) for _ in re.findall(r"[0-9]+", sql))\n',
+     "390-literals-in-comments-do-not-count"),
+    ("390: a sign before a number is a literal of its own",
+     '                if literals is not None:\n                    literals.append(("number", None))',
+     '                if literals is not None:\n                    literals.extend((("number", None),) * (2 if sql[i - 1:i] in ("-", "+") else 1))',
+     "390-a-sign-before-a-number-is-no-part-of-the-count"),
+    ("390: a doubled quote in a string is two literals",
+     '                literals.append(("string", None if parts is None else len(parts)))',
+     '                literals.extend((("string", None if parts is None else len(parts)),) * (1 + sql[i:end].count("\'\'")))',
+     "390-a-doubled-quote-in-a-string-is-one-literal"),
+    ("390: a literal under EXEC counts as one", 'max(1, literal_count(parts[at])) if kind == "string" and runs else 1', "1",
+     "390-a-literal-under-exec-counts-as-the-literals-inside-it"),
+])
+
+
 def catch_problem(description, case, problem, marks):
     """What is wrong with the way that a plant was caught, or None. problem is what case_problem gave on the case that the plant
     names. marks is the fifth field of the plant, as a list: empty, or the value of RAISES. A plant is caught by a wrong answer,
@@ -6008,7 +6105,7 @@ def catch_problem(description, case, problem, marks):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_number_of_planted_defects(self):
-        self.assertGreaterEqual(len(PLANTS), 1020)
+        self.assertGreaterEqual(len(PLANTS), 1027)
 
     def test_every_plant_is_in_the_source_and_changes_it(self):
         for description, old, new, *_ in PLANTS:
