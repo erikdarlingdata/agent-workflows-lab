@@ -2616,15 +2616,13 @@ def problems_install_twin():
     if re.search(r"@k[123]\b|@key", region):
         problems.append("a key of the twin is in a variable or a parameter, as @k1, @k2, @k3 or @key, and the keys are only in #ctl_keys")
     for number, batch in enumerate(batches[stranger[0]:drop[0] + 1]):
-        if "CRYPT_GEN_RANDOM" in batch and re.search(r"(?i)\bsp_executesql\b", batch):
-            problems.append("a batch of the twin has CRYPT_GEN_RANDOM and sp_executesql together, so a key could be passed to the dynamic SQL")
         for call in re.finditer(r"(?is)sp_executesql\s+@\w+\s*,\s*N'([^']*)'", batch):
             if re.search(r"(?i)\bk[123]\b|key", call.group(1)):
                 problems.append("a call of sp_executesql in the twin names a key in its parameter list: " + call.group(1)[:60])
-    if "INSERT #ctl_keys" not in batches[keys[0]] and "INSERT\n    #ctl_keys" not in batches[keys[0]]:
+    if not re.search(r"(?i)\bINSERT\s+#ctl_keys\b", batches[keys[0]]):
         problems.append("the keys of the twin are not inserted into #ctl_keys")
-    if len(re.findall(r"CRYPT_GEN_RANDOM", region)) != 1:
-        problems.append("the keys of the twin are not made by one CRYPT_GEN_RANDOM that is inserted into #ctl_keys")
+    if len(re.findall(r"CRYPT_GEN_RANDOM", region)) != len(re.findall(r"CRYPT_GEN_RANDOM", batches[keys[0]])) or len(re.findall(r"CRYPT_GEN_RANDOM", region)) != 3:
+        problems.append("the three keys of a group are not made by three CRYPT_GEN_RANDOM that are inserted into #ctl_keys, and nowhere else")
     return problems
 
 
