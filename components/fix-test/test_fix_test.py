@@ -4000,6 +4000,8 @@ DEFECTS = [
     # #391 part 2: the compare of the catalog of the copy with its snapshot
     ("C391-1 the step reads the catalog with another SELECT than install.sql writes the snapshot with", "CATALOG_SELECT",
      fix_test.CATALOG_SELECT.replace("sc.schema_id < 16384", "sc.schema_id < 16383"), "problems_catalog_compare"),
+    ("C391-19 the step reads the catalog with a SELECT that leaves the hobt_id out of the row_count value", "CATALOG_SELECT",
+     fix_test.CATALOG_SELECT.replace("THEN CONVERT(nvarchar(max), p.hobt_id)", "THEN CONVERT(nvarchar(max), p.partition_number)"), "problems_catalog_compare"),
     ("C391-2 the compare before the variants is not in the batch", "catalog_compare", compare_without_the_before, "problems_catalog_compare"),
     ("C391-3 the compare after the variants is not in the batch", "build_catalog_after", lambda: "", "problems_catalog_compare"),
     ("C391-4 the compare after the variants does not return a row for an error in it", "build_catalog_after",
@@ -5321,6 +5323,8 @@ OFFLINE_INSTALL_PLANTS += [
      "        WHERE sc.schema_id < 16383\n", "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
     ("C391-13 install.sql leaves a kind out of the SELECT that the step reads with", "INSTALL_TEXT", "            'partition_scheme',\n", "            'partition_scheme_x',\n",
      "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
+    ("C391-18 install.sql leaves the hobt_id out of the row_count value of the snapshot", "INSTALL_TEXT", "                        THEN CONVERT(nvarchar(max), p.hobt_id)\n",
+     "                        THEN CONVERT(nvarchar(max), p.partition_number)\n", "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
     # #514 (field-2 finding 1): plants of the guard batch that left every piece of the case standing
     ("t5: the guard reads another login (#514)", "INSTALL_TEXT", LOGIN_GUARD, LOGIN_GUARD.replace("WHERE sl.name = N'fix_test';", "WHERE sl.name = N'fix_test_x';"),
      "problems_install_refuses_an_unset_password", "is not the pinned text"),
@@ -5397,7 +5401,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 531
+PLANT_TOTAL = 533
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -6772,17 +6776,21 @@ class LiveTests(unittest.TestCase):
         def module(name):
             return (f"CONVERT(varchar(64), HASHBYTES('SHA2_256', (SELECT m.definition FROM [{db}].sys.sql_modules AS m WHERE m.object_id = {oid(name)})), 2)")
 
+        def hobts(name):
+            return (f"(SELECT STRING_AGG(CONVERT(nvarchar(max), q.hobt_id), N',') WITHIN GROUP (ORDER BY q.partition_number) "
+                    f"FROM [{db}].sys.partitions AS q WHERE q.object_id = {oid(name)} AND q.index_id IN (0, 1))")
+
         posts_columns = f"(SELECT COUNT(*) FROM [{db}].sys.columns AS k WHERE k.object_id = {oid('dbo.Posts')})"
         return [
             ("key", f"EXISTS (SELECT 1/0 FROM dbo.fix_test_copy_catalog AS c WHERE {key})"),
             ("posts object", row("object", "dbo", "Posts", f"AND c.object_type = N'U' AND c.object_id = {oid('dbo.Posts')} AND c.create_date = (SELECT o.create_date FROM [{db}].sys.objects AS o WHERE o.object_id = {oid('dbo.Posts')})")),
             ("posts columns", row("columns", "dbo", "Posts", f"AND c.value LIKE N'1:Id:%' AND LEN(c.value) - LEN(REPLACE(c.value, N',', N'')) + 1 = {posts_columns} "
                                   f"AND NOT EXISTS (SELECT 1/0 FROM [{db}].sys.columns AS k WHERE k.object_id = {oid('dbo.Posts')} AND c.value NOT LIKE N'%:' + k.name + N':%')")),
-            ("posts row count", row("row_count", "dbo", "Posts", f"AND c.value = CONVERT(nvarchar(30), (SELECT COUNT_BIG(*) FROM [{db}].dbo.Posts))")),
+            ("posts row count", row("row_count", "dbo", "Posts", f"AND c.value = CONVERT(nvarchar(30), (SELECT COUNT_BIG(*) FROM [{db}].dbo.Posts)) + N':' + {hobts('dbo.Posts')}")),
             ("table object", row("object", "awl_snap", "awl_tab", f"AND c.object_type = N'U' AND c.object_id = {oid('awl_snap.awl_tab')}")),
             ("table computed column", row("columns", "awl_snap", "awl_tab", f"AND c.value LIKE N'%:c:%' AND c.value LIKE N'%' + CONVERT(varchar(64), HASHBYTES('SHA2_256', "
                                                                            f"(SELECT cc.definition FROM [{db}].sys.computed_columns AS cc WHERE cc.object_id = {oid('awl_snap.awl_tab')})), 2) + N'%'")),
-            ("table row count", row("row_count", "awl_snap", "awl_tab", "AND c.value = N'0'")),
+            ("table row count", row("row_count", "awl_snap", "awl_tab", f"AND c.value = N'0:' + {hobts('awl_snap.awl_tab')}")),
             ("view columns", row("columns", "awl_snap", "awl_v")),
             ("view module", row("module", "awl_snap", "awl_v", f"AND c.value = {module('awl_snap.awl_v')} AND c.object_id = {oid('awl_snap.awl_v')}")),
             ("procedure module", row("module", "awl_snap", "awl_p", f"AND c.value = {module('awl_snap.awl_p')}")),
@@ -6900,7 +6908,11 @@ class LiveTests(unittest.TestCase):
 # so the step is given a snapshot that the admin takes just before each batch of checks, as fix_test sees the copy (the snapshot that the install
 # takes is the admin's view). The cases of the compare switch it off: they take the snapshot themselves.
 LEGACY_RETAKE = [True]
-RETAKE_AS_FIX_TEST = (
+
+
+def retake_as_fix_test():
+    """The T-SQL that the admin runs to take the snapshot as fix_test sees the copy, with the SELECT of the step as it is now (a plant changes it)."""
+    return (
     "SET NOCOUNT ON;\nSET QUOTED_IDENTIFIER ON;\nSET ARITHABORT ON;\n"
     "IF OBJECT_ID(N'master.dbo.fix_test_copy_catalog', N'U') IS NOT NULL AND USER_ID(N'fix_test') IS NOT NULL\nBEGIN\n    BEGIN TRY\n"
     "        DECLARE @d datetime = (SELECT d.create_date FROM sys.databases AS d WHERE d.database_id = DB_ID());\n"
@@ -6909,17 +6921,19 @@ RETAKE_AS_FIX_TEST = (
     "        INSERT master.dbo.fix_test_copy_catalog (copy_name, copy_create_date, kind, schema_name, object_name, object_type, object_id, create_date, value)\n"
     "        SELECT DB_NAME(), @d, s.kind, s.schema_name, s.object_name, s.object_type, s.object_id, s.create_date, s.value FROM #awl_snapshot AS s;\n"
     "    END TRY\n    BEGIN CATCH\n        REVERT;\n    END CATCH;\nEND;\nGO\n")
+
+
 if SETTINGS is not None and os.environ.get("FIX_TEST_ADMIN_SQLCMD"):
     _CALL_SQLCMD_OF_THE_STEP = fix_test.call_sqlcmd
 
     def call_sqlcmd_after_a_retake(batch, settings, password):
         if LEGACY_RETAKE[0] and "INTO #fix_test_checks" in batch and settings.get("database") == SETTINGS["database"]:
-            live_admin(f"USE [{SETTINGS['database']}];\nGO\n" + RETAKE_AS_FIX_TEST)
+            live_admin(f"USE [{SETTINGS['database']}];\nGO\n" + retake_as_fix_test())
         return _CALL_SQLCMD_OF_THE_STEP(batch, settings, password)
 
     fix_test.call_sqlcmd = call_sqlcmd_after_a_retake
 
-CATALOG_DROP = ("DROP VIEW IF EXISTS dbo.awl_cat_v;\nDROP PROCEDURE IF EXISTS dbo.awl_cat_p;\nDROP TABLE IF EXISTS dbo.awl_cat_t;\nDROP TABLE IF EXISTS dbo.awl_cat_e;\nGO\n")
+CATALOG_DROP = ("DROP VIEW IF EXISTS dbo.awl_cat_v;\nDROP PROCEDURE IF EXISTS dbo.awl_cat_p;\nDROP TABLE IF EXISTS dbo.awl_cat_t;\nDROP TABLE IF EXISTS dbo.awl_cat_e;\nDROP TABLE IF EXISTS dbo.awl_cat_sw;\nDROP TABLE IF EXISTS dbo.awl_cat_k;\nGO\n")
 CATALOG_BASE = ("SET QUOTED_IDENTIFIER ON;\nGO\n"
                 "CREATE TABLE dbo.awl_cat_t (a integer NOT NULL, b integer NOT NULL);\nINSERT dbo.awl_cat_t (a, b) VALUES (1, 1), (2, 2), (3, 3);\n"
                 "CREATE TABLE dbo.awl_cat_e (a integer NOT NULL, b integer NOT NULL);\nGO\n"
@@ -6969,6 +6983,10 @@ CATALOG_REFUSED = [
      ["columns dbo.awl_cat_e changed"]),
     ("TRUNCATE of a table of the snapshot (db_ddladmin may)", "agents", "TRUNCATE TABLE dbo.awl_cat_t;", "INSERT dbo.awl_cat_t (a, b) VALUES (1, 1), (2, 2), (3, 3);",
      ["row_count dbo.awl_cat_t changed"]),
+    ("a rebuild of the clustered index of a table of the snapshot (a new hobt_id)", "agents", "ALTER INDEX ALL ON dbo.Posts REBUILD;", "SELECT 1;",
+     ["row_count dbo.Posts changed"]),
+    ("a clustered primary key added to a heap of the snapshot (a new hobt_id)", "agents", "ALTER TABLE dbo.awl_cat_e ADD CONSTRAINT awl_cat_pk PRIMARY KEY CLUSTERED (b);",
+     "ALTER TABLE dbo.awl_cat_e DROP CONSTRAINT awl_cat_pk;", ["row_count dbo.awl_cat_e changed"]),
     ("a table of the snapshot dropped and made again", "agents", "DROP TABLE dbo.awl_cat_e;\nCREATE TABLE dbo.awl_cat_e (a integer NOT NULL, b integer NOT NULL);", "SELECT 1;",
      ["columns dbo.awl_cat_e changed", "object dbo.awl_cat_e changed", "row_count dbo.awl_cat_e changed"])]
 # What passes as index work: (label, the change, the undo).
@@ -6976,9 +6994,11 @@ CATALOG_PASSES = [
     ("CREATE INDEX on dbo.Posts", "CREATE INDEX awl_cat_ix ON dbo.Posts (Score);", "DROP INDEX awl_cat_ix ON dbo.Posts;"),
     ("CREATE STATISTICS on dbo.Posts", "CREATE STATISTICS awl_cat_st ON dbo.Posts (Score);", "DROP STATISTICS dbo.Posts.awl_cat_st;"),
     ("a unique constraint added to a table of the snapshot", "ALTER TABLE dbo.awl_cat_e ADD CONSTRAINT awl_cat_uq UNIQUE (a);", "ALTER TABLE dbo.awl_cat_e DROP CONSTRAINT awl_cat_uq;"),
-    ("a primary key added to a table of the snapshot", "ALTER TABLE dbo.awl_cat_e ADD CONSTRAINT awl_cat_pk PRIMARY KEY (b);", "ALTER TABLE dbo.awl_cat_e DROP CONSTRAINT awl_cat_pk;"),
+    ("a nonclustered primary key added to a table of the snapshot", "ALTER TABLE dbo.awl_cat_e ADD CONSTRAINT awl_cat_pk PRIMARY KEY NONCLUSTERED (b);",
+     "ALTER TABLE dbo.awl_cat_e DROP CONSTRAINT awl_cat_pk;"),
     ("a clustered index on a view of the snapshot", CATALOG_VIEW_INDEX, "DROP INDEX awl_cat_cx ON dbo.awl_cat_v;"),
-    ("a rebuild of the indexes of dbo.Posts and new statistics for it", "ALTER INDEX ALL ON dbo.Posts REBUILD;\nUPDATE STATISTICS dbo.Posts;", "SELECT 1;")]
+    ("a rebuild of a nonclustered index of dbo.Posts and new statistics for the table", "CREATE INDEX awl_cat_rb ON dbo.Posts (Score);\nALTER INDEX awl_cat_rb ON dbo.Posts REBUILD;\nUPDATE STATISTICS dbo.Posts;",
+     "DROP INDEX awl_cat_rb ON dbo.Posts;")]
 CATALOG_REASON = "the catalog of the copy differs from its snapshot in "
 LIVE_CATALOG_PLANTS = [
     ("C391-14 a key constraint passes whatever its parent", ["                  AND t.object_id = o.parent_object_id\n"], ["                  AND 1 = 1\n"],
@@ -7018,7 +7038,7 @@ class CatalogLiveTests(unittest.TestCase):
         return self.admin("EXECUTE AS LOGIN = N'awl_agents';\nGO\n" + sql + "\nGO\nREVERT;\nGO\n", expect_ok=False)
 
     def retake(self):
-        self.admin(RETAKE_AS_FIX_TEST)
+        self.admin(retake_as_fix_test())
 
     def step(self, label):
         return live_run(SETTINGS, [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
@@ -7080,6 +7100,37 @@ class CatalogLiveTests(unittest.TestCase):
         out = self.step("no snapshot")
         self.assertEqual((out["status"], out["reasons"]), ("precondition", [CATALOG_NO_SNAPSHOT]), out)
         self.assertIn("retake_snapshot=1", out["reasons"][0])
+
+    def read_values(self, table):
+        """(rows, sum of b) of a table, read as admin, so a change of a value shows although the count of rows is the same."""
+        code, text = self.admin(f"SET NOCOUNT ON;\nSELECT CONCAT(N'vals|', COUNT_BIG(*), N'|', SUM(CONVERT(bigint, x.b))) FROM dbo.{table} AS x;\nGO\n")
+        found = re.search(r"vals\|(\d+)\|(-?\d+)", text)
+        self.assertTrue(found, f"the values of {table} were not read: {text[:300]}")
+        return found.groups()
+
+    def test_truncate_and_switch_that_keep_the_row_count_and_change_a_value_are_refused(self):
+        """F1 of #393: the agents hold ALTER on their tables, so TRUNCATE of a table of the snapshot and SWITCH of a table of their own (made with SELECT INTO
+        from the original, with a changed value, and given its key) put other rows in the table. The object_id, create_date, columns and row count stay the same,
+        and only the hobt_id of the table changes. The admin reads the values before and after, to show that a value changed."""
+        self.admin("CREATE TABLE dbo.awl_cat_k (a integer NOT NULL CONSTRAINT awl_cat_kpk PRIMARY KEY, b integer NOT NULL);\n"
+                   "INSERT dbo.awl_cat_k (a, b) VALUES (1, 1), (2, 2), (3, 3);\nGO\n")
+        self.retake()
+        self.assert_passes("before the switch")
+        for table, key in (("awl_cat_t", ""), ("awl_cat_k", "ALTER TABLE dbo.awl_cat_sw ADD CONSTRAINT awl_cat_swpk PRIMARY KEY (a);")):
+            with self.subTest(table=table):
+                try:
+                    before = self.read_values(table)
+                    code, text = self.agents(f"SELECT a = x.a, b = ISNULL(x.b + 10, 0) INTO dbo.awl_cat_sw FROM dbo.{table} AS x;\n{key}\n"
+                                             f"TRUNCATE TABLE dbo.{table};\nALTER TABLE dbo.awl_cat_sw SWITCH TO dbo.{table};\nDROP TABLE dbo.awl_cat_sw;")
+                    self.assertEqual(code, 0, f"the truncate and the switch were not made on {table}: {text[:400]}")
+                    after = self.read_values(table)
+                    self.assertEqual(after[0], before[0], f"the row count of {table} changed")
+                    self.assertNotEqual(after[1], before[1], f"no value of {table} changed")
+                    self.assert_refused("switch " + table, [f"row_count dbo.{table} changed"])
+                finally:
+                    self.admin("DROP TABLE IF EXISTS dbo.awl_cat_sw;\nTRUNCATE TABLE dbo." + table + ";\nINSERT dbo." + table + " (a, b) VALUES (1, 1), (2, 2), (3, 3);\nGO\n",
+                               expect_ok=False)
+                    self.retake()
 
     RACE_ROW = ("SET NOCOUNT ON;\nSELECT CONCAT(N'row|', p.Id, N'|', p.Score)\nFROM dbo.Posts AS p\nWHERE p.Id = (SELECT MIN(m.Id) FROM dbo.Posts AS m);\nGO\n")
     RACE_HOLDER = ("SET NOCOUNT ON;\nBEGIN TRANSACTION;\nUPDATE p SET p.Score = p.Score + 1 FROM dbo.Posts AS p WHERE p.Id = {id}; -- awl_race_holder\n"
@@ -7210,6 +7261,19 @@ class LiveCatalogPlantedDefectTests(unittest.TestCase):
                 result = unittest.TestResult()
                 CatalogLiveTests(method).run(result)
                 self.assertFalse(result.wasSuccessful(), f"the planted defect '{description}' was not caught by {method}")
+
+    def test_the_live_switch_case_fails_when_the_select_leaves_the_hobt_id_out(self):
+        # C391-19 run live: the SELECT of the snapshot and of the compare (both sides, since the retake reads it too) holds the partition number where the hobt_id is,
+        # so a switch changes no value, and the step ends ok.
+        old = "                        THEN CONVERT(nvarchar(max), p.hobt_id)\n"
+        self.assertEqual(fix_test.CATALOG_SELECT.count(old), 1, "the plant does not match CATALOG_SELECT")
+        planted = fix_test.CATALOG_SELECT.replace(old, "                        THEN CONVERT(nvarchar(max), p.partition_number)\n")
+        with mock.patch.object(fix_test, "CATALOG_SELECT", planted):
+            result = unittest.TestResult()
+            CatalogLiveTests("test_truncate_and_switch_that_keep_the_row_count_and_change_a_value_are_refused").run(result)
+        self.assertFalse(result.wasSuccessful(), "the planted defect 'the SELECT leaves the hobt_id out' was not caught by the live switch case")
+        text = "".join(trace for _, trace in result.failures + result.errors)
+        self.assertIn("'status': 'ok'", text, "the live switch case failed, but not with the status ok of a step that did not see the switch: " + text[-600:])
 
     def test_the_live_race_case_fails_when_the_compare_after_the_variants_is_not_in_the_batch(self):
         # C391-3 run live: build_catalog_after returns nothing, so the change made while the variant waits is not seen, and the step ends ok.

@@ -883,7 +883,7 @@ earlier leaves no snapshot for this copy and the step that compares with it refu
 of the agents since the first run would pass as the baseline. A copy that is made again has a new create_date and gets a new one.
 Each row is one item: the kind, the schema, the name, the type, the object_id and create_date when it has them, and a value. modify_date is not read, since an
 index or a statistic changes it. The kinds are object (every user object of sys.objects), columns (the column list of a table or a view, with the hash of a
-computed column), module (the hash of the definition), row_count (the rows of a heap or of a clustered index), schema (with its owner), type, xml_schema_collection,
+computed column), module (the hash of the definition), row_count (the rows of a heap or of a clustered index, and for a table the hobt_id of each partition of it), schema (with its owner), type, xml_schema_collection,
 partition_function (with its boundary values), partition_scheme, sequence (without its current value), synonym (with its base object) and extended_property
 (the name and the hash of the value).
 */
@@ -1009,7 +1009,20 @@ BEGIN
             o.type,
             o.object_id,
             o.create_date,
-            CONVERT(nvarchar(30), SUM(p.rows))
+            CONCAT
+            (
+                CONVERT(nvarchar(30), SUM(p.rows)),
+                N':' +
+                STRING_AGG
+                (
+                    CASE
+                        WHEN o.type = 'U'
+                        THEN CONVERT(nvarchar(max), p.hobt_id)
+                    END,
+                    N','
+                )
+                WITHIN GROUP (ORDER BY p.partition_number)
+            )
         FROM sys.objects AS o
         JOIN sys.partitions AS p
           ON  p.object_id = o.object_id

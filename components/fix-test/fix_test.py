@@ -300,7 +300,20 @@ CATALOG_SELECT = """        SELECT
             o.type,
             o.object_id,
             o.create_date,
-            CONVERT(nvarchar(30), SUM(p.rows))
+            CONCAT
+            (
+                CONVERT(nvarchar(30), SUM(p.rows)),
+                N':' +
+                STRING_AGG
+                (
+                    CASE
+                        WHEN o.type = 'U'
+                        THEN CONVERT(nvarchar(max), p.hobt_id)
+                    END,
+                    N','
+                )
+                WITHIN GROUP (ORDER BY p.partition_number)
+            )
         FROM sys.objects AS o
         JOIN sys.partitions AS p
           ON  p.object_id = o.object_id
