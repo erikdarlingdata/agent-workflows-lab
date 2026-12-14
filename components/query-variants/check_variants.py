@@ -1178,6 +1178,9 @@ OBJECT_TARGET_WORDS = frozenset(("INTO", "TABLE", "INSERT", "UPDATE", "MERGE", "
 OBJECT_STATEMENT_WORDS = frozenset(("SELECT", "INSERT", "UPDATE", "DELETE", "MERGE"))
 OBJECT_SAME_STATEMENT = frozenset(("UNION", "ALL", "EXCEPT", "INTERSECT"))
 OBJECT_MERGE_ACTIONS = frozenset(("INSERT", "UPDATE", "DELETE"))
+# At one of these words of an INSERT, at the top level, the SELECT that the INSERT may hold (INSERT ... SELECT) can no longer come, so a
+# SELECT after it is a statement of its own (#386).
+OBJECT_INSERT_SOURCES = frozenset(("VALUES", "DEFAULT", "EXEC", "EXECUTE"))
 OBJECT_OTHER_STATEMENTS = frozenset((
     "DECLARE", "IF", "WHILE", "BEGIN", "PRINT", "RETURN", "EXEC", "EXECUTE", "THROW", "WAITFOR", "TRUNCATE", "CREATE", "ALTER", "DROP"))
 OBJECT_MAX_REASONS = 10
@@ -1265,6 +1268,8 @@ def objects_read(sql):
                 frame[1] = expected
                 previous = word
                 continue
+            if word in OBJECT_INSERT_SOURCES and len(frames) == 1 and main == "INSERT":
+                select_seen = True
             if word in OBJECT_OTHER_STATEMENTS and len(frames) == 1:
                 # These words start a statement of their own, so the scope of a common table expression ends before them.
                 cte_open = cte_name = False

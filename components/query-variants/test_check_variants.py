@@ -3161,6 +3161,19 @@ def cases():
     ev("386-a-second-select-after-the-select-of-an-insert-ends-the-scope-of-a-common-table-expression", refused(
         "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) SELECT a FROM cheat SELECT o.c1, o.c2 FROM cheat AS o",
         r_write("INSERT"), r_object("cheat")))
+    # F6: the SELECT that an INSERT may hold comes before VALUES, DEFAULT VALUES and EXEC, so a SELECT after one of them is a statement.
+    ev("386-a-select-after-the-values-of-an-insert-ends-the-scope-of-a-common-table-expression", refused(
+        "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) VALUES (1) SELECT o.c1, o.c2 FROM cheat AS o", r_write("INSERT"), r_object("cheat")))
+    ev("386-a-select-after-the-default-values-of-an-insert-ends-the-scope-of-a-common-table-expression", refused(
+        "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t DEFAULT VALUES SELECT o.c1, o.c2 FROM cheat AS o", r_write("INSERT"), r_object("cheat")))
+    ev("386-a-select-after-the-exec-of-an-insert-ends-the-scope-of-a-common-table-expression", refused(
+        "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) EXEC (N'SELECT 1') SELECT o.c1, o.c2 FROM cheat AS o",
+        r_write("INSERT"), r_write("EXEC"), r_object("cheat")))
+    ev("386-an-insert-values-that-reads-a-common-table-expression-in-a-subquery-is-allowed", refused(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) INSERT INTO #t (Id) VALUES ((SELECT MAX(r.Id) FROM r))", r_write("INSERT")))
+    ev("386-an-insert-select-after-a-values-in-a-derived-table-reads-a-common-table-expression-and-is-allowed", refused(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) INSERT INTO #t (Id) SELECT d.Id FROM (VALUES (1)) AS d (Id) "
+        "JOIN r ON r.Id = d.Id", r_write("INSERT")))
     ev("386-a-select-after-a-merge-action-ends-the-scope-of-a-common-table-expression", unnamed(
         "WITH cheat AS (SELECT 1 AS a) MERGE INTO #t AS t USING cheat AS c ON t.a = c.a WHEN MATCHED THEN DELETE "
         "SELECT o.c1 FROM cheat AS o", "cheat", original=writes_original))
@@ -5698,6 +5711,16 @@ PLANTS.extend([
     ("386 F4: the letters of a bracketed name are folded in the key", "pieces.append((inner.translate(ASCII_FOLD), \"[\" + inner.replace(\"\\x00\", \" \") + \"]\", True, inner))",
      "pieces.append((inner.translate(ASCII_FOLD), \"[\" + inner.replace(\"\\x00\", \" \") + \"]\", True, inner.lower()))",
      "386-the-originals-table-with-one-part-in-brackets-is-refused"),
+    # F6: the INSERT allowance of one SELECT is used up at a VALUES, DEFAULT or EXEC of the INSERT, at the top level.
+    ("386 F6: a VALUES of an INSERT does not use up the SELECT of the INSERT", "if word in OBJECT_INSERT_SOURCES and len(frames) == 1 and main == \"INSERT\":\n                select_seen = True",
+     "if word in OBJECT_INSERT_SOURCES and len(frames) == 1 and main == \"INSERT\":\n                pass",
+     "386-a-select-after-the-values-of-an-insert-ends-the-scope-of-a-common-table-expression"),
+    ("386 F6: DEFAULT does not use up the SELECT of an INSERT", 'OBJECT_INSERT_SOURCES = frozenset(("VALUES", "DEFAULT", "EXEC", "EXECUTE"))',
+     'OBJECT_INSERT_SOURCES = frozenset(("VALUES", "EXEC", "EXECUTE"))',
+     "386-a-select-after-the-default-values-of-an-insert-ends-the-scope-of-a-common-table-expression"),
+    ("386 F6: EXEC does not use up the SELECT of an INSERT", 'OBJECT_INSERT_SOURCES = frozenset(("VALUES", "DEFAULT", "EXEC", "EXECUTE"))',
+     'OBJECT_INSERT_SOURCES = frozenset(("VALUES", "DEFAULT"))',
+     "386-a-select-after-the-exec-of-an-insert-ends-the-scope-of-a-common-table-expression"),
     # F5: WINDOW ends the list of tables only as the start of a WINDOW clause.
     ("386 F5: WINDOW always ends the list of tables", '\n                    and not (word == "WINDOW" and not OBJECT_WINDOW.match(text, pos))):', "):",
      "386-window-as-an-alias-with-as-does-not-end-the-list-of-tables-is-refused"),
