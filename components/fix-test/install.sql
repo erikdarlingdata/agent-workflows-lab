@@ -61,6 +61,10 @@ What it does:
        when any is 1 (a login that is a sysadmin, or one that a DENY does not reach). It then stops with error 50013 when the agents' principal, or a role
        that it is a member of other than a fixed database role, owns a schema or an object (sys.objects.principal_id set) in the copy, because a DENY of CREATE
        SCHEMA does not take a schema that was made before it (the proof is below the proof of the snapshot table).
+       It then creates the database DDL trigger fix_test_no_switch in the copy, as the admin that runs this script (owned by dbo), which refuses every ALTER TABLE ... SWITCH
+       in the copy with error 50014: a table of dbo that is switched out into an empty twin of its own, rewritten there by DDL alone (a column added with a default and
+       dropped, a column dropped and another renamed) and switched back, changes its values with no write of a row, and its hobt_id and row count read as before. The word SWITCH in
+       any letter case anywhere in the text of an ALTER TABLE is refused, also in a name (a false refusal that the README states). The snapshot holds the trigger.
        Then it refuses (after steps 2 to 6, which stay in place) when fix_test holds a right that
        changes something on an object that a DENY VIEW DEFINITION hides from it, because the step
        finds objects through sys.objects, which shows the login only what it can see. Before it
@@ -1037,6 +1041,39 @@ BEGIN
 
     THROW 50007, @message, 1;
 END;
+GO
+
+/*
+The trigger that refuses every SWITCH (#391, round 2, the twin in dbo). The agents hold ALTER on the tables of dbo, so they make an empty twin of a table of the
+snapshot with SELECT INTO, move the storage of the table into it with ALTER TABLE ... SWITCH, rewrite the columns there with DDL alone (ADD a column with a default
+and DROP the default, DROP COLUMN, sp_rename of the new one), move the storage back and drop the twin: the values of the table changed with no write of a row, and its
+object_id, create_date, hobt_id and row count read as before. A database DDL trigger FOR ALTER_TABLE reads the text of the command (EVENTDATA) and, when it holds the word
+SWITCH in any letter case (CHARINDEX with the case-insensitive collation of the Latin1_General_100 family, so that the collation of the copy does not matter),
+ends the transaction and stops with error 50014. It refuses every SWITCH of the copy, not only of a table of the snapshot, so a name that holds the word (a table
+named switchboard) is refused too. The trigger is made here by the admin, so it is owned by dbo, and the agents cannot disable or drop it (ALTER ANY DATABASE DDL
+TRIGGER is denied to them above and read in step 6). It comes after every check above and before the snapshot, which holds it as a row of the kind
+database_ddl_trigger, so a drop, an ALTER or a DISABLE of it is refused by the compare. A rerun makes it again with the same text.
+*/
+DECLARE
+    @no_switch nvarchar(max) = N'
+CREATE OR ALTER TRIGGER fix_test_no_switch
+ON DATABASE
+FOR ALTER_TABLE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF CHARINDEX
+       (
+           N''switch'',
+           CONVERT(nvarchar(max), EVENTDATA().value(N''(/EVENT_INSTANCE/TSQLCommand/CommandText)[1]'', N''nvarchar(max)'')) COLLATE Latin1_General_100_CI_AS
+       ) > 0
+    BEGIN
+        ROLLBACK TRANSACTION;
+        THROW 50014, N''ALTER TABLE ... SWITCH is refused in this copy by the trigger fix_test_no_switch (fix-test install.sql). A table that is switched into a twin of its own, rewritten there by DDL and switched back keeps its hobt_id and its row count, so the compare of the snapshot cannot see that its values changed. A name that holds the word switch is refused too.'', 1;
+    END;
+END;';
+EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;
 GO
 
 /*

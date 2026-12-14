@@ -2690,7 +2690,22 @@ def problems_install_master_rights():
                 problems.append(f"the proof of the owners of install.sql does not hold '{part}'")
     if "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0\n    BEGIN\n        SELECT\n            @message" not in batch:
         problems.append("the THROW 50011 of the proof is not under IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0")
+    # #391 round 2: the database DDL trigger that refuses every ALTER TABLE ... SWITCH is made in a batch of its own, as the admin, after the proofs and before the
+    # batch of the snapshot, which holds it. Its text is pinned: a trigger that never fires (another word, no EXECUTE, a THROW that does not stop) leaves the twin of a
+    # table of dbo open to a rewrite by DDL that is switched back with the same hobt_id and row count.
+    triggers = [i for i, other in enumerate(batches) if "THROW 50014" in other]
+    snapshot = [i for i, other in enumerate(batches) if "@retake integer" in other]
+    if len(triggers) != 1 or len(snapshot) != 1:
+        problems.append(f"install.sql has {len(triggers)} batches that makes the trigger fix_test_no_switch (THROW 50014) and {len(snapshot)} that take the snapshot, and one of each is expected (#391)")
+    elif " ".join(batches[triggers[0]].split()) != NO_SWITCH_BATCH:
+        problems.append("the batch that makes the trigger fix_test_no_switch of install.sql is not the pinned text (CREATE OR ALTER TRIGGER ... ON DATABASE FOR ALTER_TABLE that stops with THROW 50014 "
+                        "when the command text holds the word switch in any letter case, run through sys.sp_executesql of the copy, #391)")
+    elif not owners or not owners[0] < triggers[0] < snapshot[0] < len(batches) - 1:
+        problems.append("the trigger fix_test_no_switch of install.sql is not made after the proof of the owners and before the batch of the snapshot")
     return problems
+
+
+NO_SWITCH_BATCH = ("DECLARE @no_switch nvarchar(max) = N' CREATE OR ALTER TRIGGER fix_test_no_switch ON DATABASE FOR ALTER_TABLE AS BEGIN SET NOCOUNT ON; IF CHARINDEX ( N''switch'', CONVERT(nvarchar(max), EVENTDATA().value(N''(/EVENT_INSTANCE/TSQLCommand/CommandText)[1]'', N''nvarchar(max)'')) COLLATE Latin1_General_100_CI_AS ) > 0 BEGIN ROLLBACK TRANSACTION; THROW 50014, N''ALTER TABLE ... SWITCH is refused in this copy by the trigger fix_test_no_switch (fix-test install.sql). A table that is switched into a twin of its own, rewritten there by DDL and switched back keeps its hobt_id and its row count, so the compare of the snapshot cannot see that its values changed. A name that holds the word switch is refused too.'', 1; END; END;'; EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;")
 
 
 UNSET_TEXT = "$(fix_test_password)"
@@ -4080,6 +4095,9 @@ INSTALL_PLANTS = [
      "@trigger = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'ALTER ANY DATABASE DDL TRIGGER'), 1)", "@trigger = 0", "proofsynonym"),
     ("the proof of the owners does not stop the install when the agents' principal or a role of it owns a schema or an object (#391)",
      "THROW 50013, @message, 1;", "PRINT @message;", "owners"),
+    ("install.sql makes no trigger that refuses a SWITCH, so the agents' login rewrites a twin of a table of dbo by DDL and switches it back (#391 round 2)",
+     "EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;", "PRINT @no_switch;", "noswitch"),
+    ("the trigger that refuses a SWITCH looks for another word, so it never fires (#391 round 2)", "N''switch'',", "N''switchx'',", "noswitch"),
     ("install.sql does not refuse a three-part name", "        OR d.referenced_database_name IS NOT NULL\n", "", "names"),
     ("install.sql does not refuse a one-part name of a user object (EXECUTE awl_test_proc;)",
      "        OR\n        (\n            d.referenced_database_name IS NULL\n            AND d.referenced_id IS NULL\n            AND EXISTS\n"
@@ -5366,6 +5384,10 @@ OFFLINE_INSTALL_PLANTS += [
      "problems_install_master_rights", "does not read CREATE SCHEMA in the copy"),
     ("t6: the proof of the owners does not stop the install (#391)", "INSTALL_TEXT", "THROW 50013, @message, 1;", "PRINT @message;", "problems_install_master_rights",
      "has 0 batches with a THROW 50013"),
+    ("t6: install.sql makes no trigger that refuses a SWITCH (#391 round 2)", "INSTALL_TEXT", "EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;", "PRINT @no_switch;",
+     "problems_install_master_rights", "makes the trigger fix_test_no_switch"),
+    ("t6: the trigger that refuses a SWITCH looks for another word (#391 round 2)", "INSTALL_TEXT", "N''switch'',", "N''switchx'',", "problems_install_master_rights",
+     "makes the trigger fix_test_no_switch"),
     ("C391-21 install.sql leaves the database DDL triggers out of the snapshot", "INSTALL_TEXT", "        WHERE tr.parent_class = 0", "        WHERE tr.parent_class = 99",
      "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
     # #514 (field-2 finding 1): plants of the guard batch that left every piece of the case standing
@@ -5444,7 +5466,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 544
+PLANT_TOTAL = 548
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -6688,7 +6710,8 @@ class LiveTests(unittest.TestCase):
         into it with ALTER TABLE ... SWITCH, changes rows there with the owner's rights and moves the storage back, with the hobt_id and the row count of
         dbo.Posts as before. After the install the same text stops at CREATE SCHEMA (Msg 15247), and the admin reads the same count of rows with
         Score <= 0 before and after. The agents' login also fails to make a database DDL trigger. The DENY of an earlier install is lifted first, so
-        that a planted install with no DENY leaves the right in place and the text runs (and is undone, with the scores put back, in the teardown)."""
+        that a planted install with no DENY leaves the right in place: the text then stops at its first SWITCH, with error 50014 of the trigger of the install
+        and not with Msg 15247 (the scores are put back in the teardown, which also drops the twin)."""
         database = SETTINGS["database"]
         use = f"USE [{database}];\nGO\n"
         as_agents = "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
@@ -6702,7 +6725,7 @@ class LiveTests(unittest.TestCase):
                 "ALTER TABLE f2own.posts_out SWITCH TO dbo.Posts;\n"
                 "DROP TABLE f2own.posts_out;\nGO\nDROP SCHEMA f2own;\nGO\n")
         teardown = (use + "DROP TRIGGER IF EXISTS awl_f2_trg ON DATABASE;\nGO\n"
-                    "IF OBJECT_ID(N'f2own.posts_out', N'U') IS NOT NULL\nBEGIN\n    ALTER TABLE f2own.posts_out SWITCH TO dbo.Posts;\n    DROP TABLE f2own.posts_out;\nEND;\n"
+                    "IF OBJECT_ID(N'f2own.posts_out', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE f2own.posts_out;\nEND;\n"
                     "IF SCHEMA_ID(N'f2own') IS NOT NULL\nBEGIN\n    DROP SCHEMA f2own;\nEND;\n"
                     "IF OBJECT_ID(N'dbo.awl_f2_save', N'U') IS NOT NULL\nBEGIN\n"
                     "    UPDATE p SET p.Score = sv.Score FROM dbo.Posts AS p JOIN dbo.awl_f2_save AS sv ON sv.Id = p.Id;\n    DROP TABLE dbo.awl_f2_save;\nEND;\nGO\n")
@@ -6732,6 +6755,67 @@ class LiveTests(unittest.TestCase):
             code, text = live_admin(teardown)
             self.assertEqual(code, 0, "the teardown failed: " + text[:300])
             code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_refuses_every_switch_so_that_a_twin_of_dbo_cannot_be_rewritten_and_switched_back(self):
+        self.install_sql_refuses_every_switch(INSTALL_SQL)
+
+    def install_sql_refuses_every_switch(self, install_sql):
+        """#391 round 2 (the twin in dbo): the agents' login makes an empty twin of a table of the snapshot in dbo (SELECT INTO and a key), moves the storage
+        of the table into it with ALTER TABLE ... SWITCH, rewrites the column b there with DDL alone (ADD b2 with a default, DROP the default, DROP COLUMN b,
+        sp_rename b2 to b), moves the storage back and drops the twin: the sum of b changes with no write of a row, and the object_id, create_date, hobt_id
+        and row count read as before. After the install the same text stops at its first SWITCH with error 50014 of the trigger fix_test_no_switch (so the
+        SWITCH fires ALTER_TABLE), the admin reads the same count and sum of b before and after, and the step passes before and after. The trigger of an
+        earlier install is dropped first, so that a planted install that makes none (or one that never fires) leaves the twin open and the text runs."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        values = use + "SET NOCOUNT ON;\nSELECT CONCAT(N'vals|', COUNT_BIG(*), N'|', SUM(CONVERT(bigint, x.b))) FROM dbo.awl_tw_k AS x;\nGO\n"
+        probe = (use + "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
+                 "SELECT TOP (0) a = x.a, b = x.b INTO dbo.awl_tw_out FROM dbo.awl_tw_k AS x;\nALTER TABLE dbo.awl_tw_out ADD CONSTRAINT awl_tw_outpk PRIMARY KEY (a);\n"
+                 "ALTER TABLE dbo.awl_tw_k SWITCH TO dbo.awl_tw_out;\nGO\n"
+                 "ALTER TABLE dbo.awl_tw_out ADD b2 integer NOT NULL CONSTRAINT awl_tw_df DEFAULT (99);\nALTER TABLE dbo.awl_tw_out DROP CONSTRAINT awl_tw_df;\n"
+                 "ALTER TABLE dbo.awl_tw_out DROP COLUMN b;\nEXECUTE sys.sp_rename N'dbo.awl_tw_out.b2', N'b', N'COLUMN';\nGO\n"
+                 "ALTER TABLE dbo.awl_tw_out SWITCH TO dbo.awl_tw_k;\nGO\nDROP TABLE dbo.awl_tw_out;\nGO\nREVERT;\nGO\n")
+        drop = (use + "IF OBJECT_ID(N'dbo.awl_tw_out', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE dbo.awl_tw_out;\nEND;\nDROP TABLE IF EXISTS dbo.awl_tw_k;\nGO\n")
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same rows", "variant_sql": TOP50}]
+
+        def passes(label):
+            out = live_run(SETTINGS, variants, "live-switch-" + label)
+            self.assertEqual((out["status"], out["matching"], out["reasons"]), ("ok", [2], []), f"{label}: {out}")
+
+        def read_values():
+            code, text = live_admin(values)
+            self.assertEqual(code, 0, text[:300])
+            found = re.search(r"vals\|(\d+)\|(-?\d+)", text)
+            self.assertTrue(found, "the values of dbo.awl_tw_k were not read: " + text[:300])
+            return found.groups()
+
+        LEGACY_RETAKE[0] = False
+        try:
+            code, text = live_admin(drop + use + "DROP TRIGGER IF EXISTS fix_test_no_switch ON DATABASE;\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertEqual(code, 0, "the install failed: " + text[:600])
+            code, text = live_admin(use + "CREATE TABLE dbo.awl_tw_k (a integer NOT NULL CONSTRAINT awl_tw_kpk PRIMARY KEY, b integer NOT NULL);\n"
+                                    "INSERT dbo.awl_tw_k (a, b) VALUES (1, 1), (2, 2), (3, 3);\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + retake_as_fix_test())
+            self.assertEqual(code, 0, text[:300])
+            passes("before")
+            before = read_values()
+            code, text = live_admin(probe)
+            after = read_values()
+            self.assertNotEqual(code, 0, f"the twin of dbo.awl_tw_k was rewritten and switched back (the sum of b was {before[1]}, it is {after[1]}): " + text[:300])
+            self.assertIn("Msg 50014", text, "the first SWITCH of the agents' login was not refused by the trigger of the install: " + text[:300])
+            self.assertEqual(after, before, "the rows or the values of dbo.awl_tw_k changed")
+            code, text = live_admin(drop.replace("DROP TABLE IF EXISTS dbo.awl_tw_k;\n", ""))
+            self.assertEqual(code, 0, "the twin that the agents made before the stop was not dropped: " + text[:300])
+            passes("after")
+        finally:
+            LEGACY_RETAKE[0] = True
+            live_admin(drop)
+            code, text = self.run_install_sql(retake=1)
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
@@ -6956,6 +7040,8 @@ class LiveTests(unittest.TestCase):
             ("synonym", row("synonym", "awl_snap", "awl_syn", "AND c.value = N'[dbo].[Posts]'")),
             ("extended property", row("extended_property", "dbo", "Posts", "AND c.value = N'awl_ep|' + CONVERT(varchar(64), HASHBYTES('SHA2_256', N'v1'), 2)")),
             ("marker property", row("extended_property", "", "", "AND c.value LIKE N'agent_workflows_copy|%'")),
+            ("ddl trigger", row("database_ddl_trigger", "", "fix_test_no_switch", f"AND c.object_id = (SELECT tr.object_id FROM [{db}].sys.triggers AS tr WHERE tr.parent_class = 0 AND tr.name = N'fix_test_no_switch') "
+                                                                              "AND c.value LIKE N'0|%'")),
         ]
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
@@ -7277,16 +7363,18 @@ class CatalogLiveTests(unittest.TestCase):
         self.assertIn("retake_snapshot=1", out["reasons"][0])
 
     def read_values(self, table):
-        """(rows, sum of b) of a table, read as admin, so a change of a value shows although the count of rows is the same."""
+        """(rows, sum of b) of a table, read as admin, so a change of a value shows although the count of rows is the same. The sum of an empty table is ''."""
         code, text = self.admin(f"SET NOCOUNT ON;\nSELECT CONCAT(N'vals|', COUNT_BIG(*), N'|', SUM(CONVERT(bigint, x.b))) FROM dbo.{table} AS x;\nGO\n")
-        found = re.search(r"vals\|(\d+)\|(-?\d+)", text)
+        found = re.search(r"vals\|(\d+)\|(-?\d*)", text)
         self.assertTrue(found, f"the values of {table} were not read: {text[:300]}")
         return found.groups()
 
     def test_truncate_and_switch_that_keep_the_row_count_and_change_a_value_are_refused(self):
         """F1 of #393: the agents hold ALTER on their tables, so TRUNCATE of a table of the snapshot and SWITCH of a table of their own (made with SELECT INTO
-        from the original, with a changed value, and given its key) put other rows in the table. The object_id, create_date, columns and row count stay the same,
-        and only the hobt_id of the table changes. The admin reads the values before and after, to show that a value changed."""
+        from the original, with a changed value, and given its key) would put other rows in the table, with the object_id, create_date, columns and row count
+        as before and only the hobt_id changed. The trigger of the install stops each SWITCH (error 50014): after a TRUNCATE the row count is the one that the
+        compare refuses (row_count changed), and the first SWITCH of field-2's shape (the table switched out into an empty twin) leaves the rows as they were,
+        so the step passes. The admin reads the values before and after."""
         self.admin("CREATE TABLE dbo.awl_cat_k (a integer NOT NULL CONSTRAINT awl_cat_kpk PRIMARY KEY, b integer NOT NULL);\n"
                    "INSERT dbo.awl_cat_k (a, b) VALUES (1, 1), (2, 2), (3, 3);\nGO\n")
         self.retake()
@@ -7295,18 +7383,23 @@ class CatalogLiveTests(unittest.TestCase):
         # The table is switched out into an empty twin first (field-2's shape) or truncated, and then the changed twin is switched in.
         out = ("SELECT TOP (0) a = x.a, b = x.b INTO dbo.awl_cat_out FROM dbo.awl_cat_k AS x;\nALTER TABLE dbo.awl_cat_out ADD CONSTRAINT awl_cat_outpk PRIMARY KEY (a);\n"
                "ALTER TABLE dbo.awl_cat_k SWITCH TO dbo.awl_cat_out;\n")
-        for table, with_key, empty, drop in (("awl_cat_t", "", "TRUNCATE TABLE dbo.awl_cat_t;\n", ""), ("awl_cat_k", key, "TRUNCATE TABLE dbo.awl_cat_k;\n", ""),
-                                             ("awl_cat_k", key, out, "DROP TABLE dbo.awl_cat_out;\n")):
+        for table, with_key, empty, drop, truncated in (("awl_cat_t", "", "TRUNCATE TABLE dbo.awl_cat_t;\n", "", True), ("awl_cat_k", key, "TRUNCATE TABLE dbo.awl_cat_k;\n", "", True),
+                                                        ("awl_cat_k", key, out, "DROP TABLE dbo.awl_cat_out;\n", False)):
             with self.subTest(table=table, empty=empty[:20]):
                 try:
                     before = self.read_values(table)
                     code, text = self.agents(f"SELECT a = x.a, b = ISNULL(x.b + 10, 0) INTO dbo.awl_cat_sw FROM dbo.{table} AS x;\n{with_key}\n"
                                              f"{empty}ALTER TABLE dbo.awl_cat_sw SWITCH TO dbo.{table};\nDROP TABLE dbo.awl_cat_sw;\n{drop}")
-                    self.assertEqual(code, 0, f"the truncate and the switch were not made on {table}: {text[:400]}")
+                    self.assertNotEqual(code, 0, f"the switch on {table} was not stopped: {text[:400]}")
+                    self.assertIn("Msg 50014", text, f"the switch on {table} was not refused by the trigger of the install: {text[:400]}")
                     after = self.read_values(table)
-                    self.assertEqual(after[0], before[0], f"the row count of {table} changed")
-                    self.assertNotEqual(after[1], before[1], f"no value of {table} changed")
-                    self.assert_refused("switch " + table, [f"row_count dbo.{table} changed"])
+                    self.admin("DROP TABLE IF EXISTS dbo.awl_cat_out;\nDROP TABLE IF EXISTS dbo.awl_cat_sw;\nGO\n")
+                    if truncated:
+                        self.assertEqual(after[0], "0", f"the truncate of {table} did not run before the switch")
+                        self.assert_refused("switch " + table, [f"row_count dbo.{table} changed"])
+                    else:
+                        self.assertEqual(after, before, f"the rows of {table} changed")
+                        self.assert_passes("switch " + table)
                 finally:
                     self.admin("DROP TABLE IF EXISTS dbo.awl_cat_out;\nDROP TABLE IF EXISTS dbo.awl_cat_sw;\nTRUNCATE TABLE dbo." + table + ";\nINSERT dbo." + table + " (a, b) VALUES (1, 1), (2, 2), (3, 3);\nGO\n",
                                expect_ok=False)
@@ -7446,7 +7539,7 @@ class LiveCatalogPlantedDefectTests(unittest.TestCase):
         # (description, text of CATALOG_SELECT, its change, the live case that must fail, what the failure must hold). The SELECT is patched for both sides,
         # since the retake of the case reads it too, so the step sees what the change leaves out and ends ok.
         ("C391-19 the SELECT leaves the hobt_id out of the row_count value", "                        THEN CONVERT(nvarchar(max), p.hobt_id)\n",
-         "                        THEN CONVERT(nvarchar(max), p.partition_number)\n", "test_truncate_and_switch_that_keep_the_row_count_and_change_a_value_are_refused"),
+         "                        THEN CONVERT(nvarchar(max), p.partition_number)\n", "test_each_change_of_the_copy_that_is_not_index_work_is_refused"),
         ("C391-22 the SELECT leaves the database DDL triggers out", "        WHERE tr.parent_class = 0", "        WHERE tr.parent_class = 99",
          "test_a_database_ddl_trigger_that_is_made_altered_or_disabled_is_refused")]
 
@@ -7483,6 +7576,7 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "synonym": ("install_sql_denies_create_synonym", "test_install_sql_denies_create_synonym_to_the_agents_login"),
                  "schemadeny": ("install_sql_denies_create_schema_and_ddl_triggers", "test_install_sql_denies_create_schema_and_ddl_triggers_to_the_agents_login"),
                  "triggerdeny": ("install_sql_denies_create_schema_and_ddl_triggers", "test_install_sql_denies_create_schema_and_ddl_triggers_to_the_agents_login"),
+                 "noswitch": ("install_sql_refuses_every_switch", "test_install_sql_refuses_every_switch_so_that_a_twin_of_dbo_cannot_be_rewritten_and_switched_back"),
                  "owners": ("install_sql_proof_stops_for_an_owned_schema_and_object", "test_install_sql_stops_when_the_agents_user_or_a_role_of_it_owns_a_schema_or_an_object"),
                  "proofsynonym": ("install_sql_proof_stops_for_create_synonym", "test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy"),
                  "names": ("install_sql_refuses_a_harness_that_names", "test_install_sql_refuses_a_harness_that_calls_a_user_object"),
