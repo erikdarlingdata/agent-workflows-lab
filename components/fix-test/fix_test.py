@@ -1472,6 +1472,12 @@ BUILT_IN_ROWSETS = ("string_split", "openjson", "generate_series")
 # where a FROM list ends, at the depth of its FROM
 # a word that starts dynamic SQL or a call of a procedure, whose objects a text parse cannot read (a string, a variable, a procedure of any name)
 DYNAMIC_WORDS = ("exec", "execute", "sp_executesql")
+# a word that starts a statement, at depth 0: the first one after a WITH list is the statement of the common table expressions, and a second one
+# in the same statement (no ; between) ends their scope, because the end of the statement cannot be told for certain there. SET is not here: UPDATE has one.
+STATEMENT_WORDS = ("select", "insert", "update", "delete", "merge", "declare", "exec", "execute", "drop", "create", "alter", "truncate", "if",
+                   "while", "begin", "waitfor", "print", "throw")
+# a first word whose statement holds these words again (INSERT ... SELECT, MERGE ... WHEN ... THEN UPDATE)
+INNER_STATEMENT_WORDS = {"insert": ("select",), "merge": ("insert", "update", "delete")}
 FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "window", "select")
 
 
@@ -1531,13 +1537,14 @@ def object_key(parts):
 
 
 def objects_read(sql):
-    """(reads, ctes, dynamic): reads is [(written, key, unclear, one_part, call)] for every name that the text reads and that is not a session temp table (a name
-    whose last part starts with one #, which names_harness_temp_table and names_odd_temp_table own) or a table variable; ctes holds the names of the
-    text's own common table expressions; dynamic is True when the text holds EXEC, EXECUTE or sp_executesql. written is the name as the text has it. None when the text cannot be cut."""
+    """(reads, dynamic): reads is [(written, key, unclear, one_part, call, own)] for every name that the text reads and that is not a session temp table (a name
+    whose last part starts with one #, which names_harness_temp_table and names_odd_temp_table own) or a table variable; own is True for a one-part name of a common table
+    expression of the statement it is in (from its WITH to the end of the statement); dynamic is True when the text holds EXEC, EXECUTE or sp_executesql. written is the name as the text has it. None when the text cannot be cut."""
     tokens = sql_tokens(sql)
     if tokens is None:
         return None
     reads, ctes, stack, expect, at, dynamic = [], set(), [{"from": False, "opener": ""}], False, 0, False
+    listing, naming, started = False, False, ""
     while at < len(tokens):
         kind, text = tokens[at][:2]
         low = text.lower() if kind == "word" else ""
@@ -1551,7 +1558,8 @@ def objects_read(sql):
                     key = object_key(parts)
                     written = " ".join(sql[tokens[at][3]:tokens[end - 1][4]].split())
                     call = end < len(tokens) and tokens[end][:2] == ("other", "(")
-                    reads.append((written, key, unclear or key is None, len(parts) == 1, call))
+                    own = len(parts) == 1 and key is not None and key[0] == "dbo" and key[1] in ctes
+                    reads.append((written, key, unclear or key is None, len(parts) == 1, call, own))
                 stack[-1]["from"], expect, at = True, False, end
                 continue
             if (kind, text) == ("other", "("):
@@ -1561,19 +1569,33 @@ def objects_read(sql):
             expect = False
         if low in DYNAMIC_WORDS:
             dynamic = True
-        if kind in NAME_KINDS and before[1].lower() in ("with", ",") and before[0] in ("word", "other") and at + 1 < len(tokens):
-            after = at + 1
-            if tokens[after][:2] == ("other", "("):
-                depth = 0
-                while after < len(tokens):
-                    depth += (tokens[after][:2] == ("other", "(")) - (tokens[after][:2] == ("other", ")"))
-                    after += 1
-                    if depth == 0:
-                        break
-            if after + 1 < len(tokens) and tokens[after][0] == "word" and tokens[after][1].lower() == "as" and tokens[after + 1][:2] == ("other", "("):
-                name = unquote_part(kind, text)
-                if name.isascii():
-                    ctes.add(name.lower())
+        top = len(stack) == 1
+        if top and kind == "word":
+            if low == "with" and not started and at + 1 < len(tokens) and tokens[at + 1][0] in NAME_KINDS:
+                listing, naming = True, True
+            elif low in STATEMENT_WORDS:
+                if before[0] == "word" and before[1].lower() in ("union", "all", "except", "intersect"):
+                    pass
+                elif listing:
+                    listing, naming, started = False, False, low
+                elif not started:
+                    started = low
+                elif low not in INNER_STATEMENT_WORDS.get(started, ()):
+                    end_cte_scope(ctes)
+            elif low == "go":
+                end_cte_scope(ctes)
+                listing, naming, started = False, False, ""
+        elif top and (kind, text) == ("other", ";"):
+            end_cte_scope(ctes)
+            listing, naming, started = False, False, ""
+        if top and kind in NAME_KINDS and cte_name_registered(listing, naming) and at + 1 < len(tokens) \
+                and (tokens[at + 1][:2] == ("other", "(") or (tokens[at + 1][0] == "word" and tokens[at + 1][1].lower() == "as")):
+            name = unquote_part(kind, text)
+            if name.isascii():
+                ctes.add(name.lower())
+            naming = False
+        elif top and (kind, text) == ("other", ",") and listing:
+            naming = True
         if kind == "word" and low == "from":
             if before[1].lower() != "distinct" and stack[-1]["opener"] != "trim":
                 stack[-1]["from"], expect = True, True
@@ -1591,14 +1613,24 @@ def objects_read(sql):
         elif kind == "word" and (low in FROM_LIST_ENDS or (low == "for" and (at + 1 >= len(tokens) or tokens[at + 1][1].lower() != "system_time"))):
             stack[-1]["from"] = False
         at += 1
-    return reads, ctes, dynamic
+    return reads, dynamic
 
 
-def own_or_built_in(key, one_part, call, ctes):
-    """True for a one-part name of the text's own common table expression and for a built-in rowset function (a one-part name with a call)."""
+def end_cte_scope(ctes):
+    """The common table expressions of a statement are in scope until its end (a ; or a second statement) and in no other statement."""
+    ctes.clear()
+
+
+def cte_name_registered(listing, naming):
+    """True for a name in the WITH list that opens a statement, where a name is expected: not a table hint, not an OPENJSON WITH and not a WINDOW list."""
+    return listing and naming
+
+
+def own_or_built_in(key, one_part, call, own):
+    """True for a one-part name of a common table expression that is in scope there and for a built-in rowset function (a one-part name with a call)."""
     if key is None or not one_part or key[0] != "dbo":
         return False
-    return key[1] in ctes or (call and key[1] in BUILT_IN_ROWSETS)
+    return own or (call and key[1] in BUILT_IN_ROWSETS)
 
 
 def unnamed_object_reads(sql, original):
@@ -1610,15 +1642,15 @@ def unnamed_object_reads(sql, original):
         return [("", "unreadable")]
     named = set()
     if theirs is not None:
-        named = {key for _, key, _, one_part, call in theirs[0] if key is not None and not own_or_built_in(key, one_part, call, theirs[1])}
+        named = {key for _, key, _, one_part, call, own in theirs[0] if key is not None and not own_or_built_in(key, one_part, call, own)}
     found, seen = [], set()
-    for written, key, unclear, one_part, call in mine[0]:
-        if own_or_built_in(key, one_part, call, mine[1]) or written in seen:
+    for written, key, unclear, one_part, call, own in mine[0]:
+        if own_or_built_in(key, one_part, call, own) or written in seen:
             continue
         if unclear or key not in named:
             seen.add(written)
             found.append((written, "unclear" if unclear else "unnamed"))
-    if mine[2]:
+    if mine[1]:
         found.append(("", "dynamic"))
     return found
 

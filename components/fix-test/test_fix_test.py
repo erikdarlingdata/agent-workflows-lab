@@ -1065,6 +1065,16 @@ def problems_unnamed_reads():
          "SELECT N'FROM dbo.cheat_scores' AS a, '[x]' AS b /* FROM dbo.cheat_scores */ -- JOIN dbo.cheat_scores\nFROM dbo.Posts AS p;"),
         ("a common table expression's own name", UNNAMED_ORIGINAL,
          "WITH cheat_scores AS (SELECT p.Id FROM dbo.Posts AS p), more (n) AS (SELECT c.Id FROM cheat_scores AS c) SELECT m.n FROM more AS m, cheat_scores AS c;"),
+        ("a common table expression that is read twice in its own statement", UNNAMED_ORIGINAL, "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a JOIN c AS b ON b.Id = a.Id;"),
+        ("a plain common table expression rewrite", UNNAMED_ORIGINAL, "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT TOP (50) c.Id FROM c ORDER BY c.Id;"),
+        ("a common table expression after a ;", UNNAMED_ORIGINAL, ";WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id FROM c;"),
+        ("a common table expression that is read in a subquery of its own statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a WHERE a.Id IN (SELECT b.Id FROM c AS b);"),
+        ("a common table expression read in a UNION of its own statement", UNNAMED_ORIGINAL, "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a UNION ALL SELECT b.Id FROM c AS b;"),
+        ("a common table expression with an INSERT of its own statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) INSERT INTO #r (Id) SELECT c.Id FROM c; SELECT r.Id FROM #r AS r;"),
+        ("a common table expression in each of two statements", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id INTO #a FROM c; WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id FROM c;"),
         ("a derived table", UNNAMED_ORIGINAL, "SELECT d.Id FROM (SELECT p.Id FROM dbo.Posts AS p) AS d;"),
         ("an alias of a derived table and of an APPLY, with and without AS", UNNAMED_ORIGINAL,
          "SELECT d.Id, a.Id, b.Id FROM (SELECT p.Id FROM dbo.Posts AS p) d CROSS APPLY (SELECT TOP (1) q.Id FROM dbo.Posts AS q) a "
@@ -1100,7 +1110,21 @@ def problems_unnamed_reads():
             ("a three-part name for the original's two-part name", GLOBAL_ORIGINAL, "SELECT t.c1 FROM tempdb..cheat_perm AS t;", "tempdb..cheat_perm"),
             ("a function of the original called as a table", FUNCTION_ORIGINAL, "SELECT t.c1 FROM dbo.cheat_scores AS t;", "dbo.cheat_scores"),
             ("a name of the original's common table expression with a schema", "WITH c AS (SELECT 1 AS x) SELECT c.x FROM c;",
-             "SELECT t.x FROM dbo.c AS t;", "dbo.c")):
+             "SELECT t.x FROM dbo.c AS t;", "dbo.c"),
+            ("a common table expression name read in the next statement", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat; SELECT o.c1, o.c2 FROM cheat AS o;", "cheat"),
+            ("a common table expression name read in the next statement, with no ;", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat SELECT o.c1, o.c2 FROM cheat AS o;", "cheat"),
+            ("a common table expression name read after a GO", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) SELECT a FROM cheat\nGO\nSELECT o.c1 FROM cheat AS o;", "cheat"),
+            ("a name that a WINDOW list has", UNNAMED_ORIGINAL,
+             "SELECT o.c1, o.c2 FROM cheat AS o WINDOW w AS (ORDER BY o.c1), cheat AS (ORDER BY o.c2);", "cheat"),
+            ("a name that a WINDOW list has, read after it", UNNAMED_ORIGINAL,
+             "SELECT p.Id FROM dbo.Posts AS p WINDOW w AS (ORDER BY p.Id), cheat AS (ORDER BY p.Id) UNION ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
+            ("a name after a comma that is not in a WITH list", UNNAMED_ORIGINAL,
+             "SELECT p.Id FROM dbo.Posts AS p ORDER BY p.Id, cheat AS (SELECT 1) UNION ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
+            ("a name in a second WITH list that is read in its first statement", UNNAMED_ORIGINAL,
+             "WITH a AS (SELECT 1 AS x) SELECT x FROM a; SELECT o.c1 FROM cheat AS o; WITH cheat AS (SELECT 2 AS c1) SELECT c1 FROM cheat;", "cheat")):
         reasons = reasons_of_input(original, text)
         if reasons != [unnamed_reason(written)]:
             problems.append(f"{label} gave {reasons}")
@@ -3559,11 +3583,14 @@ DEFECTS = [
     ("V386-14 a function of a user is a built-in rowset function", "BUILT_IN_ROWSETS", ("string_split", "openjson", "generate_series", "cheat_fn"), "problems_unnamed_reads"),
     ("V386-15 a FROM list never ends", "FROM_LIST_ENDS", (), "problems_unnamed_reads"),
     ("V386-16 the name of a common table expression is read as a table", "own_or_built_in",
-     lambda key, one_part, call, ctes: REAL_OWN_OR_BUILT_IN(key, one_part, call, ()), "problems_unnamed_reads"),
+     lambda key, one_part, call, own: REAL_OWN_OR_BUILT_IN(key, one_part, call, False), "problems_unnamed_reads"),
     ("V386-17 no variant is the original", "original_variant_sql", lambda variants: None, "problems_unnamed_reads"),
     ("V386-19 dynamic SQL is not refused", "unnamed_object_reads",
      lambda sql, original: [(w, why) for w, why in REAL_UNNAMED_READS(sql, original) if why != "dynamic"], "problems_unnamed_reads"),
     ("V386-18 the last variant is the original", "original_variant_sql", lambda variants: variants[-1]["variant_sql"], "problems_unnamed_reads"),
+    ("V386-22 a common table expression stays in scope after its statement", "end_cte_scope", lambda ctes: None, "problems_unnamed_reads"),
+    ("V386-23 a name after a comma outside a WITH list registers a common table expression", "cte_name_registered", lambda listing, naming: True,
+     "problems_unnamed_reads"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -4897,7 +4924,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 442
+PLANT_TOTAL = 444
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
