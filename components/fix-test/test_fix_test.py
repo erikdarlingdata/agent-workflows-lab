@@ -1790,7 +1790,7 @@ def problems_input():
     edit("long name", doc_edit(["action", "payload", "variants", 1, "variant_name"], "x" * 101),
          ["action.payload.variants[2] needs a variant_name of 1 to 100 characters"])
     edit("blank sql", doc_edit(["action", "payload", "variants", 1, "variant_sql"], "  "), ["action.payload.variants[2] needs variant_sql"])
-    edit("lone surrogate", doc_edit(["action", "payload", "variants", 1, "variant_sql"], "SELECT '\ud800'"),
+    edit("lone surrogate", doc_edit(["action", "payload", "variants", 1, "variant_sql"], "SELECT '\ud800' FROM dbo.Posts AS p"),
          ["action.payload.variants[2] variant_sql is not text that SQL Server can hold"])
     edit("wrong kind", doc_edit(["action", "kind"], "run_sql_on_copy"), ["action.kind must be compare_query_variants"])
     edit("result_columns blank", doc_edit(["action", "payload", "result_columns"], " "),

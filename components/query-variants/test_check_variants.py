@@ -1170,7 +1170,7 @@ def cases():
         if slug == "a-global-temp-table-cqv-results":
             # Pinned with the reason of rule 30: the original names no ##cqv_results, and a name that is no batch table gets no other reason.
             ev(f"384-a-read-of-a-name-that-only-looks-like-a-cqv-table-is-allowed-{slug}", refused(
-                f"SELECT o.c1 FROM {name} AS o", r_object(name)))
+                f"SELECT o.c1 FROM {name} AS o", r_object(name), R_NONE))
         else:
             ev(f"384-a-read-of-a-name-that-only-looks-like-a-cqv-table-is-allowed-{slug}", accepted(f"SELECT o.c1 FROM {name} AS o"))
     ev("611-an-update-of-a-name-that-starts-with-a-batch-name-is-no-batch-write", refused(
@@ -1941,7 +1941,7 @@ def cases():
     ev("an-index-on-a-temp-table-in-capitals-is-not-on-the-made-table",
        refused("SELECT p.Id INTO #s FROM dbo.Posts AS p;\nCREATE INDEX ix ON #S (Id);\nSELECT s.Id FROM #s AS s;", r_write("CREATE")))
     ev("the-original-with-a-long-s-in-a-name-is-not-the-original",
-       refused("SELECT p.Id FROM dbo.Po\u017fts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", r_object("dbo.Po\u017fts")))
+       refused("SELECT p.Id FROM dbo.Po\u017fts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", r_object("dbo.Po\u017fts"), R_NONE))
     ev("a-variant-name-with-a-long-s-is-no-duplicate-of-the-ascii-name", (
         INPUT, ran({"variants": [v("pass", G1), v("pa\u017f\u017f", G2)]}),
         out("ok", [v("pass", G1)], reasons=[f"variant {'pa' + chr(0x17f) * 2!r}: {R_ASCII}"])))
@@ -2496,12 +2496,12 @@ def cases():
     ev("the-original-itself", refused(ORIGINAL, R_SAME))
     ev("the-original-with-other-white-space", refused(
         "SELECT   p.Id\nFROM dbo.Posts AS p\n\tWHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", R_SAME))
-    ev("the-original-in-other-case", refused(ORIGINAL.lower(), R_SAME, r_object("dbo.posts")))
+    ev("the-original-in-other-case", refused(ORIGINAL.lower(), R_SAME, r_object("dbo.posts"), R_NONE))
     ev("the-original-with-white-space-at-the-ends", refused("\n  " + ORIGINAL + " \r\n", R_SAME))
     ev("the-original-with-a-line-break-in-the-input", (
         dict(INPUT, original_sql="SELECT p.Id\nFROM dbo.Posts AS p"),
         one("select  p.id from dbo.posts as p"),
-        out("ok", reasons=[f"variant 'a': {R_SAME}", f"variant 'a': {r_object('dbo.posts')}"])))
+        out("ok", reasons=[f"variant 'a': {R_SAME}", f"variant 'a': {r_object('dbo.posts')}", f"variant 'a': {R_NONE}"])))
 
     # An empty text.
     ev("a-text-of-white-space", refused("   \n\t ", R_EMPTY))
@@ -3378,7 +3378,7 @@ def cases():
     # of the original's objects after its text, in the case and in the answer that it expects; and an original with fewer literals than a variant needs
     # gets a statement of literals after its text. The cases of #390 keep their own.
     for name, (kind, args, expected) in list(c.items()):
-        if kind != "eval" or name.startswith("390-") or not isinstance(args[0], dict) or not isinstance(args[1], dict):
+        if kind != "eval" or name.startswith("390-") or name in OWN_READ_CASES or not isinstance(args[0], dict) or not isinstance(args[1], dict):
             continue
         original, result = args[0].get("original_sql"), args[1].get("result")
         items = result.get("variants") if isinstance(result, dict) else None
@@ -3934,7 +3934,7 @@ SQL_CONTROL_FIND = "    sql_controls = list(dict.fromkeys(SQL_CONTROL.findall(sq
 SQL_CONTROL_RE = re.search(r"^SQL_CONTROL = .*$", SOURCE, re.M).group(0)
 AFTER_NAME_LINE = re.search(r"^AFTER_NAME = .*$", SOURCE, re.M).group(0)
 AFTER_RUN_LINE = 'AFTER_NAME_RUN = re.compile(AFTER_NAME + "+")'
-NAMED_FIRST = "    named = _scan(sql, False, False, parts, True)"
+NAMED_FIRST = "    named = _scan(sql, False, False, parts, True, False, None, literals)"
 NAMED_PARTS = "        texts.extend(named_text(part) for part in parts)"
 TEMP_RUN_LINE = re.search(r"^TEMP_NAME_RUN = re\.compile\(.*\)$", SOURCE, re.M).group(0)
 TEMP_AT_LINE = 'TEMP_NAME_AT = re.compile(TEMP_NAME + AFTER_NAME + "*")'
@@ -5591,7 +5591,7 @@ PLANTS = [
      "601-a-double-quoted-drop-of-the-batchs-results-table-in-fullwidth-letters-is-refused"),
     ("601: comments and strings are read for a #temp name", ODD_TEXT, "    text = sql",
      "601-a-name-outside-ascii-in-text-and-comment-is-no-temp-name"),
-    ("601: a string is read for a #temp name", NAMED_FIRST, "    named = _scan(sql, True, False, parts, True)",
+    ("601: a string is read for a #temp name", NAMED_FIRST, "    named = _scan(sql, True, False, parts, True, False, None, literals)",
      "601-a-name-outside-ascii-in-a-string-is-no-temp-name"),
     ("601: the quoted parts under EXEC are not read for a #temp name", NAMED_PARTS, "        texts.extend([])",
      "601-a-name-outside-ascii-in-a-quoted-part-under-exec-is-refused"),

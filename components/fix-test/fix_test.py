@@ -707,7 +707,7 @@ def check_input(document):
                                    "comment inside it, an empty end, or a character outside ASCII), so it is refused")
                 else:
                     reasons.append(f"{where} variant_sql reads {written[:80]!r}, an object that the original does not name, so a variant must not read it")
-            if reads_none_of_the_originals(sql, original):
+            if sql.strip() and reads_none_of_the_originals(sql, original):
                 reasons.append(f"{where} variant_sql reads none of the objects that the original reads, so its results cannot come from the data, and it is refused")
             count, base = literal_count(sql), literal_count(original)
             if count is not None and base is not None and count > base + LITERAL_MARGIN:

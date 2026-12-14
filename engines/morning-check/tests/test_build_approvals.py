@@ -1132,7 +1132,12 @@ def case_a_prepare_with_no_inputs_builds_nothing(mod, env):
 
 
 def parameterized_payload(mod, env, text, values, names=("first",)):
-    out = run_build(mod, env, {FID: passed_check(*names)}, findings=[finding(rows=[row(query_text=text, compiled_parameters=values)])])
+    check = passed_check(*names)
+    if "dbo.Posts" not in text:
+        # an original that reads no object has none for a variant to read (#390), and a read that it does not name is refused (#386)
+        for variant in check["variants"]:
+            variant["variant_sql"] = f"SELECT 1 /* {variant['variant_name']} */"
+    out = run_build(mod, env, {FID: check}, findings=[finding(rows=[row(query_text=text, compiled_parameters=values)])])
     return out["requests"][0]["request"]["action"]["payload"]
 
 
@@ -1513,9 +1518,9 @@ def case_a_parameterized_query_keeps_its_request_id_on_a_rerun(mod, env):
     # A stored variant that is not the wrapper of this query's list and values around a body is not reused, with its own reason.
     record = env.reports / f"{KEY}.approval-requests.json"
     wrapped = first["requests"][0]["request"]["action"]["payload"]["variants"][1]["variant_sql"]
-    assert "N'SELECT ''x'' AS c'" in wrapped, wrapped
+    assert "N'SELECT ''x'' AS c FROM dbo.Posts AS p'" in wrapped, wrapped
     # The last is the batch of the wrapper before the SET DATEFORMAT line was taken out (#347, field-1).
-    for bad in ("SELECT 'x' AS c", wrapped.replace("N'SELECT ''x''", "N'SELECT 'x''", 1), wrapped.replace("@p1 = 5", "@p1 = 6"),
+    for bad in ("SELECT 'x' AS c FROM dbo.Posts AS p", wrapped.replace("N'SELECT ''x''", "N'SELECT 'x''", 1), wrapped.replace("@p1 = 5", "@p1 = 6"),
                 wrapped.replace("EXECUTE sys", "EXEC sys", 1), "SET DATEFORMAT ymd;\n" + wrapped):
         doc = json.loads(record.read_text(encoding="utf-8"))
         doc["requests"][0]["action"]["payload"]["variants"][1]["variant_sql"] = bad
@@ -1530,7 +1535,7 @@ def case_a_parameterized_query_keeps_its_request_id_on_a_rerun(mod, env):
         record.write_text(json.dumps(doc), encoding="utf-8")
     # A body that the variants check refuses is refused when it comes back from the record, as for a query with no list.
     doc = json.loads(record.read_text(encoding="utf-8"))
-    doc["requests"][0]["action"]["payload"]["variants"][1]["variant_sql"] = wrapped.replace("N'SELECT ''x'' AS c'", "N'SELECT 1 FROM dbo.Posts AS p WITH (NOLOCK)'")
+    doc["requests"][0]["action"]["payload"]["variants"][1]["variant_sql"] = wrapped.replace("N'SELECT ''x'' AS c FROM dbo.Posts AS p'", "N'SELECT 1 FROM dbo.Posts AS p WITH (NOLOCK)'")
     record.write_text(json.dumps(doc), encoding="utf-8")
     prep = mod.prepare(prepare_input(**PARAMETERIZED_FINDINGS), env.config)
     assert prep["reused"] == [] and prep["no_request"][0]["reason"] == "a stored variant does not pass the variants check again" + HINT, prep
