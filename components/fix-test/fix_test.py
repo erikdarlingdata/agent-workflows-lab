@@ -1552,6 +1552,36 @@ def read_object_name(tokens, at):
     return parts, unclear, end
 
 
+# the words that start a statement when one is the first token of the text (a statement of the first token that is no word of this list is a procedure call)
+STATEMENT_START_WORDS = STATEMENT_WORDS + ("with", "use")
+
+
+def starts_dynamic_sql(kind, text):
+    """True for the word EXEC, EXECUTE or sp_executesql, and for a bracketed or double-quoted token whose inside folds to one of them: the first statement
+    of a batch with no EXEC is a call too, and SQL Server reads [sp_executesql] and "sp_executesql" as the procedure."""
+    if kind == "word":
+        return text.lower() in DYNAMIC_WORDS
+    if kind in ("bracket", "quoted"):
+        name = unquote_part(kind, text)
+        return name.isascii() and name.lower() in DYNAMIC_WORDS
+    return False
+
+
+def first_statement_name(tokens):
+    """The index of the first token after any leading ; when it is a name that starts no statement, else None. SQL Server runs the first statement of a batch
+    that starts with a name as a call of the procedure of that name, with no EXEC, so the call reads whatever its text reads. A bracketed or double-quoted
+    token never starts a statement. A word is a statement word only in ASCII, so a letter that upper-cases to an ASCII letter is a name."""
+    at = 0
+    while at < len(tokens) and tokens[at][:2] == ("other", ";"):
+        at += 1
+    if at == len(tokens) or tokens[at][0] not in NAME_KINDS:
+        return None
+    kind, text = tokens[at][:2]
+    if kind == "word" and text.isascii() and (text.lower() in STATEMENT_START_WORDS or text.lower() in DYNAMIC_WORDS):
+        return None
+    return at
+
+
 def object_key(parts):
     """The folded name, or None when a part holds a character outside ASCII, which a collation can fold to another letter. One part is dbo.<part>:
     the user of the step has no DEFAULT_SCHEMA, so dbo."""
@@ -1573,6 +1603,11 @@ def objects_read(sql):
         return None
     reads, ctes, stack, expect, at, dynamic = [], set(), [{"from": False, "opener": ""}], False, 0, False
     listing, naming, started, allow = False, False, "", set()
+    first = first_statement_name(tokens)
+    if first is not None:
+        parts, unclear, end = read_object_name(tokens, first)
+        key = object_key(parts)
+        reads.append((" ".join(sql[tokens[first][3]:tokens[end - 1][4]].split()), key, unclear or key is None, len(parts) == 1, False, False))
     while at < len(tokens):
         kind, text = tokens[at][:2]
         low = text.lower() if kind == "word" else ""
@@ -1595,7 +1630,7 @@ def objects_read(sql):
                 at += 1
                 continue
             expect = False
-        if low in DYNAMIC_WORDS:
+        if starts_dynamic_sql(kind, text):
             dynamic = True
         top = len(stack) == 1
         if top and kind == "word":

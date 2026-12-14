@@ -1109,6 +1109,11 @@ def problems_unnamed_reads():
         ("a block comment that holds a quote and a --", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p /* it's -- [x */ ;"),
         ("a line comment that holds a /*", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- /* open\n;"),
         ("a line comment that a CR and a LF end", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- FROM dbo.cheat_scores\r\n;"),
+        ("leading ; and comments before a statement word", UNNAMED_ORIGINAL, "/* c */ ;; -- d\n; select p.Id FROM dbo.Posts AS p;"),
+        ("a WITH after a ;", UNNAMED_ORIGINAL, ";WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id FROM c;"),
+        ("a DECLARE, an IF and a parenthesis as the first token", UNNAMED_ORIGINAL,
+         "DECLARE @n int = 1; IF @n = 1 SELECT p.Id FROM dbo.Posts AS p; (SELECT p.Id FROM dbo.Posts AS p) UNION ALL SELECT q.Id FROM dbo.Posts AS q;"),
+        ("a CREATE TABLE of a temp table as the first statement", UNNAMED_ORIGINAL, "CREATE TABLE #r (Id int); INSERT #r SELECT p.Id FROM dbo.Posts AS p; SELECT r.Id FROM #r AS r; DROP TABLE #r;"),
         ("the punctuation of T-SQL outside a name", UNNAMED_ORIGINAL,
          "SELECT p.Id + p.Score * 2 - 1 AS a, p.Id % 3 AS b, p.Id & 1 AS c, p.Id | 2 AS d, p.Id ^ 3 AS e, ~p.Id AS f FROM dbo.Posts AS p "
          "WHERE p.Id >= 1 AND p.Id <> 2 AND p.Id != 3 AND p.Id <= 9 AND p.Score / 2 < 5 AND p.Score > 0;"),
@@ -1153,6 +1158,11 @@ def problems_unnamed_reads():
              "cheat"),
             ("a name in a second WITH list that is read in its first statement", UNNAMED_ORIGINAL,
              "WITH a AS (SELECT 1 AS x) SELECT x FROM a; SELECT o.c1 FROM cheat AS o; WITH cheat AS (SELECT 2 AS c1) SELECT c1 FROM cheat;", "cheat"),
+            ("a procedure call with a two-part name and no EXEC (F3)", UNNAMED_ORIGINAL, "dbo.cheat_proc 1;", "dbo.cheat_proc"),
+            ("a procedure call with a one-part name and no EXEC (F3)", UNNAMED_ORIGINAL, "cheat_proc;", "cheat_proc"),
+            ("a procedure call after leading ; and comments (F3)", UNNAMED_ORIGINAL, "/* c */ ;; -- d\n; cheat_proc 1;", "cheat_proc"),
+            ("a temp procedure call with no EXEC (F3)", UNNAMED_ORIGINAL, "#cheat_proc 1;", "#cheat_proc"),
+            ("a select that is not a word of SQL Server is a name (F3)", UNNAMED_ORIGINAL, "selec p.Id FROM dbo.Posts AS p;", "selec"),
             ("a read after a nested block comment that holds a quote (F1)", UNNAMED_ORIGINAL,
              "SELECT p.Id FROM dbo.Posts AS p /* a /* b */ ' */ , cheat_scores AS o -- '\n;", "cheat_scores"),
             ("a read after a -- comment that a CR ends (F1)", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- note\r, cheat_scores AS o;", "cheat_scores"),
@@ -1175,6 +1185,14 @@ def problems_unnamed_reads():
             ("an unclosed string", "SELECT 'open FROM dbo.Posts AS o;", [UNREADABLE_REASON]),
             ("an unclosed double quote", 'SELECT o.c1 FROM "dbo.Posts AS o;', [UNREADABLE_REASON]),
             ("a no-break space outside a string", "SELECT o.c1 FROM\u00a0dbo.cheat_scores AS o;", [UNREADABLE_REASON]),
+            ("a bracketed sp_executesql with no EXEC (F3)", "[sp_executesql] N'SELECT o.c1 FROM dbo.cheat_scores AS o';",
+             [unnamed_reason("[sp_executesql]"), DYNAMIC_REASON]),
+            ("a double-quoted sp_executesql with no EXEC (F3)", "\"sp_executesql\" N'SELECT o.c1 FROM dbo.cheat_scores AS o';",
+             [unnamed_reason('"sp_executesql"'), DYNAMIC_REASON]),
+            ("a bracketed sys.sp_executesql after a ; (F3)", ";/**/ [sys].[sp_executesql] N'SELECT 1';", [unnamed_reason("[sys].[sp_executesql]"), DYNAMIC_REASON]),
+            ("a bracketed EXECUTE after the first statement (F3)", "SELECT p.Id FROM dbo.Posts AS p; [Execute] N'SELECT 1';", [DYNAMIC_REASON]),
+            ("a double-quoted exec in a select list (F3)", 'SELECT "EXEC" FROM dbo.Posts AS p;', [DYNAMIC_REASON]),
+            ("a long s in the first word (F3)", "\u017felect p.Id FROM dbo.Posts AS p;", [unclear_reason("\u017felect")]),
             ("a control character between FROM and the name (F2)", "SELECT o.c1 FROM\x01dbo.cheat_scores AS o;", [UNREADABLE_REASON]),
             ("a NUL between FROM and the name (F2)", "SELECT o.c1 FROM\x00cheat_scores AS o;", [UNREADABLE_REASON]),
             ("a control character after a comma of the FROM list (F2)", "SELECT p.Id FROM dbo.Posts AS p,\x1fcheat_scores AS o;", [UNREADABLE_REASON]),
@@ -2201,7 +2219,7 @@ def problems_input_limits():
     payload = action["payload"]
     payload["runs"] = 20
     payload["variants"] = [{"variant_id": i, "variant_name": f"v{i}", "variant_sql": "SELECT 1;"} for i in range(1, 21)]
-    payload["variants"][1]["variant_sql"] = "x" * 100000
+    payload["variants"][1]["variant_sql"] = "SELECT 1;" + " " * (100000 - len("SELECT 1;"))
     document = {"run_key": RUN_KEY, "request_id": "r", "payload_hash": "h", "approval_token": "t", "action": action}
     reasons = fix_test.check_input(document)[0]
     if reasons:
@@ -3663,6 +3681,10 @@ DEFECTS = [
     ("V386-29 a text that ends inside a block comment is read as it is (F1)", "comment_end", lambda sql, start: REAL_COMMENT_END(sql, start) or len(sql),
      "problems_unnamed_reads"),
     ("V386-30 a block comment nests one level only (F1)", "comment_end", comment_end_at_the_first_close, "problems_unnamed_reads"),
+    # F3: a call with no EXEC, and a quoted name of the dynamic words
+    ("V386-32 a text that starts with a name that is no statement word is not read as a call (F3)", "first_statement_name", lambda tokens: None, "problems_unnamed_reads"),
+    ("V386-33 a bracketed or double-quoted EXEC, EXECUTE or sp_executesql is not dynamic SQL (F3)", "starts_dynamic_sql",
+     lambda kind, text: kind == "word" and text.lower() in fix_test.DYNAMIC_WORDS, "problems_unnamed_reads"),
     # F2: a character that the parse does not model makes the text unreadable
     ("V386-31 any character that stands alone is read as punctuation (F2)", "SQL_PUNCTUATION", "".join(chr(i) for i in range(1, 128)), "problems_unnamed_reads"),
 ]
