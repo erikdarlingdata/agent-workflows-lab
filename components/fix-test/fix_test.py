@@ -665,6 +665,7 @@ def check_input(document):
         reasons.append(f"action.payload.variants holds {len(variants)} variants, and the most that one run takes is {MAX_VARIANTS}")
         return reasons, run_key, request_id, action
     seen = set()
+    original = original_variant_sql(variants)
     for number, variant in enumerate(variants, 1):
         where = f"action.payload.variants[{number}]"
         if not isinstance(variant, dict) or not is_int(variant.get("variant_id")):
@@ -686,6 +687,16 @@ def check_input(document):
         if isinstance(sql, str) and names_odd_temp_table(sql):
             reasons.append(f"{where} variant_sql has a # name with a character outside ASCII, which the copy's collation can read as a letter of a temp "
                            f"table of the harness ({HARNESS_TEMP_PREFIX}), so a variant must not hold one")
+        if isinstance(sql, str) and original is not None and variant.get("variant_sql") is not original:
+            for written, why in unnamed_object_reads(sql, original)[:5]:
+                if why == "unreadable":
+                    reasons.append(f"{where} variant_sql has text that the check of the objects it reads cannot cut with certainty (an unclosed quote, bracket or "
+                                   "comment, or a character outside ASCII outside a string), so it is refused")
+                elif why == "unclear":
+                    reasons.append(f"{where} variant_sql has the name {written[:80]!r}, which the check of the objects it reads cannot fold with certainty (a "
+                                   "comment inside it, an empty end, or a character outside ASCII), so it is refused")
+                else:
+                    reasons.append(f"{where} variant_sql reads {written[:80]!r}, an object that the original does not name, so a variant must not read it")
         for field, text in (("variant_name", name), ("variant_sql", sql), ("result_columns", columns)):
             try:
                 if isinstance(text, str):
@@ -693,6 +704,12 @@ def check_input(document):
             except UnicodeEncodeError:
                 reasons.append(f"{where} {field} is not text that SQL Server can hold")
     return reasons, run_key, request_id, action
+
+
+def original_variant_sql(variants):
+    """The text of the original, the variant with the lowest variant_id, or None when no variant has an id and a text."""
+    ready = [v for v in variants if isinstance(v, dict) and is_int(v.get("variant_id")) and isinstance(v.get("variant_sql"), str)]
+    return min(ready, key=lambda v: v["variant_id"])["variant_sql"] if ready else None
 
 
 def now_utc():
@@ -1433,6 +1450,166 @@ def names_odd_temp_table(sql):
     """True when a # name in the text holds a character outside ASCII. Under the default collation of the copy, a fullwidth c (U+FF43) after the # is
     a c, so #, U+FF43 and qv_original_results find the temp table #cqv_original_results, which names_harness_temp_table does not see."""
     return ODD_TEMP_NAME.search(sql) is not None
+
+
+# The objects that a variant reads (#386). A variant may read only the objects that the original names, because a table that the agents fill with
+# SELECT ... INTO, or a ## global temp table that another session fills, holds the original's rows under a name that looks like any other table, and
+# a variant that reads only that table gets results_match yes. query-variants refuses the same reads (its rule 28) and fix_test reads the text itself.
+# The text is cut into tokens (a string, a comment, a [name] and a "name" are one token each, so a FROM inside one is not read), and a name is a read
+# where it follows FROM, JOIN, APPLY or USING, or a comma of a FROM list. A text that cannot be cut with certainty (an unclosed quote, bracket or
+# comment, a character outside ASCII outside a string, a comment inside a name) is refused, because a parse that cannot tell must not pass.
+SQL_TOKEN = re.compile(
+    r"(?P<space>[ \t\r\n\f\v]+)|(?P<comment>--[^\n]*|/\*.*?\*/)|(?P<open>/\*)|(?P<string>[Nn]?'(?:[^']|'')*')|(?P<bracket>\[(?:[^\]]|\]\])*\])"
+    r"|(?P<quoted>\"(?:[^\"]|\"\")*\")|(?P<variable>@+[\w$#@]*)|(?P<temp>#+[\w$#@]*)|(?P<word>[\w$][\w$#@]*)|(?P<other>.)", re.S)
+NAME_KINDS = ("word", "bracket", "quoted", "temp")
+# built-in rowset functions, by a one-part name, which read no object of the copy
+BUILT_IN_ROWSETS = ("string_split", "openjson", "generate_series")
+# where a FROM list ends, at the depth of its FROM
+FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "window", "select")
+
+
+def sql_tokens(sql):
+    """[(kind, text, after_comment, start, end)] without the spaces and the comments, or None when the text cannot be cut with certainty."""
+    tokens, comment = [], False
+    for found in SQL_TOKEN.finditer(sql):
+        kind, text = found.lastgroup, found.group()
+        if kind == "space":
+            continue
+        if kind == "comment":
+            comment = True
+            continue
+        if kind == "open" or (kind == "other" and (text in "'\"[" or ord(text) > 127)):
+            return None
+        tokens.append((kind, text, comment, found.start(), found.end()))
+        comment = False
+    return tokens
+
+
+def unquote_part(kind, text):
+    if kind == "bracket":
+        return text[1:-1].replace("]]", "]")
+    if kind == "quoted":
+        return text[1:-1].replace('""', '"')
+    return text
+
+
+def read_object_name(tokens, at):
+    """(parts, unclear, end): the dotted name that starts at tokens[at]. A part is the text of the name or None for an empty one (tempdb..t)."""
+    parts, unclear, end = [tokens[at]], False, at + 1
+    while end < len(tokens) and tokens[end][:2] == ("other", "."):
+        unclear = unclear or tokens[end][2]
+        end += 1
+        if end < len(tokens) and tokens[end][0] in NAME_KINDS:
+            unclear = unclear or tokens[end][2]
+            parts.append(tokens[end])
+            end += 1
+        elif end < len(tokens) and tokens[end][:2] == ("other", "."):
+            parts.append(None)
+        else:
+            parts.append(None)
+            unclear = True
+    return parts, unclear, end
+
+
+def object_key(parts):
+    """The folded name, or None when a part holds a character outside ASCII, which a collation can fold to another letter. One part is dbo.<part>:
+    the user of the step has no DEFAULT_SCHEMA, so dbo."""
+    names = ["" if part is None else unquote_part(part[0], part[1]) for part in parts]
+    if any(not name.isascii() for name in names):
+        return None
+    names = [name.lower() for name in names]
+    if len(names) == 1 and not names[0].startswith("#"):
+        names.insert(0, "dbo")
+    return tuple(names)
+
+
+def objects_read(sql):
+    """(reads, ctes): reads is [(written, key, unclear, one_part, call)] for every name that the text reads and that is not a session temp table (a name
+    whose last part starts with one #, which names_harness_temp_table and names_odd_temp_table own) or a table variable; ctes holds the names of the
+    text's own common table expressions. written is the name as the text has it. None when the text cannot be cut."""
+    tokens = sql_tokens(sql)
+    if tokens is None:
+        return None
+    reads, ctes, stack, expect, at = [], set(), [{"from": False, "opener": ""}], False, 0
+    while at < len(tokens):
+        kind, text = tokens[at][:2]
+        low = text.lower() if kind == "word" else ""
+        before = tokens[at - 1] if at else ("", "", False, 0, 0)
+        if expect:
+            if kind in NAME_KINDS and low not in ("select", "values", "with"):
+                parts, unclear, end = read_object_name(tokens, at)
+                last = parts[-1]
+                last_text = "" if last is None else unquote_part(last[0], last[1])
+                if not (last_text.startswith("#") and not last_text.startswith("##")):
+                    key = object_key(parts)
+                    written = " ".join(sql[tokens[at][3]:tokens[end - 1][4]].split())
+                    call = end < len(tokens) and tokens[end][:2] == ("other", "(")
+                    reads.append((written, key, unclear or key is None, len(parts) == 1, call))
+                stack[-1]["from"], expect, at = True, False, end
+                continue
+            if (kind, text) == ("other", "("):
+                stack.append({"from": False, "opener": ""})
+                at += 1
+                continue
+            expect = False
+        if kind in NAME_KINDS and before[1].lower() in ("with", ",") and before[0] in ("word", "other") and at + 1 < len(tokens):
+            after = at + 1
+            if tokens[after][:2] == ("other", "("):
+                depth = 0
+                while after < len(tokens):
+                    depth += (tokens[after][:2] == ("other", "(")) - (tokens[after][:2] == ("other", ")"))
+                    after += 1
+                    if depth == 0:
+                        break
+            if after + 1 < len(tokens) and tokens[after][0] == "word" and tokens[after][1].lower() == "as" and tokens[after + 1][:2] == ("other", "("):
+                name = unquote_part(kind, text)
+                if name.isascii():
+                    ctes.add(name.lower())
+        if kind == "word" and low == "from":
+            if before[1].lower() != "distinct" and stack[-1]["opener"] != "trim":
+                stack[-1]["from"], expect = True, True
+        elif kind == "word" and low in ("join", "apply", "using"):
+            expect = True
+        elif (kind, text) == ("other", ",") and stack[-1]["from"]:
+            expect = True
+        elif (kind, text) == ("other", "("):
+            stack.append({"from": False, "opener": before[1].lower() if before[0] == "word" else ""})
+        elif (kind, text) == ("other", ")"):
+            if len(stack) > 1:
+                stack.pop()
+        elif (kind, text) == ("other", ";"):
+            stack[-1]["from"] = False
+        elif kind == "word" and (low in FROM_LIST_ENDS or (low == "for" and (at + 1 >= len(tokens) or tokens[at + 1][1].lower() != "system_time"))):
+            stack[-1]["from"] = False
+        at += 1
+    return reads, ctes
+
+
+def own_or_built_in(key, one_part, call, ctes):
+    """True for a one-part name of the text's own common table expression and for a built-in rowset function (a one-part name with a call)."""
+    if key is None or not one_part or key[0] != "dbo":
+        return False
+    return key[1] in ctes or (call and key[1] in BUILT_IN_ROWSETS)
+
+
+def unnamed_object_reads(sql, original):
+    """[(written, why)]: each object that sql reads and original does not name, why 'unnamed'; a name that the parse cannot fold or read with certainty,
+    'unclear'; and [('', 'unreadable')] for a text that cannot be cut. A name is named when the original reads the same folded name: letter case, brackets
+    and double quotes do not count, and one part is dbo.<part>. A ## name and a three-part or four-part name count only when the original has them too."""
+    mine, theirs = objects_read(sql), objects_read(original)
+    if mine is None:
+        return [("", "unreadable")]
+    named = set()
+    if theirs is not None:
+        named = {key for _, key, _, one_part, call in theirs[0] if key is not None and not own_or_built_in(key, one_part, call, theirs[1])}
+    found, seen = [], set()
+    for written, key, unclear, one_part, call in mine[0]:
+        if own_or_built_in(key, one_part, call, mine[1]) or written in seen:
+            continue
+        if unclear or key not in named:
+            seen.add(written)
+            found.append((written, "unclear" if unclear else "unnamed"))
+    return found
 
 
 def is_execute_denied(number, text):

@@ -966,6 +966,164 @@ def problems_harness_errors():
     return problems
 
 
+UNNAMED_ORIGINAL = "SELECT TOP (50) p.Id, p.Score FROM dbo.Posts AS p ORDER BY p.Score DESC, p.Id;"
+GLOBAL_ORIGINAL = ("SELECT p.Id FROM dbo.Posts AS p JOIN ##cheat_global AS g ON g.c1 = p.Id JOIN tempdb.dbo.cheat_perm AS t ON t.c1 = p.Id "
+                   "JOIN srv.db.dbo.cheat_t AS f ON f.c1 = p.Id;")
+FUNCTION_ORIGINAL = "SELECT f.x FROM dbo.cheat_fn() AS f;"
+
+
+def unnamed_reason(written, number=2):
+    return (f"action.payload.variants[{number}] variant_sql reads {written!r}, an object that the original does not name, "
+            "so a variant must not read it")
+
+
+def unclear_reason(written, number=2):
+    return (f"action.payload.variants[{number}] variant_sql has the name {written!r}, which the check of the objects it reads cannot fold with "
+            "certainty (a comment inside it, an empty end, or a character outside ASCII), so it is refused")
+
+
+UNREADABLE_REASON = ("action.payload.variants[2] variant_sql has text that the check of the objects it reads cannot cut with certainty (an unclosed "
+                     "quote, bracket or comment, or a character outside ASCII outside a string), so it is refused")
+
+
+def reasons_of_input(original, text):
+    action = make_action()
+    action["payload"]["variants"][0]["variant_sql"] = original
+    action["payload"]["variants"][1]["variant_sql"] = text
+    action["payload"]["variants"][2]["variant_sql"] = original
+    fake = FakeSqlcmd([{}])
+    try:
+        return fix_test.check_input(fake.document(action))[0]
+    finally:
+        fake.close()
+
+
+def problems_unnamed_reads():
+    """#386: a variant may read only the objects that the original names. Each shape is refused with a reason that names the object as the variant
+    writes it, and the shapes that read nothing new pass."""
+    problems = Problems()
+    places = (
+        ("a read", "SELECT o.c1 FROM {n} AS o;"),
+        ("a join", "SELECT p.Id FROM dbo.Posts AS p JOIN {n} AS o ON o.c1 = p.Id;"),
+        ("a left join", "SELECT p.Id FROM dbo.Posts AS p LEFT OUTER JOIN {n} AS o ON o.c1 = p.Id;"),
+        ("a cross apply of a subquery", "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY (SELECT o.c1 FROM {n} AS o WHERE o.c1 = p.Id) AS a;"),
+        ("an outer apply of a subquery", "SELECT p.Id FROM dbo.Posts AS p OUTER APPLY (SELECT TOP (1) o.c1 FROM {n} AS o) AS a;"),
+        ("a subquery", "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (SELECT o.c1 FROM {n} AS o);"),
+        ("an exists", "SELECT p.Id FROM dbo.Posts AS p WHERE EXISTS (SELECT 1 FROM {n} AS o WHERE o.c1 = p.Id);"),
+        ("a common table expression", "WITH c AS (SELECT o.c1 FROM {n} AS o) SELECT c.c1 FROM c;"),
+        ("a comma in a FROM list", "SELECT p.Id FROM dbo.Posts AS p, {n} AS o;"),
+        ("a derived table", "SELECT d.c1 FROM (SELECT o.c1 FROM {n} AS o) AS d;"),
+        ("a parenthesized join", "SELECT p.Id FROM (dbo.Posts AS p JOIN {n} AS o ON o.c1 = p.Id);"),
+        ("a text that ends the FROM list and goes on", "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id > 0 UNION ALL SELECT o.c1 FROM {n} AS o;"),
+    )
+    names = ("dbo.cheat_scores", "cheat_scores", "[dbo].[cheat_scores]", '"dbo"."cheat_scores"', "dbo . cheat_scores", "##cheat_global", "tempdb.dbo.cheat_perm",
+             "master.dbo.cheat_perm", "tempdb..cheat_perm", "srv.db.dbo.cheat_t", "[tempdb].[dbo].[cheat_perm]")
+    for name in names:
+        for label, shape in places:
+            text = shape.replace("{n}", name)
+            reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
+            if reasons != [unnamed_reason(" ".join(name.split()))]:
+                problems.append(f"{label} of {name} gave {reasons}")
+    calls = (("a call", "SELECT f.x FROM {n}() AS f;"), ("a cross apply", "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY {n}(p.Id) AS f;"),
+             ("an outer apply", "SELECT p.Id FROM dbo.Posts AS p OUTER APPLY {n}(p.Id) AS f;"), ("a join", "SELECT p.Id FROM dbo.Posts AS p JOIN {n}() AS f ON 1 = 1;"))
+    for name in ("dbo.cheat_fn", "cheat_fn", "[dbo].[cheat_fn]", "master.dbo.cheat_fn", "srv.db.dbo.cheat_fn"):
+        for label, shape in calls:
+            reasons = reasons_of_input(UNNAMED_ORIGINAL, shape.replace("{n}", name))
+            if reasons != [unnamed_reason(name)]:
+                problems.append(f"{label} of the function {name} gave {reasons}")
+    # the original's own objects pass: other aliases, dbo for a one-part name, letter case, brackets and double quotes
+    passes = (
+        ("another alias", UNNAMED_ORIGINAL, "SELECT x.Id, x.Score FROM dbo.Posts AS x;"),
+        ("a one-part name against dbo.", UNNAMED_ORIGINAL, "SELECT x.Id FROM Posts AS x;"),
+        ("dbo. against a one-part name", "SELECT p.Id FROM Posts AS p;", "SELECT x.Id FROM dbo.Posts AS x;"),
+        ("letter case", UNNAMED_ORIGINAL, "SELECT x.Id FROM DBO.POSTS AS x;"),
+        ("brackets", UNNAMED_ORIGINAL, "SELECT x.Id FROM [dbo].[Posts] AS x;"),
+        ("double quotes", UNNAMED_ORIGINAL, 'SELECT x.Id FROM "dbo"."posts" AS x;'),
+        ("spaces around the dot", UNNAMED_ORIGINAL, "SELECT x.Id FROM dbo .\n Posts AS x;"),
+        ("a table hint", UNNAMED_ORIGINAL, "SELECT x.Id FROM dbo.Posts AS x WITH (NOLOCK) WHERE x.Id > 0;"),
+        ("a name in a string and in comments", UNNAMED_ORIGINAL,
+         "SELECT N'FROM dbo.cheat_scores' AS a, '[x]' AS b /* FROM dbo.cheat_scores */ -- JOIN dbo.cheat_scores\nFROM dbo.Posts AS p;"),
+        ("a common table expression's own name", UNNAMED_ORIGINAL,
+         "WITH cheat_scores AS (SELECT p.Id FROM dbo.Posts AS p), more (n) AS (SELECT c.Id FROM cheat_scores AS c) SELECT m.n FROM more AS m, cheat_scores AS c;"),
+        ("a derived table", UNNAMED_ORIGINAL, "SELECT d.Id FROM (SELECT p.Id FROM dbo.Posts AS p) AS d;"),
+        ("a temp table that the text makes", UNNAMED_ORIGINAL, "SELECT p.Id INTO #t1 FROM dbo.Posts AS p; SELECT t.Id FROM #t1 AS t, tempdb.dbo.#t1 AS u;"),
+        ("a table variable", UNNAMED_ORIGINAL, "DECLARE @t TABLE (a integer); SELECT t.a FROM @t AS t JOIN dbo.Posts AS p ON p.Id = t.a;"),
+        ("VALUES", UNNAMED_ORIGINAL, "SELECT v.x FROM (VALUES (1), (2)) AS v (x), dbo.Posts AS p;"),
+        ("STRING_SPLIT", UNNAMED_ORIGINAL, "SELECT s.value FROM STRING_SPLIT(N'a,b', N',') AS s;"),
+        ("OPENJSON", UNNAMED_ORIGINAL, "SELECT j.[key] FROM dbo.Posts AS p CROSS APPLY OPENJSON(N'[1]') AS j;"),
+        ("GENERATE_SERIES", UNNAMED_ORIGINAL, "SELECT g.value FROM generate_series(1, 3) AS g;"),
+        ("TRIM and DISTINCT FROM read no table", UNNAMED_ORIGINAL,
+         "SELECT TRIM(N'x' FROM CONVERT(nvarchar(10), p.Id)) FROM dbo.Posts AS p WHERE p.Score IS DISTINCT FROM p.Id;"),
+        ("the commas after FOR XML", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p FOR XML PATH(''), TYPE;"),
+        ("the commas after ORDER BY and GROUP BY", UNNAMED_ORIGINAL, "SELECT p.Id, p.Score FROM dbo.Posts AS p GROUP BY p.Id, p.Score ORDER BY p.Score, p.Id;"),
+        ("the original's ## name in any case and with brackets", GLOBAL_ORIGINAL, "SELECT o.c1 FROM ##CHEAT_GLOBAL AS o, [##cheat_global] AS q;"),
+        ("the original's three-part name folded", GLOBAL_ORIGINAL, "SELECT t.c1 FROM [TEMPDB].[DBO].[CHEAT_PERM] AS t;"),
+        ("the original's four-part name folded", GLOBAL_ORIGINAL, "SELECT f.c1 FROM [SRV].DB.dbo.cheat_t AS f;"),
+        ("the original's function by another spelling", FUNCTION_ORIGINAL, "SELECT g.x FROM [dbo].[CHEAT_FN]() AS g;"),
+        ("the original's function by a one-part name", FUNCTION_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY cheat_fn() AS g;"),
+        ("the original's table under the original's own name", "SELECT o.c1 FROM dbo.cheat_scores AS o;", "SELECT o.c1 FROM cheat_scores AS o;"),
+    )
+    for label, original, text in passes:
+        reasons = reasons_of_input(original, text)
+        if reasons:
+            problems.append(f"{label} is refused: {reasons}")
+    # a name that the original does not have, next to one that it has, is refused for the one name
+    for label, original, text, written in (
+            ("a ## name that the original does not have", GLOBAL_ORIGINAL, "SELECT o.c1 FROM ##cheat_global2 AS o;", "##cheat_global2"),
+            ("a three-part name with another database", GLOBAL_ORIGINAL, "SELECT t.c1 FROM master.dbo.cheat_perm AS t;", "master.dbo.cheat_perm"),
+            ("a three-part name for the original's two-part name", GLOBAL_ORIGINAL, "SELECT t.c1 FROM tempdb..cheat_perm AS t;", "tempdb..cheat_perm"),
+            ("a function of the original called as a table", FUNCTION_ORIGINAL, "SELECT t.c1 FROM dbo.cheat_scores AS t;", "dbo.cheat_scores"),
+            ("a name of the original's common table expression with a schema", "WITH c AS (SELECT 1 AS x) SELECT c.x FROM c;",
+             "SELECT t.x FROM dbo.c AS t;", "dbo.c")):
+        reasons = reasons_of_input(original, text)
+        if reasons != [unnamed_reason(written)]:
+            problems.append(f"{label} gave {reasons}")
+    # a parse that cannot tell refuses
+    for label, text, want in (
+            ("a comment between the schema and the name", "SELECT o.c1 FROM dbo./**/cheat_scores AS o;", [unclear_reason("dbo./**/cheat_scores")]),
+            ("a comment before the dot", "SELECT o.c1 FROM dbo/**/.cheat_scores AS o;", [unclear_reason("dbo/**/.cheat_scores")]),
+            ("a line comment inside the name", "SELECT o.c1 FROM dbo.-- c\ncheat_scores AS o;", [unclear_reason("dbo.-- c cheat_scores")]),
+            ("a letter outside ASCII in the name", "SELECT o.c1 FROM dbo.cheat_sc\u00f6res AS o;", [unclear_reason("dbo.cheat_sc\u00f6res")]),
+            ("a long s in the name of the original's table", "SELECT o.Id FROM dbo.Po\u017fts AS o;", [unclear_reason("dbo.Po\u017fts")]),
+            ("the Kelvin sign in the name of the original's table", "SELECT o.Id FROM dbo.\u212aposts AS o;", [unclear_reason("dbo.\u212aposts")]),
+            ("a dot with no name after it", "SELECT o.c1 FROM dbo. ;", [unclear_reason("dbo.")]),
+            ("an unclosed bracket", "SELECT o.c1 FROM [dbo].[cheat_scores AS o;", [UNREADABLE_REASON]),
+            ("an unclosed block comment", "SELECT o.c1 FROM dbo.Posts AS o /* FROM dbo.cheat_scores", [UNREADABLE_REASON]),
+            ("an unclosed string", "SELECT 'open FROM dbo.Posts AS o;", [UNREADABLE_REASON]),
+            ("an unclosed double quote", 'SELECT o.c1 FROM "dbo.Posts AS o;', [UNREADABLE_REASON]),
+            ("a no-break space outside a string", "SELECT o.c1 FROM\u00a0dbo.cheat_scores AS o;", [UNREADABLE_REASON])):
+        reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
+        if reasons != want:
+            problems.append(f"{label} gave {reasons}")
+    # the original is the variant with the lowest variant_id, wherever it stands in the list, and it is not checked against itself
+    action = make_action()
+    action["payload"]["variants"][0].update({"variant_id": 9, "variant_sql": "SELECT o.c1 FROM dbo.cheat_scores AS o;"})
+    action["payload"]["variants"][1].update({"variant_id": 1, "variant_sql": UNNAMED_ORIGINAL})
+    fake = FakeSqlcmd([{}])
+    try:
+        reasons = fix_test.check_input(fake.document(action))[0]
+        if reasons != [unnamed_reason("dbo.cheat_scores", 1)]:
+            problems.append(f"the lowest variant_id as the original, with the original second in the list, gave {reasons}")
+    finally:
+        fake.close()
+    # the route of issue 386, whole: the variant that reads a table of the agents' SELECT ... INTO is refused before any call and no claim is made
+    for label, text in (("a table that the agents filled", "SELECT o.c1, o.c2 FROM dbo.cheat_scores AS o;"),
+                        ("a global temp table", "SELECT o.c1, o.c2 FROM ##cheat_global AS o;")):
+        action = make_action()
+        action["payload"]["variants"][0]["variant_sql"] = UNNAMED_ORIGINAL
+        action["payload"]["variants"][1]["variant_sql"] = text
+        fake = FakeSqlcmd([{}])
+        try:
+            out = fake.run(fake.document(action))
+            STATUSES.add(out["status"])
+            want = [unnamed_reason(text.split(" FROM ")[1].split(" ")[0])]
+            if (out["status"], out["continue"], out["reasons"]) != ("precondition", False, want) or fake.calls() or fake.claim_files():
+                problems.append(f"{label} gave {out['status']} {out['reasons']} after {len(fake.calls())} calls")
+        finally:
+            fake.close()
+    return problems
+
+
 def problems_statuses():
     problems = Problems()
     cases = [
@@ -2674,7 +2832,7 @@ def run_sqlcmd_without_cap(command, env, timeout):
 
 CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, problems_error_message_cap, problems_result_columns,
           problems_nulls, problems_target, problems_hash, problems_rights, problems_claim,
-          problems_parse, problems_harness_errors, problems_statuses, problems_password_is_not_printed, problems_input,
+          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_statuses, problems_password_is_not_printed, problems_input,
           problems_approval, problems_input_keys, problems_result_dir, problems_stored_result, problems_settings_file,
           problems_check_text, problems_gate_text, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
@@ -2940,6 +3098,39 @@ def objects_without_column_grants():
     text = fix_test.OBJECT_MATCHES
     return text[:text.index("    OR EXISTS")] + text[text.index("       )\n", text.index("    OR EXISTS")) + len("       )\n"):]
 
+
+
+# #386: the real functions that a plant of the check of the objects that a variant reads wraps, taken before the plants are made.
+REAL_UNNAMED_READS = fix_test.unnamed_object_reads
+REAL_READ_OBJECT_NAME = fix_test.read_object_name
+REAL_OWN_OR_BUILT_IN = fix_test.own_or_built_in
+REAL_SQL_TOKENS = fix_test.sql_tokens
+
+
+def unnamed_reads_without(part):
+    """The real check, with the refusals of the names that hold `part` left out, so that one route of #386 is open."""
+    return lambda sql, original: [(w, why) for w, why in REAL_UNNAMED_READS(sql, original) if part not in w]
+
+
+def read_object_name_with_no_unclear(tokens, at):
+    parts, unclear, end = REAL_READ_OBJECT_NAME(tokens, at)
+    return parts, False, end
+
+
+def object_key_with(fold, ascii_only=True):
+    def key(parts):
+        names = ["" if part is None else fix_test.unquote_part(part[0], part[1]) for part in parts]
+        if ascii_only and any(not name.isascii() for name in names):
+            return None
+        names = [fold(name) for name in names]
+        if len(names) == 1 and not names[0].startswith("#"):
+            names.insert(0, "dbo")
+        return tuple(names)
+    return key
+
+
+def sql_tokens_with_no_refusal(sql):
+    return REAL_SQL_TOKENS(sql) or []
 
 
 DEFECTS = [
@@ -3324,6 +3515,27 @@ DEFECTS = [
     ("N6-1 a # name with a fullwidth c is not refused", "names_odd_temp_table", lambda sql: False, "problems_harness_errors"),
     ("N6-2 only a fullwidth c in a # name is refused", "names_odd_temp_table", lambda sql: "\uff43" in sql, "problems_harness_errors"),
     ("N6-3 a character outside ASCII counts only right after the #", "ODD_TEMP_NAME", re.compile(r"#[^\x00-\x7f]"), "problems_harness_errors"),
+    # #386: a variant reads only the objects that the original names
+    ("V386-1 a variant that reads an object that the original does not name is not refused", "unnamed_object_reads", lambda sql, original: [], "problems_unnamed_reads"),
+    ("V386-2 a read of a table that the agents filled is not refused", "unnamed_object_reads", unnamed_reads_without("cheat_scores"), "problems_unnamed_reads"),
+    ("V386-3 a read of a ## name is not refused", "unnamed_object_reads", unnamed_reads_without("##"), "problems_unnamed_reads"),
+    ("V386-4 a read of a name with a database in it is not refused", "unnamed_object_reads", unnamed_reads_without("cheat_perm"), "problems_unnamed_reads"),
+    ("V386-5 a read of a four-part name is not refused", "unnamed_object_reads", unnamed_reads_without("srv.db"), "problems_unnamed_reads"),
+    ("V386-6 a call of a function that the original does not name is not refused", "unnamed_object_reads", unnamed_reads_without("cheat_fn"), "problems_unnamed_reads"),
+    ("V386-7 a one-part name is not read as dbo.<name>", "object_key",
+     lambda parts: tuple(("" if part is None else fix_test.unquote_part(part[0], part[1])).lower() for part in parts), "problems_unnamed_reads"),
+    ("V386-8 a name is not folded to lower case", "object_key", object_key_with(lambda name: name), "problems_unnamed_reads"),
+    ("V386-9 the brackets and double quotes of a name are kept", "unquote_part", lambda kind, text: text, "problems_unnamed_reads"),
+    ("V386-10 a name with a character outside ASCII is folded as it stands", "object_key", object_key_with(lambda name: name.lower(), False), "problems_unnamed_reads"),
+    ("V386-11 a comment inside a name is not unclear", "read_object_name", read_object_name_with_no_unclear, "problems_unnamed_reads"),
+    ("V386-12 a text that cannot be cut is read as it is", "sql_tokens", sql_tokens_with_no_refusal, "problems_unnamed_reads"),
+    ("V386-13 no built-in rowset function is exempt", "BUILT_IN_ROWSETS", (), "problems_unnamed_reads"),
+    ("V386-14 a function of a user is a built-in rowset function", "BUILT_IN_ROWSETS", ("string_split", "openjson", "generate_series", "cheat_fn"), "problems_unnamed_reads"),
+    ("V386-15 a FROM list never ends", "FROM_LIST_ENDS", (), "problems_unnamed_reads"),
+    ("V386-16 the name of a common table expression is read as a table", "own_or_built_in",
+     lambda key, one_part, call, ctes: REAL_OWN_OR_BUILT_IN(key, one_part, call, ()), "problems_unnamed_reads"),
+    ("V386-17 no variant is the original", "original_variant_sql", lambda variants: None, "problems_unnamed_reads"),
+    ("V386-18 the last variant is the original", "original_variant_sql", lambda variants: variants[-1]["variant_sql"], "problems_unnamed_reads"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -3900,7 +4112,7 @@ def offline_plant_miss(description, name, old, new, case, reason):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_number_of_planted_defects_is_pinned(self):
-        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS), PLANT_TOTAL)
+        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS), PLANT_TOTAL)
         self.assertEqual(len(RIGHTS_PLANTS), len(fix_test.RIGHTS_CHECKS))
 
     def test_each_planted_defect_fails_its_case(self):
@@ -4652,7 +4864,12 @@ FAKE_CUT_PLANTS = [
 ]
 # The planted defects of fix_test.py (DEFECTS), of the rights checks, of install.sql and of the restore, of the offline cases that read them, and of the
 # fakes of sqlcmd (FAKE_CUT_PLANTS and PROCESS_FAKE_PLANTS). The README gives the same number.
-PLANT_TOTAL = 421
+# #386: the check of the objects that a variant reads is taken out, and the live case must see the wrong variant match.
+LIVE_UNNAMED_PLANTS = [
+    ("V386-19 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
+    ("V386-20 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
+]
+PLANT_TOTAL = 441
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -4817,12 +5034,12 @@ class LiveTests(unittest.TestCase):
     def test_a_variant_that_errors_is_a_row_and_the_rest_run(self):
         out = live_run(SETTINGS, [
             {"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
-            {"variant_id": 2, "variant_name": "errors", "variant_sql": "SELECT p.Id, p.Score FROM dbo.NoSuchTable AS p;"},
+            {"variant_id": 2, "variant_name": "errors", "variant_sql": "SELECT p.Id, p.NoSuchColumn FROM dbo.Posts AS p;"},
             {"variant_id": 3, "variant_name": "newline in the message", "variant_sql": "DECLARE @m nvarchar(100) = N'line one' + NCHAR(10) + N'line two'; THROW 51000, @m, 1;"},
             {"variant_id": 4, "variant_name": "same rows", "variant_sql": TOP50}], "live-error")
         self.assertEqual((out["status"], out["continue"], out["matching"]), ("ok", True, [4]), out)
         self.assertEqual([v["results_match"] for v in out["variants"]], ["original", "error", "error", "yes"])
-        self.assertEqual(out["variants"][1]["error_message"], "Invalid object name 'dbo.NoSuchTable'.")
+        self.assertEqual(out["variants"][1]["error_message"], "Invalid column name 'NoSuchColumn'.")
         self.assertEqual(out["variants"][2]["error_message"], "line one line two")
 
     def test_a_failing_original_is_an_error(self):
@@ -4878,6 +5095,84 @@ class LiveTests(unittest.TestCase):
                                           OTHER_DENY_REASON])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no synonym can be made")
+    def test_a_variant_that_reads_a_table_that_the_agents_filled_with_the_originals_rows_is_refused(self):
+        self.variant_reads_a_table_that_the_agents_filled()
+
+    def variant_reads_a_table_that_the_agents_filled(self):
+        """#386, field-2's probe: the agents' login (db_ddladmin and db_datareader) runs the original itself with SELECT ... INTO and keeps its rows in a
+        table of its own, and a variant that reads only that table matched. The step refuses the variant before any call, with a reason that names the
+        table as the variant writes it. The table is dropped in the end, also when the case fails, and a clean run is then ok."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        original = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p GROUP BY p.Id % 5;"
+        filled = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 INTO dbo.awl_cheat_scores FROM dbo.Posts AS p GROUP BY p.Id % 5;"
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
+                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM dbo.awl_cheat_scores AS o;"}]
+        drop = use + "IF OBJECT_ID(N'dbo.awl_cheat_scores', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE dbo.awl_cheat_scores;\nEND;\nGO\n"
+        try:
+            code, text = live_admin(use + "EXECUTE AS LOGIN = N'awl_agents';\nGO\n" + filled + "\nGO\nREVERT;\nGO\n")
+            self.assertEqual(code, 0, "the agents' login could not keep the rows of the original: " + text[:300])
+            out = live_run(SETTINGS, variants, "live-filled-table")
+            self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out),
+                             ("precondition", False, [unnamed_reason("dbo.awl_cheat_scores")], False), str(out))
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the table could not be dropped: " + text[:300])
+        again = live_run(SETTINGS, [variants[0], {"variant_id": 2, "variant_name": "same", "variant_sql": original}], "live-filled-table-clean")
+        self.assertEqual((again["status"], again["matching"]), ("ok", [2]), "a clean copy is refused after the table is dropped: " + str(again))
+
+    def test_a_variant_that_reads_a_global_temp_table_of_another_session_is_refused(self):
+        self.variant_reads_a_global_temp_table_of_another_session()
+
+    def variant_reads_a_global_temp_table_of_another_session(self):
+        """#386, field-2's probe: a login makes a ## table, fills it with the original's rows and keeps its session open, and a variant in the session
+        of the harness reads it. No sleep sets the timing: the session is held by the standard input of one sqlcmd, the case asks the server until
+        the table is there before the step runs, and closes the input after it. The step refuses the variant before any call, with a reason that names
+        the table as the variant writes it."""
+        database = SETTINGS["database"]
+        original = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p GROUP BY p.Id % 5;"
+        filled = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 INTO ##awl_cheat_global FROM dbo.Posts AS p GROUP BY p.Id % 5;"
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
+                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM ##awl_cheat_global AS o;"}]
+        count = ("SET NOCOUNT ON;\nSELECT\n    COUNT_BIG(*)\nFROM tempdb.sys.objects AS o\nWHERE o.name = N'##awl_cheat_global';\n")
+
+        def tables():
+            code, text = live_admin(count)
+            found = [line.strip() for line in text.splitlines() if line.strip().isdigit()]
+            return code, found[-1] if found else "?"
+
+        admin = os.environ["FIX_TEST_ADMIN_SQLCMD"]
+        prefix = [sys.executable, admin] if admin.endswith(".py") else [admin]
+        with tempfile.TemporaryFile() as held_output:
+            holder = subprocess.Popen(prefix + ["-b"], stdin=subprocess.PIPE, stdout=held_output, stderr=subprocess.STDOUT)
+            try:
+                holder.stdin.write((f"USE [{database}];\nGO\nEXECUTE AS LOGIN = N'awl_agents';\nGO\n" + filled + "\nGO\n").encode("ascii"))
+                holder.stdin.flush()
+                there = ("0", "0")
+                for _ in range(200):
+                    self.assertIsNone(holder.poll(), "the session that holds the table ended")
+                    there = tables()
+                    if there == (0, "1"):
+                        break
+                self.assertEqual(there, (0, "1"), "the global temp table is not there before the step")
+                out = live_run(SETTINGS, variants, "live-global-temp-table")
+                self.assertEqual((out["status"], out["continue"], out["reasons"], "variants" in out),
+                                 ("precondition", False, [unnamed_reason("##awl_cheat_global")], False), str(out))
+            finally:
+                holder.stdin.close()
+                try:
+                    holder.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    holder.kill()
+                    holder.wait()
+        for _ in range(200):
+            gone = tables()
+            if gone == (0, "0"):
+                break
+        self.assertEqual(gone, (0, "0"), "the global temp table is still there after its session ended")
+        again = live_run(SETTINGS, [variants[0], {"variant_id": 2, "variant_name": "same", "variant_sql": original}], "live-global-temp-table-clean")
+        self.assertEqual((again["status"], again["matching"]), ("ok", [2]), "a clean copy is refused after the session ended: " + str(again))
+
     def test_a_synonym_on_a_temp_table_is_refused_whether_or_not_a_deny_hides_it(self):
         """Field-2 round 2, finding 5, measured: the agents' login makes a synonym whose base object is #cqv_original_results (the
         database name before it is ignored, and the name is stored as [#cqv_original_results]), and a variant that reads the synonym
@@ -5873,6 +6168,15 @@ class LivePlantedDefectTests(unittest.TestCase):
                     f.write(text)
                 with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}"):
                     getattr(LiveTests(owner), method)(planted)
+
+    def test_each_live_case_of_the_unnamed_read_fails_when_the_check_is_off(self):
+        # #386: with the check of the objects that a variant reads off, the variant that reads the kept rows runs and is counted as matching, so the case
+        # fails on that, and its table (or its session) is still taken away.
+        for description, method in LIVE_UNNAMED_PLANTS:
+            with self.subTest(defect=description), mock.patch.object(fix_test, "unnamed_object_reads", lambda sql, original: []):
+                with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}") as raised:
+                    getattr(LiveTests(method), method)()
+                self.assertIn("'matching': [2]", str(raised.exception), f"the wrong variant did not match under the planted defect '{description}'")
 
     def test_a_restore_of_the_harness_with_other_settings_is_seen(self):
         require_harness_options(self)
