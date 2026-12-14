@@ -2520,7 +2520,7 @@ def problems_install_plants_match_the_text():
         if old is None:
             continue
         for part_old, _ in plant_parts(old, new):
-            found = INSTALL_TEXT.count(part_old)
+            found = install_count(INSTALL_TEXT, part_old)
             if found != 1:
                 problems.append(f"the text of the plant '{description}' is in install.sql {found} times, not once")
     return problems
@@ -2584,6 +2584,47 @@ def problems_install_hidden_check_rights():
             problems.append(f"install.sql does not fill {table} before EXECUTE AS USER")
         elif not text.startswith("WITH\n    (TABLOCK)\n", position + len(f"INSERT\n    {table}\n")):
             problems.append(f"the INSERT into {table} has no WITH (TABLOCK)")
+    return problems
+
+
+def problems_install_twin():
+    """#395: the twin. The batches of install.sql that make it come after the snapshot of the copy and before the last batch. The check of the marker
+    (error 50016) is in a batch before the first RESTORE, and the RESTORE is WITH REPLACE only after it. The keys of the permutation are made with
+    CRYPT_GEN_RANDOM into #ctl_keys only, are never passed to sp_executesql or put in a statement with a RECOMPILE hint, and #ctl_keys is dropped in the
+    batch before the last one."""
+    problems = Problems()
+    text = without_comments(INSTALL_TEXT)
+    batches = [batch.strip() for batch in re.split(r"(?im)^GO[ \t\r]*$", text) if batch.strip()]
+    snapshot = [i for i, batch in enumerate(batches) if "@retake integer" in batch]
+    stranger = [i for i, batch in enumerate(batches) if "THROW 50016," in batch]
+    restore = [i for i, batch in enumerate(batches) if re.search(r"(?i)\bRESTORE\s+DATABASE\b", batch)]
+    keys = [i for i, batch in enumerate(batches) if "CRYPT_GEN_RANDOM" in batch and "#ctl_keys" in batch]
+    drop = [i for i, batch in enumerate(batches) if "DROP TABLE #ctl_keys;" in batch]
+    if len(snapshot) != 1 or len(stranger) != 1 or len(restore) != 1 or len(keys) != 1 or len(drop) != 1:
+        problems.append(f"install.sql does not hold one snapshot batch, one refusal 50016, one RESTORE DATABASE, one batch that makes the keys and one DROP TABLE #ctl_keys: {[len(x) for x in (snapshot, stranger, restore, keys, drop)]}")
+        return problems
+    if not snapshot[0] < stranger[0] <= restore[0] < keys[0] < drop[0] < len(batches) - 1:
+        problems.append("the batches of the twin are not, after the snapshot of the copy and before the last batch, the refusal 50016, the RESTORE, the keys and then the drop of #ctl_keys")
+    refusal = batches[stranger[0]]
+    if "fix_test_control_twin" not in refusal or "sys.extended_properties" not in refusal or "THROW 50016," not in refusal:
+        problems.append("the refusal 50016 does not read the extended property fix_test_control_twin of the database before the RESTORE")
+    if not re.search(r"(?i)RESTORE\s+DATABASE[^;]*WITH\s+REPLACE|N'\s*RESTORE\s+DATABASE", batches[restore[0]]) or "WITH REPLACE" not in batches[restore[0]]:
+        problems.append("the RESTORE of the twin is not WITH REPLACE, which only the batch after the refusal 50016 may do")
+    region = "\n".join(batches[stranger[0]:drop[0] + 1])
+    if re.search(r"(?i)\bRECOMPILE\b", region):
+        problems.append("a statement of the twin has a RECOMPILE hint, which would keep the keys out of the plan cache only by the hint (the keys are read at run time)")
+    if re.search(r"@k[123]\b|@key", region):
+        problems.append("a key of the twin is in a variable or a parameter, as @k1, @k2, @k3 or @key, and the keys are only in #ctl_keys")
+    for number, batch in enumerate(batches[stranger[0]:drop[0] + 1]):
+        if "CRYPT_GEN_RANDOM" in batch and re.search(r"(?i)\bsp_executesql\b", batch):
+            problems.append("a batch of the twin has CRYPT_GEN_RANDOM and sp_executesql together, so a key could be passed to the dynamic SQL")
+        for call in re.finditer(r"(?is)sp_executesql\s+@\w+\s*,\s*N'([^']*)'", batch):
+            if re.search(r"(?i)\bk[123]\b|key", call.group(1)):
+                problems.append("a call of sp_executesql in the twin names a key in its parameter list: " + call.group(1)[:60])
+    if "INSERT #ctl_keys" not in batches[keys[0]] and "INSERT\n    #ctl_keys" not in batches[keys[0]]:
+        problems.append("the keys of the twin are not inserted into #ctl_keys")
+    if len(re.findall(r"CRYPT_GEN_RANDOM", region)) != 1:
+        problems.append("the keys of the twin are not made by one CRYPT_GEN_RANDOM that is inserted into #ctl_keys")
     return problems
 
 
@@ -3418,7 +3459,7 @@ CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, pro
           problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
           problems_input_limits, problems_home_in_settings, problems_install_plants_match_the_text, problems_install_hidden_check_rights,
-          problems_install_stops_at_an_error, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
+          problems_install_stops_at_an_error, problems_install_twin, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
           problems_long_check_values, problems_long_check_value_at_the_limit,
           problems_result_dir_characters, problems_key_reader_minimum_size,
           problems_key_reader_one_block, problems_key_reader_number_sizes]
@@ -4437,6 +4478,70 @@ INSTALL_PLANTS = [
 ]
 
 
+def twin_name():
+    """The name of the twin that the live installs make (#395): the copy's name and Twin."""
+    return SETTINGS["database"] + "Twin"
+
+
+def twin_values(sql):
+    """The values that a script prints as R:name=value lines, as the admin (#395). The script reads the twin and the copy by their names."""
+    code, text = live_admin("SET NOCOUNT ON;\nGO\n" + sql + "\nGO\n")
+    assert code == 0, text[:600]
+    return {m.group(1): m.group(2).strip() for m in re.finditer(r"^R:(\w+)=(.*)$", text, re.M)}
+
+
+def twin_print(name, expression):
+    """One PRINT of a value for twin_values."""
+    return f"PRINT CONCAT(N'R:{name}=', {expression});\n"
+
+
+def twin_change_sql():
+    """A script that prints what the install changed in the twin of the two tables that the live case makes in the copy."""
+    c, t = SETTINGS["database"], twin_name()
+    pairs = f"JOIN [{c}].dbo.awl_ctl_parent AS c ON c.Name = t.Name"
+    return (twin_print("identity", f"ISNULL((SELECT x.is_identity FROM [{t}].sys.columns AS x WHERE x.object_id = OBJECT_ID(N'[{t}].dbo.awl_ctl_parent') AND x.name = N'Id'), -1)")
+            + twin_print("rows", f"(SELECT COUNT_BIG(*) FROM [{t}].dbo.awl_ctl_parent)")
+            + twin_print("distinct", f"(SELECT COUNT_BIG(DISTINCT t.Id) FROM [{t}].dbo.awl_ctl_parent AS t)")
+            + twin_print("ids_changed", f"(SELECT COUNT_BIG(*) FROM [{t}].dbo.awl_ctl_parent AS t {pairs} WHERE c.Id <> t.Id)")
+            + twin_print("dates_changed", f"(SELECT COUNT_BIG(*) FROM [{t}].dbo.awl_ctl_parent AS t {pairs} WHERE c.Created <> t.Created)")
+            + twin_print("time_kept", f"(SELECT COUNT_BIG(*) FROM [{t}].dbo.awl_ctl_parent AS t {pairs} WHERE CONVERT(time(3), c.Stamp) = CONVERT(time(3), t.Stamp))")
+            + twin_print("joined", f"(SELECT COUNT_BIG(*) FROM [{t}].dbo.awl_ctl_child AS tc JOIN [{t}].dbo.awl_ctl_parent AS tp ON tp.Id = tc.ParentId "
+                                    f"JOIN [{c}].dbo.awl_ctl_child AS cc ON cc.Tag = tc.Tag JOIN [{c}].dbo.awl_ctl_parent AS cp ON cp.Id = cc.ParentId WHERE cp.Name = tp.Name)")
+            + twin_print("fk", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.foreign_keys AS f WHERE f.name = N'FK_awl_ctl_child' AND f.is_disabled = 0 AND f.is_not_trusted = 0)"))
+
+
+TWIN_TABLES = (
+    "CREATE TABLE dbo.awl_ctl_parent (Id integer IDENTITY(1,1) NOT NULL CONSTRAINT PK_awl_ctl_parent PRIMARY KEY, Name nvarchar(20) NOT NULL CONSTRAINT UQ_awl_ctl_parent UNIQUE, "
+    "Created date NOT NULL, Stamp datetime2(3) NOT NULL);\n"
+    "CREATE TABLE dbo.awl_ctl_child (ChildId integer NOT NULL CONSTRAINT PK_awl_ctl_child PRIMARY KEY, Tag nvarchar(20) NOT NULL, "
+    "ParentId integer NOT NULL CONSTRAINT FK_awl_ctl_child FOREIGN KEY REFERENCES dbo.awl_ctl_parent (Id));\nGO\n"
+    "WITH nums AS (SELECT TOP (40) n = ROW_NUMBER() OVER (ORDER BY o.object_id) FROM sys.all_objects AS o)\n"
+    "INSERT dbo.awl_ctl_parent (Name, Created, Stamp) SELECT CONCAT(N'p', nums.n), DATEADD(DAY, nums.n * 37, CONVERT(date, N'20200101')), "
+    "DATEADD(SECOND, nums.n * 4321, CONVERT(datetime2(3), N'20200101 03:04:05.678')) FROM nums;\nGO\n"
+    "INSERT dbo.awl_ctl_child (ChildId, Tag, ParentId) SELECT p.Id + 100, CONCAT(N'c', p.Id), p.Id FROM dbo.awl_ctl_parent AS p;\nGO\n")
+
+
+def twin_snapshot_span(text):
+    """(start, end) of the snapshot batch of the twin in the text of install.sql (#395): it repeats the snapshot batch of the copy, so a plant text of that batch is
+    in install.sql twice, and a plant counts and changes the first, the copy's. (0, 0) when the text has no twin batch."""
+    start = text.find("USE [$(control_db)];\n")
+    if start < 0:
+        return 0, 0
+    return start, text.find("USE [$(copy_db)];\n", start)
+
+
+def install_count(text, old):
+    """How many times the text is in install.sql outside the snapshot batch of the twin."""
+    start, end = twin_snapshot_span(text)
+    return (text[:start] + text[end:]).count(old)
+
+
+def install_replace(text, old, new):
+    """The text with old replaced by new outside the snapshot batch of the twin."""
+    start, end = twin_snapshot_span(text)
+    return text[:start].replace(old, new) + text[start:end] + text[end:].replace(old, new)
+
+
 def plant_parts(old, new):
     """The (old, new) pairs of a plant: one pair, or several when a plant changes two places of install.sql."""
     return list(zip(old, new)) if isinstance(old, tuple) else [(old, new)]
@@ -4911,9 +5016,9 @@ def offline_plant_miss(description, name, old, new, case, reason):
     """"" when the case of an offline install plant gives the plant's reason in its first problem, and what is wrong when it does not (#188 item 2). A crash
     of the check is a miss, and the reason is looked for after the case name, so an empty reason or a piece of the case name catches nothing."""
     text = getattr(_THIS, name)
-    if text.count(old) != 1:
+    if install_count(text, old) != 1:
         return f"the plant '{description}' does not match {name}"
-    with mock.patch.object(_THIS, name, text.replace(old, new)):
+    with mock.patch.object(_THIS, name, install_replace(text, old, new)):
         found = case_problems(case)
     if found and found[0].startswith(case + " crashed:"):
         return f"the check {case} crashed on the planted defect '{description}': {found[0]}"
@@ -4946,8 +5051,8 @@ class PlantedDefectTests(unittest.TestCase):
                 # The control must match once and be caught by its case, so the helper refuses it for its reason and not for a text that does not
                 # match or a case that finds nothing (#206 item 2).
                 text = getattr(_THIS, name)
-                self.assertEqual(text.count(old), 1, f"the control '{description}' does not match {name} once")
-                with mock.patch.object(_THIS, name, text.replace(old, new)):
+                self.assertEqual(install_count(text, old), 1, f"the control '{description}' does not match {name} once")
+                with mock.patch.object(_THIS, name, install_replace(text, old, new)):
                     found = case_problems(case)
                 self.assertTrue(found and found[0].startswith(case + ": "), f"the control '{description}' is not caught by {case}: {found[:1]}")
                 self.assertNotEqual(offline_plant_miss(description, name, old, new, case, reason), "", "the plant check counted a control that it must refuse")
@@ -5661,6 +5766,15 @@ OFFLINE_INSTALL_PLANTS += [
      "    ALTER LOGIN\n        [fix_test]\n    WITH\n        PASSWORD = N'$(fix_test_password)',\n        CHECK_POLICY = OFF;", "problems_install_refuses_an_unset_password", "sets CHECK_POLICY ['OFF', 'ON']"),
 ]
 INSTALL_PLANTS.append(("install.sql does not refuse a password of only spaces for a login with CHECK_POLICY off (#514 finding 2)", SPACES_BRANCH, "", "spaces"))
+
+INSTALL_PLANTS.extend([
+    ("install.sql goes on over a database that it did not make as the twin (#395)", "    IF @twin_found = 0\n    BEGIN\n        THROW 50016,", "    IF @twin_found = 0 AND 1 = 0\n    BEGIN\n        THROW 50016,", "twinstranger"),
+    ("install.sql leaves the agents in the twin (#395)", "WHERE dp.is_fixed_role = 1\nOR    dp.name IN (", "WHERE 1 = 1\nOR    dp.name IN (", "twinagents"),
+    ("install.sql leaves an identity column of the twin as it is (#395)", "        AND   c.is_identity = 1\n        AND   c.left_out IS NULL\n", "        AND   c.is_identity = 1\n        AND   c.left_out IS NULL\n        AND   1 = 0\n", "twinidentity"),
+])
+OFFLINE_INSTALL_PLANTS.append(
+    ("install.sql passes a key to sp_executesql as a parameter (#395)", "INSTALL_TEXT", "            N'@g integer, @span bigint',\n            @g = @g,\n            @span = @span;",
+     "            N'@g integer, @span bigint, @k1 integer',\n            @g = @g,\n            @span = @span,\n            @k1 = 1;", "problems_install_twin", "is in a variable or a parameter"))
 # #188 item 2 and #206: controls of the plant check, not plants of the step, so PLANT_TOTAL does not count them. Each case catches its text, but the
 # reason named is empty or is not in its problem after the case name, so offline_plant_miss must refuse each one. A rule that reads no reason counts all
 # four, one that reads a part of the reason counts the second, one that takes an empty reason counts the third, and one that also reads the case
@@ -5710,7 +5824,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 572
+PLANT_TOTAL = 576
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -6147,7 +6261,7 @@ class LiveTests(unittest.TestCase):
         # show it (#42, field-2 A). The score check sees a variant that ran, as a refusal that came after the harness would not.
         self.refuses_a_grant_and_the_score_stays("GRANT UPDATE (Score) ON dbo.Posts TO public;", "REVOKE UPDATE (Score) ON dbo.Posts FROM public;")
 
-    def run_install_sql(self, install_sql=None, with_password=True, password_value=None, retake=0):
+    def run_install_sql(self, install_sql=None, with_password=True, password_value=None, retake=0, control_db=None):
         """(exit code, output with white space squeezed) of install.sql on the live copy, as the admin wrapper. It sets the password of fix_test
         again, to the one in the settings file, unless with_password is False (the variable is then not in the environment, and the script stops
         in its login step). install_sql is the path of a changed copy of the script, for a planted defect. retake is retake_snapshot (#391)."""
@@ -6159,7 +6273,7 @@ class LiveTests(unittest.TestCase):
         if password_value is not None:
             password = password_value
         env = dict(os.environ, fix_test_password=password) if with_password else {k: v for k, v in os.environ.items() if k != "fix_test_password"}
-        done = subprocess.run(prefix + ["-b", "-i", install_sql or INSTALL_SQL, "-v", f"copy_db={SETTINGS['database']}", "agents_principal=awl_agents", f"control_db={SETTINGS['database']}Twin", f"retake_snapshot={retake}"],
+        done = subprocess.run(prefix + ["-b", "-i", install_sql or INSTALL_SQL, "-v", f"copy_db={SETTINGS['database']}", "agents_principal=awl_agents", f"control_db={control_db or twin_name()}", f"retake_snapshot={retake}"],
                               env=env, capture_output=True)
         text = (done.stdout + done.stderr).decode("utf-8", "replace").replace(shown, "<password>")
         return done.returncode, re.sub(r"[ \t]+", " ", text)
@@ -7474,6 +7588,90 @@ class LiveTests(unittest.TestCase):
             code, text = self.run_install_sql(retake=1)
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
+    TWIN_NEEDS = "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made"
+
+    def twin_with_tables(self, install_sql, body):
+        """Makes the two tables of TWIN_TABLES in the copy, installs with the snapshot taken again, calls body, and puts the copy and the twin back (#395)."""
+        db = SETTINGS["database"]
+        use = f"USE [{db}];\nGO\n"
+        try:
+            code, text = live_admin(use + TWIN_TABLES)
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql, retake=1)
+            body(code, text)
+        finally:
+            live_admin(use + "DROP TABLE IF EXISTS dbo.awl_ctl_child;\nDROP TABLE IF EXISTS dbo.awl_ctl_parent;\nGO\n")
+            code, text = self.run_install_sql(retake=1)
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
+    def test_the_twin_changes_an_identity_column_the_dates_and_a_foreign_key_pair(self):
+        self.install_sql_changes_the_twin(INSTALL_SQL)
+
+    def install_sql_changes_the_twin(self, install_sql):
+        """#395: an identity column of the twin is changed and has no IDENTITY, a date column changes and keeps the time of day, and a foreign key and its
+        key still join, with the same parent for each child."""
+        def body(code, text):
+            self.assertEqual(code, 0, "the install failed: " + text[:600])
+            v = twin_values(twin_change_sql())
+            self.assertEqual(v["identity"], "0", "the Id of the identity table is still an identity column in the twin")
+            self.assertEqual(v["distinct"], v["rows"], "the Ids of the twin are not unique")
+            self.assertGreater(int(v["ids_changed"]), 0, "no Id of the identity table is changed in the twin")
+            self.assertGreater(int(v["dates_changed"]), 0, "no date of the twin is changed")
+            self.assertEqual(v["time_kept"], v["rows"], "the time of day of a datetime2 column is not kept")
+            self.assertEqual(v["joined"], v["rows"], "a child of the twin does not join its parent, or joins another parent than in the copy")
+            self.assertEqual(v["fk"], "1", "the foreign key of the twin is not there and trusted")
+        self.twin_with_tables(install_sql, body)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
+    def test_the_twin_holds_no_agents_and_their_login_cannot_reach_it(self):
+        self.install_sql_leaves_no_agents_in_the_twin(INSTALL_SQL)
+
+    def install_sql_leaves_no_agents_in_the_twin(self, install_sql):
+        """#395: the agents' user and the members of it are not in the twin, the agents' login has no access to it, and fix_test has its user there."""
+        t = twin_name()
+        code, text = self.run_install_sql(install_sql, retake=1)
+        self.assertEqual(code, 0, "the install failed: " + text[:600])
+        v = twin_values(twin_print("agents", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.database_principals AS p WHERE p.name = N'awl_agents')")
+                        + twin_print("fixtest", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.database_principals AS p WHERE p.name = N'fix_test')")
+                        + "EXECUTE AS LOGIN = N'awl_agents';\n" + twin_print("access", f"ISNULL(HAS_DBACCESS(N'{t}'), -1)") + "REVERT;\n")
+        self.assertEqual(v["agents"], "0", "the agents' user is in the twin")
+        self.assertEqual(v["fixtest"], "1", "fix_test has no user in the twin")
+        self.assertEqual(v["access"], "0", "the agents' login has access to the twin")
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
+    def test_the_install_stops_at_a_database_of_the_name_that_it_did_not_make(self):
+        self.install_sql_refuses_a_stranger_database(INSTALL_SQL)
+
+    def install_sql_refuses_a_stranger_database(self, install_sql):
+        """#395: a database named control_db that lacks the marker is not restored over. The install stops with 50016 and the database is as it was."""
+        stranger = twin_name() + "Stranger"
+        try:
+            code, text = self.run_install_sql(INSTALL_SQL, retake=1)
+            self.assertEqual(code, 0, "the first install failed: " + text[:600])
+            code, text = live_admin(f"DROP DATABASE IF EXISTS [{stranger}];\nGO\nCREATE DATABASE [{stranger}];\nGO\nUSE [{stranger}];\nGO\n"
+                                    "CREATE TABLE dbo.keepme (x integer NOT NULL);\nINSERT dbo.keepme (x) VALUES (7);\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql, retake=1, control_db=stranger)
+            self.assertNotEqual(code, 0, "the install went on over a database that it did not make")
+            self.assertIn("50016", text)
+            v = twin_values(twin_print("kept", f"(SELECT COUNT_BIG(*) FROM [{stranger}].dbo.keepme)"))
+            self.assertEqual(v["kept"], "1", "the database that the install did not make was changed")
+        finally:
+            live_admin(f"IF DB_ID(N'{stranger}') IS NOT NULL ALTER DATABASE [{stranger}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;\nGO\n"
+                       f"DROP DATABASE IF EXISTS [{stranger}];\nGO\n")
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
+    def test_a_rerun_over_the_twin_that_the_install_made_passes_and_leaves_it(self):
+        code, text = self.run_install_sql(retake=1)
+        self.assertEqual(code, 0, "the first install failed: " + text[:600])
+        code, text = self.run_install_sql(retake=0)
+        self.assertEqual(code, 0, "the rerun over the twin failed: " + text[:600])
+        self.assertIn("left as it is", text)
+        code, text = self.run_install_sql(retake=1)
+        self.assertEqual(code, 0, "the retake over the twin failed: " + text[:600])
+        self.assertIn("built in", text)
+
 
 # #391, part 2a: the compare of the catalog before the variants. A live case that changes the copy and then runs the step would be refused by it,
 # so the step is given a snapshot that the admin takes just before each batch of checks, as fix_test sees the copy (the snapshot that the install
@@ -7923,7 +8121,10 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "snapproof": ("install_sql_proof_stops_for_the_snapshot_table", "test_install_sql_stops_when_the_agents_login_holds_a_write_right_on_the_snapshot_table"),
                  "snaprows": ("install_sql_takes_the_snapshot", "test_the_snapshot_rows_of_the_copy_hold_each_kind_of_item_and_dbo_posts_with_its_columns_and_row_count"),
                  "snapsecond": ("install_sql_does_not_take_the_snapshot_again", "test_a_second_install_leaves_the_snapshot_as_it_was"),
-                 "snapretake": ("install_sql_takes_the_snapshot_again", "test_retake_snapshot_takes_the_snapshot_again_and_replaces_its_rows")}
+                 "snapretake": ("install_sql_takes_the_snapshot_again", "test_retake_snapshot_takes_the_snapshot_again_and_replaces_its_rows"),
+                 "twinstranger": ("install_sql_refuses_a_stranger_database", "test_the_install_stops_at_a_database_of_the_name_that_it_did_not_make"),
+                 "twinagents": ("install_sql_leaves_no_agents_in_the_twin", "test_the_twin_holds_no_agents_and_their_login_cannot_reach_it"),
+                 "twinidentity": ("install_sql_changes_the_twin", "test_the_twin_changes_an_identity_column_the_dates_and_a_foreign_key_pair")}
         with open(INSTALL_SQL, encoding="utf-8", newline="") as f:
             real = f.read()
         for description, old, new, case in INSTALL_PLANTS:
@@ -7933,8 +8134,8 @@ class LivePlantedDefectTests(unittest.TestCase):
             with self.subTest(defect=description), tempfile.TemporaryDirectory() as folder:
                 text = real
                 for part_old, part_new in plant_parts(old, new):
-                    self.assertEqual(real.count(part_old), 1, f"the plant '{description}' does not match install.sql")
-                    text = text.replace(part_old, part_new)
+                    self.assertEqual(install_count(real, part_old), 1, f"the plant '{description}' does not match install.sql")
+                    text = install_replace(text, part_old, part_new)
                 planted = os.path.join(folder, "install.sql")
                 with open(planted, "w", encoding="utf-8", newline="") as f:
                     f.write(text)
