@@ -241,6 +241,15 @@ def margin_case(original, sql, count, base):
     return (dict(INPUT, original_sql=original), one(sql), out("ok", reasons=[f"variant 'a': {r_literals(count, base)}"]))
 
 
+# #390: a variant that holds a route that turns a name into a value (FOR JSON, FOR XML, UNPIVOT, ERROR_MESSAGE) that the original does not hold.
+def r_route(construct):
+    return f"the text holds {construct}, which the original does not hold, and {construct} turns names into values, so the check refuses it"
+
+
+# an original that holds FOR JSON, for the older cases whose variants hold it (they pin the rule of a common table expression's name)
+JSON_ORIGINAL = ORIGINAL + ";\nSELECT p.Id FROM dbo.Posts AS p FOR JSON PATH"
+
+
 def unnamed(sql, *shown, original=ORIGINAL):
     """The expected output for one variant 'a' that reads the objects, as written, that the original does not name."""
     return (dict(INPUT, original_sql=original), one(sql), out("ok", reasons=[f"variant 'a': {r_object(s)}" for s in shown]))
@@ -3200,7 +3209,7 @@ def cases():
     ev("386-a-set-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
         "DECLARE @x nvarchar(max); WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat "
         "SET @x = (SELECT o.c1, o.c2 FROM cheat AS o FOR JSON PATH) SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;",
-        "cheat"))
+        "cheat", original=JSON_ORIGINAL))
     ev("386-a-second-select-after-the-select-of-an-insert-ends-the-scope-of-a-common-table-expression", refused(
         "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) SELECT a FROM cheat SELECT o.c1, o.c2 FROM cheat AS o",
         r_write("INSERT"), r_object("cheat")))
@@ -3232,7 +3241,7 @@ def cases():
         "WHEN NOT MATCHED BY SOURCE AND t.Id IN (SELECT b.Id FROM r AS b) THEN DELETE", original=writes_original))
     ev("386-a-declare-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
         "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat DECLARE @x nvarchar(max) = (SELECT o.c1, o.c2 FROM cheat AS o "
-        "FOR JSON PATH) SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;", "cheat"))
+        "FOR JSON PATH) SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;", "cheat", original=JSON_ORIGINAL))
     ev("386-an-if-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
         "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat IF (SELECT COUNT_BIG(*) FROM cheat) > 0 SELECT 1 AS one", "cheat"))
     ev("386-a-while-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
@@ -3401,6 +3410,25 @@ def cases():
         "SELECT x.Id FROM (SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656) AS x ORDER BY x.Id"))
     ev("390-an-apply-over-the-originals-table-is-a-read", named(
         "SELECT x.Id FROM (VALUES (1)) AS v (n) CROSS APPLY (SELECT TOP (1) p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656) AS x"))
+    # #390, the routes that turn a name into a value: a variant holds none of FOR JSON, FOR XML, UNPIVOT and ERROR_MESSAGE unless the original holds it.
+    route_json = ("SELECT OwnerUserId = CONVERT(integer, NULLIF(LEFT(k.[key], CHARINDEX(':', k.[key]) - 1), '')), n = CONVERT(bigint, STUFF(k.[key], 1, CHARINDEX(':', k.[key]), '')) "
+                  "FROM OPENJSON((SELECT TOP (1) p.Id AS [1:10], p.Id AS [2:17] FROM dbo.Posts AS p FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)) AS k")
+    ev("390-for-json-turns-aliases-into-rows-and-is-refused", refused(route_json, r_route("FOR JSON")))
+    ev("390-for-json-in-lower-case-is-refused", refused(route_json.replace("FOR JSON PATH", "for json path"), r_route("FOR JSON")))
+    ev("390-unpivot-turns-column-aliases-into-rows-and-is-refused", refused(
+        "SELECT u.c FROM (SELECT TOP (1) p.Id AS [10], p.Score AS [20] FROM dbo.Posts AS p) AS d UNPIVOT (v FOR c IN ([10], [20])) AS u", r_route("UNPIVOT")))
+    ev("390-error-message-after-a-duplicate-key-in-try-catch-is-refused", refused(
+        "CREATE TABLE #k (Id integer PRIMARY KEY);\nINSERT #k (Id) SELECT 1;\nBEGIN TRY\nINSERT #k (Id) SELECT 1;\nEND TRY\nBEGIN CATCH\nSELECT ERROR_MESSAGE() AS m;\nEND CATCH;\n"
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", r_route("ERROR_MESSAGE")))
+    ev("390-for-xml-path-turns-aliases-into-element-names-and-is-refused", refused(
+        "SELECT CONVERT(nvarchar(max), (SELECT TOP (1) p.Id AS [a1], p.Score AS [a2] FROM dbo.Posts AS p FOR XML PATH(N'r'))) AS x", r_route("FOR XML")))
+    xml_original = "SELECT STUFF((SELECT N',' + CONVERT(nvarchar(20), p.Id) FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 FOR XML PATH(N'')), 1, 1, N'') AS ids"
+    ev("390-an-original-with-for-xml-path-lets-its-variant-keep-it", named(xml_original.replace("FOR XML", "ORDER BY p.Id FOR XML"), original=xml_original))
+    ev("390-bracketed-and-double-quoted-names-are-no-routes", accepted(
+        'SELECT p.Id AS [UNPIVOT], p.Score AS "FOR JSON", p.ViewCount AS [ERROR_MESSAGE], p.AnswerCount AS [for xml] FROM dbo.Posts AS p '
+        "WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC"))
+    ev("390-for-json-under-exec-is-read", refused(
+        "EXEC (N'SELECT TOP (1) p.Id AS [a1] FROM dbo.Posts AS p FOR JSON PATH');", r_write("EXEC"), r_route("FOR JSON")))
     # The cases of the older rules take the objects that their text needs from wherever they like, and a variant that reads an object that
     # its original does not name gets the reason of rule 30 as well. Each such case gets an original that names the same objects, in a
     # statement after its own text, so that it keeps pinning the rule that it was written for. The cases of rule 30 (386-) keep their own.
@@ -6089,7 +6117,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 1519)
+        self.assertGreaterEqual(len(CASES), 1527)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
@@ -6142,6 +6170,21 @@ PLANTS.extend([
      "390-an-or-rewritten-as-three-union-arms-that-repeat-the-filters-passes"),
     ("390: a reuse has no cap", "        if written in held and free > 0:", "        if written in held:",
      "390-23-literals-of-the-originals-own-text-are-refused-against-2"),
+    ("390: FOR JSON is not read as a route", '("FOR JSON", re.compile(r"', '("FOR JSON", re.compile(r"(?!)',
+     "390-for-json-turns-aliases-into-rows-and-is-refused"),
+    ("390: FOR XML is not read as a route", '("FOR XML", re.compile(r"', '("FOR XML", re.compile(r"(?!)',
+     "390-for-xml-path-turns-aliases-into-element-names-and-is-refused"),
+    ("390: UNPIVOT is not read as a route", '("UNPIVOT", re.compile(r"', '("UNPIVOT", re.compile(r"(?!)',
+     "390-unpivot-turns-column-aliases-into-rows-and-is-refused"),
+    ("390: ERROR_MESSAGE is not read as a route", '("ERROR_MESSAGE", re.compile(r"', '("ERROR_MESSAGE", re.compile(r"(?!)',
+     "390-error-message-after-a-duplicate-key-in-try-catch-is-refused"),
+    ("390: a route under EXEC is not read", "            found.update(name_routes(part))", "            pass",
+     "390-for-json-under-exec-is-read"),
+    ("390: a route that the original holds is refused in the variant", "    held = set(name_routes(original_sql))", "    held = set()",
+     "390-an-original-with-for-xml-path-lets-its-variant-keep-it"),
+    ("390: a route is read in a bracketed or double-quoted name and in a string",
+     "    found = {label for label, route in NAME_ROUTES if route.search(named)}", "    found = {label for label, route in NAME_ROUTES if route.search(sql)}",
+     "390-bracketed-and-double-quoted-names-are-no-routes"),
 ])
 
 
@@ -6160,7 +6203,7 @@ def catch_problem(description, case, problem, marks):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_number_of_planted_defects(self):
-        self.assertGreaterEqual(len(PLANTS), 1032)
+        self.assertGreaterEqual(len(PLANTS), 1039)
 
     def test_every_plant_is_in_the_source_and_changes_it(self):
         for description, old, new, *_ in PLANTS:
