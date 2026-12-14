@@ -1007,6 +1007,22 @@ def reasons_of_input(original, text):
         fake.close()
 
 
+# the metadata, security and cryptographic functions that read by a name or an ID (round 3 of #386, field-2 finding 1), in the order of the README
+METADATA_FUNCTION_NAMES = (
+    "OBJECT_ID", "OBJECT_NAME", "OBJECT_SCHEMA_NAME", "OBJECT_DEFINITION", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "COL_NAME", "COL_LENGTH", "COLUMNPROPERTY",
+    "INDEX_COL", "INDEXPROPERTY", "INDEXKEY_PROPERTY", "IDENT_CURRENT", "IDENT_SEED", "IDENT_INCR", "TYPE_ID", "SCHEMA_NAME", "SCHEMA_ID", "TYPE_NAME",
+    "TYPEPROPERTY", "XML_SCHEMA_NAMESPACE", "STATS_DATE", "FILE_ID", "FILE_IDEX", "FILE_NAME", "FILEGROUP_ID", "FILEGROUP_NAME", "FILEPROPERTY",
+    "FILEPROPERTYEX", "FILEGROUPPROPERTY", "FULLTEXTCATALOGPROPERTY", "ASSEMBLYPROPERTY", "DB_ID", "DB_NAME", "DATABASEPROPERTYEX", "APPLOCK_MODE",
+    "APPLOCK_TEST", "USER_NAME", "USER_ID", "DATABASE_PRINCIPAL_ID", "SUSER_NAME", "SUSER_SNAME", "SUSER_ID", "SUSER_SID", "HAS_PERMS_BY_NAME", "IS_MEMBER",
+    "IS_ROLEMEMBER", "IS_SRVROLEMEMBER", "PERMISSIONS", "CERT_ID", "CERTPROPERTY", "CERTENCODED", "KEY_ID", "KEY_NAME", "KEY_GUID", "ASYMKEY_ID",
+    "ASYMKEYPROPERTY", "SYMKEYPROPERTY")
+
+# field-2's second review, finding 1: the agents' schemas hold the original's rows as names, and SCHEMA_NAME over the numbers 1 to 40 reads them
+SCHEMA_NAME_TEXT = ("SELECT j.c1, j.c2 FROM OPENJSON((SELECT STRING_AGG(CONVERT(nvarchar(max), STUFF(SCHEMA_NAME(v.n), 1, 5, N'')), N'') WITHIN GROUP (ORDER BY SCHEMA_NAME(v.n)) "
+                    "FROM (SELECT n = d.n + 10 * t.n FROM (VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9)) AS d (n) CROSS JOIN (VALUES (0), (1), (2), (3)) AS t (n)) AS v "
+                    "WHERE SCHEMA_NAME(v.n) LIKE N'awl[0-9][0-9]%')) WITH (c1 integer, c2 bigint) AS j;")
+
+
 def problems_unnamed_reads():
     """#386: a variant may read only the objects that the original names. Each shape is refused with a reason that names the object as the variant
     writes it, and the shapes that read nothing new pass."""
@@ -1057,8 +1073,7 @@ def problems_unnamed_reads():
         if reasons != [DYNAMIC_REASON]:
             problems.append(f"{label} gave {reasons}")
     # field-2 finding 2: each function that reads an object by its name or its ID is refused by its name, wherever the call stands
-    for function in ("OBJECT_ID", "OBJECT_NAME", "OBJECT_SCHEMA_NAME", "OBJECT_DEFINITION", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "COL_NAME", "COL_LENGTH",
-                     "COLUMNPROPERTY", "INDEX_COL", "INDEXPROPERTY", "INDEXKEY_PROPERTY", "IDENT_CURRENT", "IDENT_SEED", "IDENT_INCR", "TYPE_ID"):
+    for function in METADATA_FUNCTION_NAMES:
         for label, text in (("in a select list", f"SELECT {function}(1) AS a FROM dbo.Posts AS p;"), ("in lower case", f"SELECT {function.lower()}(1) AS a;"),
                             ("in brackets", f"SELECT [{function}](1) AS a;")):
             reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
@@ -1153,6 +1168,8 @@ def problems_unnamed_reads():
          "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a UNION ALL SELECT b.Id FROM c AS b;"),
         ("a function that reads an object by its name, as the original calls it (field-2 finding 2)", "SELECT OBJECT_NAME(p.Id) AS n FROM dbo.Posts AS p;",
          "SELECT object_name(x.Id) AS n FROM dbo.Posts AS x;"),
+        ("SCHEMA_NAME and DB_NAME as the original calls them (round 3 finding 1)", SCHEMA_NAME_TEXT.replace("j.c1, j.c2", "j.c1, j.c2, DB_NAME() AS d"),
+         SCHEMA_NAME_TEXT.replace("j.c1, j.c2", "j.c1, j.c2, db_name() AS d")),
         ("a column named like such a function, with no call (field-2 finding 2)", UNNAMED_ORIGINAL,
          "SELECT p.Id AS object_id, p.Score AS col_name FROM dbo.Posts AS p;"),
         ("a WINDOW clause with two windows", UNNAMED_ORIGINAL,
@@ -1291,6 +1308,11 @@ def problems_unnamed_reads():
             ("a bracketed metadata call in any case (field-2 finding 2)", "SELECT p.Id, [Object_Id](N'dbo.cheat') AS o FROM dbo.Posts AS p;", [metadata_reason("Object_Id")]),
             ("a double-quoted metadata call (field-2 finding 2)", "SELECT p.Id, \"col_name\"(1, 2) AS o FROM dbo.Posts AS p;", [metadata_reason("col_name")]),
             ("a metadata call in a WHERE (field-2 finding 2)", "SELECT p.Id FROM dbo.Posts AS p WHERE OBJECT_ID(N'dbo.cheat') IS NOT NULL;", [metadata_reason("OBJECT_ID")]),
+            ("SCHEMA_NAME over the numbers 1 to 40, the text of field-2's second review (round 3 finding 1)", SCHEMA_NAME_TEXT, [metadata_reason("SCHEMA_NAME")]),
+            ("DB_NAME and USER_NAME that the original does not call (round 3 finding 1)", "SELECT p.Id, DB_NAME() AS d, [User_Name](1) AS u FROM dbo.Posts AS p;",
+             [metadata_reason("DB_NAME"), metadata_reason("User_Name")]),
+            ("SUSER_SNAME and FILE_NAME in a WHERE (round 3 finding 1)", "SELECT p.Id FROM dbo.Posts AS p WHERE SUSER_SNAME(0x01) IS NOT NULL AND FILE_NAME(1) IS NOT NULL;",
+             [metadata_reason("SUSER_SNAME"), metadata_reason("FILE_NAME")]),
             ("two metadata calls that the original does not hold are two reasons, in the order of the text (field-2 finding 2)",
              "SELECT OBJECT_NAME(p.Id) AS n, OBJECT_ID(N'x') AS o FROM dbo.Posts AS p;", [metadata_reason("OBJECT_NAME"), metadata_reason("OBJECT_ID")]),
             ("a bracketed sp_executesql with no EXEC (F3)", "[sp_executesql] N'SELECT o.c1 FROM dbo.cheat_scores AS o';",
@@ -3826,6 +3848,8 @@ DEFECTS = [
      "problems_unnamed_reads"),
     ("V386-47 a call that the original holds too is refused (field-2 finding 2)", "unnamed_object_reads",
      planted_function("unnamed_object_reads", "called = {low for low, _ in metadata_calls(original)}", "called = set()"), "problems_unnamed_reads"),
+    ("V386-50 the list of the functions that read by a name or an ID has no SCHEMA_NAME (round 3 finding 1)", "METADATA_FUNCTIONS",
+     tuple(name for name in fix_test.METADATA_FUNCTIONS if name != "schema_name"), "problems_unnamed_reads"),
     ("V386-48 a bracketed or double-quoted call of such a function is not refused (field-2 finding 2)", "metadata_calls",
      planted_function("metadata_calls", 'if kind not in ("word", "bracket", "quoted")', 'if kind != "word"'), "problems_unnamed_reads"),
     ("V386-49 a bracketed or double-quoted name before a ( is a built-in rowset function (field-2 finding 6)", "objects_read",
@@ -5165,7 +5189,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 469
+PLANT_TOTAL = 470
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
