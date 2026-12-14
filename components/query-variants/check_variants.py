@@ -1066,15 +1066,24 @@ def holds_format_character(sql):
     return not sql.isascii() and "Cf" in map(unicodedata.category, sql)
 
 
+# named_text and named_batches read the same scan of one text, so the second read costs nothing (#386).
+@functools.lru_cache(maxsize=8)
+def _named_scan(sql):
+    r"""The text with each bracketed or double-quoted name kept between \x01 and \x02, the quoted parts of the text, and whether
+    those parts run (runs_parts)."""
+    parts = []
+    named = _scan(sql, False, False, parts, True)
+    return named, tuple(parts), runs_parts(sql, _scan(sql, False, False))
+
+
 # Rule 25 and rule 27 read the same text for one variant, so the second read costs nothing (#611).
 @functools.lru_cache(maxsize=4)
 def named_text(sql):
     r"""The text that expanded() reads, with each bracketed or double-quoted name kept between \x01 and \x02, and the same for each
     quoted part that runs. The word rules read such a name as [] or "", so a #temp name written that way is read here (#601)."""
-    parts = []
-    named = _scan(sql, False, False, parts, True)
+    named, parts, runs = _named_scan(sql)
     texts = [named]
-    if runs_parts(sql, _scan(sql, False, False)):
+    if runs:
         texts.extend(named_text(part) for part in parts)
     return "\n".join(texts)
 
@@ -1083,9 +1092,9 @@ def named_text(sql):
 def named_batches(sql):
     r"""The text of named_text(sql), and then of each quoted part that runs, as one text each: a quoted part is its own batch, so a
     reader that follows brackets and statements (objects_read) starts over in each (#386)."""
-    parts = []
-    texts = [_scan(sql, False, False, parts, True)]
-    if parts and runs_parts(sql, _scan(sql, False, False)):
+    named, parts, runs = _named_scan(sql)
+    texts = [named]
+    if runs:
         for part in parts:
             texts.extend(named_batches(part))
     return tuple(texts)
