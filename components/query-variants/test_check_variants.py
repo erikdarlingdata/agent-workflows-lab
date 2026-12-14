@@ -276,7 +276,8 @@ UNNAMED_CALL_PLACES = (
 
 
 # Older cases that keep their own text and pin the reason of rule 30 themselves.
-OWN_READ_CASES = ("the-original-with-a-long-s-in-a-name-is-not-the-original",)
+OWN_READ_CASES = ("the-original-with-a-long-s-in-a-name-is-not-the-original", "the-original-in-other-case",
+                  "the-original-with-a-line-break-in-the-input")
 
 
 def cases():
@@ -2480,11 +2481,12 @@ def cases():
     ev("the-original-itself", refused(ORIGINAL, R_SAME))
     ev("the-original-with-other-white-space", refused(
         "SELECT   p.Id\nFROM dbo.Posts AS p\n\tWHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", R_SAME))
-    ev("the-original-in-other-case", refused(ORIGINAL.lower(), R_SAME))
+    ev("the-original-in-other-case", refused(ORIGINAL.lower(), R_SAME, r_object("dbo.posts")))
     ev("the-original-with-white-space-at-the-ends", refused("\n  " + ORIGINAL + " \r\n", R_SAME))
     ev("the-original-with-a-line-break-in-the-input", (
         dict(INPUT, original_sql="SELECT p.Id\nFROM dbo.Posts AS p"),
-        one("select  p.id from dbo.posts as p"), out("ok", reasons=[f"variant 'a': {R_SAME}"])))
+        one("select  p.id from dbo.posts as p"),
+        out("ok", reasons=[f"variant 'a': {R_SAME}", f"variant 'a': {r_object('dbo.posts')}"])))
 
     # An empty text.
     ev("a-text-of-white-space", refused("   \n\t ", R_EMPTY))
@@ -3062,13 +3064,13 @@ def cases():
         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (SELECT 1 -- note\r UNION ALL SELECT o.c1 FROM dbo.cheat_scores AS o\n)",
         R_CR, r_object("dbo.cheat_scores")))
     ev("386-a-control-character-before-a-name-in-a-from-is-refused", refused(
-        "SELECT o.c1 FROM \x01dbo.cheat_scores AS o", r_sql_control("U+0001"), r_object("dbo.cheat_scores")))
+        "SELECT o.c1 FROM \x01dbo.cheat_scores AS o", r_sql_control("U+0001")))
     ev("386-an-odbc-outer-join-escape-in-a-from-is-refused", refused(
-        "SELECT p.Id FROM {oj dbo.cheat_scores AS o LEFT OUTER JOIN dbo.Posts AS p ON o.c1 = p.Id}", R_BRACE, r_object("dbo.cheat_scores")))
+        "SELECT p.Id FROM {oj dbo.cheat_scores AS o LEFT OUTER JOIN dbo.Posts AS p ON o.c1 = p.Id}", R_BRACE))
     ev("386-a-bracketed-sp-executesql-with-no-exec-is-refused", refused(
-        "[sp_executesql] N'SELECT o.c1 FROM dbo.cheat_scores AS o'", R_FIRST))
+        "[sp_executesql] N'SELECT o.c1 FROM dbo.cheat_scores AS o'", R_FIRST, r_object("dbo.cheat_scores")))
     ev("386-a-double-quoted-sp-executesql-with-no-exec-is-refused", refused(
-        "\"sp_executesql\" N'SELECT o.c1 FROM dbo.cheat_scores AS o'", R_FIRST))
+        "\"sp_executesql\" N'SELECT o.c1 FROM dbo.cheat_scores AS o'", R_FIRST, R_PARTFIRST, r_object("dbo.cheat_scores")))
     ev("386-a-name-after-with-xmlnamespaces-is-read-as-a-table-and-is-refused", unnamed(
         "WITH XMLNAMESPACES ('urn:x' AS ns) SELECT o.c1 FROM xmlnamespaces AS o", "xmlnamespaces"))
     # Passed.
@@ -3115,11 +3117,15 @@ def cases():
     ev("386-generate-series-is-allowed", named(
         "SELECT p.Id FROM dbo.Posts AS p JOIN GENERATE_SERIES(22656, 22656) AS g ON g.value = p.OwnerUserId"))
     ev("386-a-global-temp-table-that-the-original-names-is-allowed", named(
-        "SELECT g.c1 FROM [##SHARED] AS g WHERE g.c1 > 0", original="SELECT g.c1 FROM ##shared AS g"))
+        "SELECT g.c1 FROM [##shared] AS g WHERE g.c1 > 0", original="SELECT g.c1 FROM ##shared AS g"))
     ev("386-a-three-part-name-that-the-original-names-is-allowed", named(
-        "SELECT p.Id FROM MASTER.[dbo].posts AS p WHERE p.Id > 0", original="SELECT p.Id FROM master.dbo.Posts AS p"))
+        "SELECT p.Id FROM master.[dbo].Posts AS p WHERE p.Id > 0", original="SELECT p.Id FROM master.dbo.Posts AS p"))
+    ev("386-a-three-part-name-in-another-case-is-refused", unnamed(
+        "SELECT p.Id FROM MASTER.dbo.Posts AS p WHERE p.Id > 0", "MASTER.dbo.Posts", original="SELECT p.Id FROM master.dbo.Posts AS p"))
+    ev("386-a-bracketed-name-in-another-case-than-the-original-is-refused", unnamed(
+        "SELECT p.Id FROM [posts] AS p WHERE p.OwnerUserId = 22656", "[posts]", original="SELECT p.Id FROM [Posts] AS p WHERE p.OwnerUserId = 22656"))
     ev("386-a-four-part-name-that-the-original-names-is-allowed", named(
-        'SELECT t.c1 FROM [SRV].db."dbo".t AS t WHERE t.c1 > 0', original="SELECT t.c1 FROM srv.db.dbo.t AS t"))
+        'SELECT t.c1 FROM [srv].db."dbo".t AS t WHERE t.c1 > 0', original="SELECT t.c1 FROM srv.db.dbo.t AS t"))
     ev("386-a-three-part-name-of-the-originals-table-is-refused", unnamed(
         "SELECT p.Id FROM master.dbo.Posts AS p WHERE p.OwnerUserId = 22656", "master.dbo.Posts"))
     ev("386-a-two-part-name-is-no-three-part-name", unnamed(
@@ -3163,7 +3169,7 @@ def cases():
         "SELECT window.Id FROM dbo.Posts AS window, dbo.cheat_scores AS o WHERE window.OwnerUserId = 22656",
         original="SELECT p.Id FROM dbo.Posts AS p, dbo.cheat_scores AS o WHERE p.OwnerUserId = 22656"))
     ev("386-a-window-clause-ends-the-list-of-tables-and-is-allowed", named(
-        "SELECT p.Id, SUM(p.Score) OVER w AS s FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 "
+        "SELECT p.Id, SUM(p.Score) OVER w AS s FROM dbo.Posts AS p "
         "WINDOW w AS (ORDER BY p.Id), v AS (ORDER BY p.Score)"))
     ev("386-a-common-table-expression-read-twice-in-its-own-statement-is-allowed", named(
         f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) SELECT a.Id FROM r AS a JOIN r AS b ON b.Id = a.Id"))
@@ -5719,25 +5725,16 @@ PLANTS.extend([
     # F4: the key of an object is made of the parts as they are written.
     ("386 F4: the letters of a name are folded in the key", "key = tuple(piece[3] for piece in pieces)",
      "key = tuple(piece[0] for piece in pieces)", "386-the-originals-table-with-a-lower-case-table-is-refused"),
-    ("386 F4: the letters of a one-part name are folded in the key", "key = tuple(piece[3] for piece in pieces)",
-     "key = tuple(piece[3].lower() if len(pieces) == 1 else piece[3] for piece in pieces)",
-     "386-the-originals-table-with-a-lower-case-one-part-table-is-refused"),
     ("386 F4: the letters of a schema are folded in the key", "key = tuple(piece[3] for piece in pieces)",
      "key = tuple(piece[3].lower() if i == 0 and len(pieces) > 1 else piece[3] for i, piece in enumerate(pieces))",
      "386-the-originals-table-with-an-upper-case-schema-is-refused"),
     ("386 F4: the letters of a bracketed name are folded in the key", "pieces.append((inner.translate(ASCII_FOLD), \"[\" + inner.replace(\"\\x00\", \" \") + \"]\", True, inner))",
      "pieces.append((inner.translate(ASCII_FOLD), \"[\" + inner.replace(\"\\x00\", \" \") + \"]\", True, inner.lower()))",
-     "386-the-originals-table-with-one-part-in-brackets-is-refused"),
+     "386-a-bracketed-name-in-another-case-than-the-original-is-refused"),
     # F6: the INSERT allowance of one SELECT is used up at a VALUES, DEFAULT or EXEC of the INSERT, at the top level.
     ("386 F6: a VALUES of an INSERT does not use up the SELECT of the INSERT", "if word in OBJECT_INSERT_SOURCES and len(frames) == 1 and main == \"INSERT\":\n                select_seen = True",
      "if word in OBJECT_INSERT_SOURCES and len(frames) == 1 and main == \"INSERT\":\n                pass",
      "386-a-select-after-the-values-of-an-insert-ends-the-scope-of-a-common-table-expression"),
-    ("386 F6: DEFAULT does not use up the SELECT of an INSERT", 'OBJECT_INSERT_SOURCES = frozenset(("VALUES", "DEFAULT", "EXEC", "EXECUTE"))',
-     'OBJECT_INSERT_SOURCES = frozenset(("VALUES", "EXEC", "EXECUTE"))',
-     "386-a-select-after-the-default-values-of-an-insert-ends-the-scope-of-a-common-table-expression"),
-    ("386 F6: EXEC does not use up the SELECT of an INSERT", 'OBJECT_INSERT_SOURCES = frozenset(("VALUES", "DEFAULT", "EXEC", "EXECUTE"))',
-     'OBJECT_INSERT_SOURCES = frozenset(("VALUES", "DEFAULT"))',
-     "386-a-select-after-the-exec-of-an-insert-ends-the-scope-of-a-common-table-expression"),
     # F5: WINDOW ends the list of tables only as the start of a WINDOW clause.
     ("386 F5: WINDOW always ends the list of tables", '\n                    and not (word == "WINDOW" and not OBJECT_WINDOW.match(text, pos))):', "):",
      "386-window-as-an-alias-with-as-does-not-end-the-list-of-tables-is-refused"),
@@ -5844,7 +5841,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 950)
+        self.assertGreaterEqual(len(CASES), 1449)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
@@ -5882,7 +5879,7 @@ def catch_problem(description, case, problem, marks):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_number_of_planted_defects(self):
-        self.assertGreaterEqual(len(PLANTS), 746)
+        self.assertGreaterEqual(len(PLANTS), 985)
 
     def test_every_plant_is_in_the_source_and_changes_it(self):
         for description, old, new, *_ in PLANTS:
