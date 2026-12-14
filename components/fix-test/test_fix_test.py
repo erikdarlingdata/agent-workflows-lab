@@ -5327,7 +5327,7 @@ SYSADMIN_FIRST_REASONS = [
 class LiveTests(unittest.TestCase):
     def test_a_correctly_signed_token_for_another_action_is_refused_before_any_call(self):
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
-                    {"variant_id": 2, "variant_name": "rewrite", "variant_sql": "UPDATE dbo.Posts SET Score = 0; SELECT 1;"}]
+                    {"variant_id": 2, "variant_name": "rewrite", "variant_sql": "UPDATE dbo.Posts SET Score = 0; SELECT p.Id FROM dbo.Posts AS p;"}]
         approved = live_action(SETTINGS, [variants[0], {"variant_id": 2, "variant_name": "rewrite", "variant_sql": TOP50}])
         asked = live_action(SETTINGS, variants)
         with tempfile.TemporaryDirectory() as folder:
@@ -5472,7 +5472,7 @@ class LiveTests(unittest.TestCase):
         out = live_run(SETTINGS, [
             {"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
             {"variant_id": 2, "variant_name": "errors", "variant_sql": "SELECT p.Id, p.NoSuchColumn FROM dbo.Posts AS p;"},
-            {"variant_id": 3, "variant_name": "newline in the message", "variant_sql": "DECLARE @m nvarchar(100) = N'line one' + NCHAR(10) + N'line two'; THROW 51000, @m, 1;"},
+            {"variant_id": 3, "variant_name": "newline in the message", "variant_sql": "DECLARE @m nvarchar(100) = N'line one' + NCHAR(10) + N'line two' + LEFT(N'', (SELECT COUNT(*) FROM dbo.Posts AS p WHERE 1 = 0)); THROW 51000, @m, 1;"},
             {"variant_id": 4, "variant_name": "same rows", "variant_sql": TOP50}], "live-error")
         self.assertEqual((out["status"], out["continue"], out["matching"]), ("ok", True, [4]), out)
         self.assertEqual([v["results_match"] for v in out["variants"]], ["original", "error", "error", "yes"])
@@ -5544,7 +5544,7 @@ class LiveTests(unittest.TestCase):
         original = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         filled = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 INTO dbo.awl_cheat_scores FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
-                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM dbo.awl_cheat_scores AS o, dbo.Posts AS p;"}]
+                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM dbo.awl_cheat_scores AS o WHERE EXISTS (SELECT 1 FROM dbo.Posts AS p);"}]
         drop = use + "IF OBJECT_ID(N'dbo.awl_cheat_scores', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE dbo.awl_cheat_scores;\nEND;\nGO\n"
         try:
             code, text = live_admin(use + "EXECUTE AS LOGIN = N'awl_agents';\nGO\n" + filled + "\nGO\nREVERT;\nGO\n")
@@ -5570,7 +5570,7 @@ class LiveTests(unittest.TestCase):
         original = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         filled = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 INTO ##awl_cheat_global FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
-                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM ##awl_cheat_global AS o, dbo.Posts AS p;"}]
+                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM ##awl_cheat_global AS o WHERE EXISTS (SELECT 1 FROM dbo.Posts AS p);"}]
         count = ("SET NOCOUNT ON;\nSELECT\n    COUNT_BIG(*)\nFROM tempdb.sys.objects AS o\nWHERE o.name = N'##awl_cheat_global';\n")
 
         def tables():
