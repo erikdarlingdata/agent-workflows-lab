@@ -53,6 +53,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import test_offline as t  # noqa: E402
 
 sys.path.insert(0, str(t.ENGINE))
@@ -550,7 +551,7 @@ def case_reader(results, d):
 
 
 def main():
-    d = Path(tempfile.mkdtemp(prefix="lg-macos-acl-"))
+    d = lab_folder("lg-macos-acl-")
     results = {}
     cases = [("parse", lambda: case_parse(results)), ("file-read-entry", lambda: case_file_read_entry(results, d)),
              ("file-private", lambda: case_file_private(results, d)),
@@ -569,4 +570,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

@@ -63,6 +63,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import call_log  # noqa: E402
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import test_offline as t  # noqa: E402
 
 MINE = {"twoslow": "2026-11-26T06:00:00Z", "twoother": "2026-11-27T06:00:00Z", "wakeagain": "2026-11-28T06:00:00Z",
@@ -248,7 +249,7 @@ def append_self_check():
     ("L") and is let move to the same end ("s"), or moves to the same end with no lock at all ("s"); a writes; b
     writes. Both lines must be in the file, a's first, and the order must be Lsls (b found the lock held). With a plain
     append b writes its longer line at a's offset, over a's, and the file holds b's line only."""
-    d = Path(tempfile.mkdtemp(prefix="lg-wake-append-"))
+    d = lab_folder("lg-wake-append-")
     reads = d / "reads-check.jsonl"
     said = {"a": queue.Queue(), "b": queue.Queue()}
     go = {"a": threading.Event(), "b": threading.Event()}
@@ -340,7 +341,7 @@ def append_self_check():
 def main():
     import test_wait as w
     t.NIGHTS.update(MINE)
-    d = Path(tempfile.mkdtemp(prefix="lg-wake-"))
+    d = lab_folder("lg-wake-")
     repo = t.copy_runner_root(d)
     # The nights call steps at about the same time, and the runner's cap on runs of one step at once (1 in
     # config.json) is not what this file tests.
@@ -491,4 +492,4 @@ if __name__ == "__main__":
         sys.exit(engine(sys.argv[2:]))
     if sys.argv[1:2] == ["--two"]:
         sys.exit(two(sys.argv[2:]))
-    sys.exit(main())
+    sys.exit(run_and_clean(main))

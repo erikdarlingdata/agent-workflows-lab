@@ -32,6 +32,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import test_offline as off  # noqa: E402
 import test_trimmed_night as tn  # noqa: E402
 
@@ -58,7 +59,7 @@ def synthetic_night(workflow, partial=False):
     """One run of night a of test_offline.py under `workflow`, up to its approval wait: (exit code, calls, stderr tail). With
     `partial`, every investigation answers `unavailable` with a message (partial_investigation_step.py), the answer whose messages
     the report step shows and whose `investigation.output.messages` a wrong trim would take out."""
-    d = Path(tempfile.mkdtemp(prefix="lg-eq-"))
+    d = lab_folder("lg-eq-")
     repo = off.copy_runner_root(d)
     real = json.loads((repo / "engines" / "step-runner" / "steps.json").read_text(encoding="utf-8"))["steps"]
     steps = [{"name": s["name"], "timeout_seconds": s["timeout_seconds"],
@@ -162,7 +163,7 @@ def first_difference(a, b):
 
 
 def case(label, run):
-    scratch = Path(tempfile.mkdtemp(prefix="lg-eq-wf-"))
+    scratch = lab_folder("lg-eq-wf-")
     whole_file = whole_copy(scratch / "morning-check-whole.json")
     rc_n, cs_n, err_n = run(off.WORKFLOW)
     rc_w, cs_w, err_w = run(whole_file)
@@ -174,7 +175,7 @@ def case(label, run):
                 f"{[n for n in FIVE if not body_w[n]]} missing, err {err_n!r} {err_w!r}"):
         return False
     # Two copies of the runner root, so the whole file's steps and the trimmed file's steps each write to their own report folder.
-    d = Path(tempfile.mkdtemp(prefix="lg-eq-steps-"))
+    d = lab_folder("lg-eq-steps-")
     repo_w, repo_n = off.copy_runner_root(d / "w"), off.copy_runner_root(d / "n")
     for side in ("w", "n"):
         # The settings file of the fix test, which the variants and approvals steps read from the home of the account.
@@ -204,4 +205,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_and_clean(main))
