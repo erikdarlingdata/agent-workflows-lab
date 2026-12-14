@@ -842,7 +842,7 @@ EARLIER = "the earlier approval file {path} was moved aside to {aside}: do not s
 
 def passed_check(*names):
     return {"status": "ok", "continue": True, "reasons": [], "messages": [],
-            "variants": [{"variant_name": n, "variant_sql": f"SELECT 1 /* {n} */", "why": "Test text."} for n in names]}
+            "variants": [{"variant_name": n, "variant_sql": f"SELECT p.Id FROM dbo.Posts AS p /* {n} */", "why": "Test text."} for n in names]}
 
 
 def run_build(mod, env, checks, findings=None, invs=None, **more):
@@ -863,8 +863,8 @@ def case_a_finding_with_two_passed_variants_builds_exactly_the_expected_action(m
                             "source": {"server": "test-server-1", "database": "SourceDb", "query_id": 7},
                             "copy": {"server": "test-instance", "database": "CopyDb"}, "runs": 3, "result_columns": None,
                             "variants": [{"variant_id": 1, "variant_name": "original", "variant_sql": SQL},
-                                         {"variant_id": 2, "variant_name": "first", "variant_sql": "SELECT 1 /* first */"},
-                                         {"variant_id": 3, "variant_name": "second", "variant_sql": "SELECT 1 /* second */"}]}}
+                                         {"variant_id": 2, "variant_name": "first", "variant_sql": "SELECT p.Id FROM dbo.Posts AS p /* first */"},
+                                         {"variant_id": 3, "variant_name": "second", "variant_sql": "SELECT p.Id FROM dbo.Posts AS p /* second */"}]}}
     [item] = out["requests"]
     req = item["request"]
     assert req["action"] == expected, req["action"]
@@ -1143,8 +1143,8 @@ def case_a_parameterized_query_is_tested_through_sp_executesql_with_its_compiled
     assert [v["variant_sql"] for v in payload["variants"]] == [
         "EXECUTE sys.sp_executesql N'SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = @p1 AND p.Title = @p2', "
         "N'@p1 int,@p2 nvarchar(40)', @p1 = 5, @p2 = N'O''Brien';",
-        "EXECUTE sys.sp_executesql N'SELECT 1 /* first */', N'@p1 int,@p2 nvarchar(40)', @p1 = 5, @p2 = N'O''Brien';",
-        "EXECUTE sys.sp_executesql N'SELECT 1 /* second */', N'@p1 int,@p2 nvarchar(40)', @p1 = 5, @p2 = N'O''Brien';"], payload
+        "EXECUTE sys.sp_executesql N'SELECT p.Id FROM dbo.Posts AS p /* first */', N'@p1 int,@p2 nvarchar(40)', @p1 = 5, @p2 = N'O''Brien';",
+        "EXECUTE sys.sp_executesql N'SELECT p.Id FROM dbo.Posts AS p /* second */', N'@p1 int,@p2 nvarchar(40)', @p1 = 5, @p2 = N'O''Brien';"], payload
     assert [v["variant_name"] for v in payload["variants"]] == ["original", "first", "second"], payload
     # The values and the list stay in the payload as they were, so the approver sees them and the hash covers them.
     assert payload["parameters"] == [{"name": "@p1", "value": "(5)"}, {"name": "@p2", "value": "N'O''Brien'"}], payload
@@ -1180,7 +1180,7 @@ def case_the_wrapper_writes_the_parameters_in_the_order_of_the_query(mod, env):
 def case_a_query_with_no_parameter_list_is_tested_as_it_is(mod, env):
     out = run_build(mod, env, {FID: passed_check("first")})
     payload = out["requests"][0]["request"]["action"]["payload"]
-    assert [v["variant_sql"] for v in payload["variants"]] == [SQL, "SELECT 1 /* first */"] and "parameters" not in payload, payload
+    assert [v["variant_sql"] for v in payload["variants"]] == [SQL, "SELECT p.Id FROM dbo.Posts AS p /* first */"] and "parameters" not in payload, payload
 
 
 def case_compiled_values_that_the_query_does_not_name_are_not_in_the_action(mod, env):
@@ -1502,7 +1502,7 @@ PARAMETERIZED_FINDINGS = dict(findings=[finding(rows=[row(query_text=PARAMETERIZ
 
 def case_a_parameterized_query_keeps_its_request_id_on_a_rerun(mod, env):
     # The variant holds quotes, so a stored body that is not given back with them undoubled is not the one that was wrapped.
-    quoted_check = {**passed_check("q"), "variants": [{"variant_name": "q", "why": "Test text.", "variant_sql": "SELECT 'x' AS c"}]}
+    quoted_check = {**passed_check("q"), "variants": [{"variant_name": "q", "why": "Test text.", "variant_sql": "SELECT 'x' AS c FROM dbo.Posts AS p"}]}
     first = run_build(mod, env, {FID: quoted_check}, **PARAMETERIZED_FINDINGS)
     assert first["status"] == "ok", first
     prep = mod.prepare(prepare_input(**PARAMETERIZED_FINDINGS), env.config)
@@ -1776,7 +1776,7 @@ def case_a_stored_request_that_is_not_the_request_of_its_action_is_not_reused(mo
     def by_hand(item):
         # A record that a person wrote: an action from make_action, its hash, and an ID that is not the one of the action.
         action = mod.make_action(FID, {"original_sql": SQL}, {"server": "test-server-1", "database": "SourceDb", "query_id": 7},
-                                 [{"variant_name": "by hand", "variant_sql": "SELECT 1 /* by hand */"}], SETTINGS, CONFIG)
+                                 [{"variant_name": "by hand", "variant_sql": "SELECT p.Id FROM dbo.Posts AS p /* by hand */"}], SETTINGS, CONFIG)
         item.update(action=action, payload_hash=approval_gate.payload_hash(action), request_id="0000000000000000")
 
     def of_another_night(item):
