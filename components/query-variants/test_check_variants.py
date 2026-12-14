@@ -6183,7 +6183,7 @@ PLANTS.extend([
     ("390: a route that the original holds is refused in the variant", "    held = set(name_routes(original_sql))", "    held = set()",
      "390-an-original-with-for-xml-path-lets-its-variant-keep-it"),
     ("390: a route is read in a bracketed or double-quoted name and in a string",
-     "    found = {label for label, route in NAME_ROUTES if route.search(named)}", "    found = {label for label, route in NAME_ROUTES if route.search(sql)}",
+     "    found = {label for label, route in NAME_ROUTES if route.search(text)}", "    found = {label for label, route in NAME_ROUTES if route.search(sql)}",
      "390-bracketed-and-double-quoted-names-are-no-routes"),
 ])
 

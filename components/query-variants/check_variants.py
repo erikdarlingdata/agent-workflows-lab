@@ -1461,7 +1461,8 @@ def name_routes(sql):
     """The constructs of NAME_ROUTES that the text holds, by their names, in the order of NAME_ROUTES (#390). A '...' text that runs as a batch
     is read as a text of its own."""
     named, parts, runs, _ = _named_scan(sql)
-    found = {label for label, route in NAME_ROUTES if route.search(named)}
+    text = NAME_MARKS.sub("[]", named)  # a bracketed or double-quoted name is no word
+    found = {label for label, route in NAME_ROUTES if route.search(text)}
     if runs:
         for part in parts:
             found.update(name_routes(part))
