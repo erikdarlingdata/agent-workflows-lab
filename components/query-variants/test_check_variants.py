@@ -3450,6 +3450,8 @@ def cases():
     qi_original = "SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p"
     ev("390-an-original-with-set-quoted-identifier-off-lets-its-variant-keep-it-and-the-rows-in-a-double-quoted-text-are-refused-by-the-weight",
        margin_case(qi_original, dq_proof("SET QUOTED_IDENTIFIER OFF"), dq_count, 0))
+    ev("390-an-original-with-set-quoted-identifier-off-weighs-the-double-quoted-text-of-a-variant-that-has-no-set",
+       margin_case(qi_original, dq_proof("SET NOCOUNT ON"), dq_count, 0))
     ev("390-an-original-with-set-quoted-identifier-off-lets-its-variant-hold-short-double-quoted-texts", named(
         'SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = "abc" AND p.Body <> "def"', original=qi_original))
     ev("390-a-long-double-quoted-name-with-no-set-has-no-weight", named(
@@ -6148,7 +6150,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 1535)
+        self.assertGreaterEqual(len(CASES), 1536)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
@@ -6221,7 +6223,7 @@ PLANTS.extend([
     ("390: ANSI_DEFAULTS is not read as a route", '("ANSI_DEFAULTS", re.compile(r"', '("ANSI_DEFAULTS", re.compile(r"(?!)',
      "390-set-ansi-defaults-off-turns-a-double-quoted-text-into-rows-and-is-refused"),
     ("390: a double-quoted text weighs nothing after SET QUOTED_IDENTIFIER OFF",
-     "    reads_quoted = bool(QUOTE_SWITCHES.intersection(name_routes(sql)))", "    reads_quoted = False",
+     "    reads_quoted = quoted or bool(QUOTE_SWITCHES.intersection(name_routes(sql)))", "    reads_quoted = False",
      "390-an-original-with-set-quoted-identifier-off-lets-its-variant-keep-it-and-the-rows-in-a-double-quoted-text-are-refused-by-the-weight"),
 ])
 

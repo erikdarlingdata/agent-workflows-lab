@@ -1403,16 +1403,17 @@ def literal_weight(chars):
 
 
 @functools.lru_cache(maxsize=8)
-def literal_list(sql):
-    """[(written, weight)], the literals of the text in order (#390). A '...' text that runs as a batch, under EXEC or sp_executesql (runs_parts),
+def literal_list(sql, quoted=False):
+    """[(written, weight)], the literals of the text in order (#390). A double-quoted text weighs as a string when the text holds QUOTED_IDENTIFIER or
+    ANSI_DEFAULTS, or when quoted is true (the original holds one, and its session setting stays for the variant). A '...' text that runs as a batch, under EXEC or sp_executesql (runs_parts),
     stands for the literals inside it, and for itself when it holds none, so that a text with a run of its own somewhere cannot hide a string in it."""
     _, parts, runs, literals = _named_scan(sql)
-    reads_quoted = bool(QUOTE_SWITCHES.intersection(name_routes(sql)))
+    reads_quoted = quoted or bool(QUOTE_SWITCHES.intersection(name_routes(sql)))
     found = []
     for kind, at, chars, written in literals:
         if kind == "double" and not reads_quoted:
             continue  # a name, as QUOTED_IDENTIFIER is ON unless the text turns it OFF
-        inside = literal_list(parts[at]) if kind in ("string", "double") and runs else ()
+        inside = literal_list(parts[at], quoted) if kind in ("string", "double") and runs else ()
         found.extend(inside or ((written, literal_weight(chars)),))
     return tuple(found)
 
@@ -1429,7 +1430,8 @@ def variant_literal_count(sql, original_sql):
     held = {written for written, _ in literal_list(original_sql)}
     free = REUSE_FACTOR * len(literal_list(original_sql))
     total = 0
-    for written, weight in literal_list(sql):
+    # an original that holds QUOTED_IDENTIFIER or ANSI_DEFAULTS leaves the setting on for its variants, so their double-quoted texts weigh too
+    for written, weight in literal_list(sql, bool(QUOTE_SWITCHES.intersection(name_routes(original_sql)))):
         if written in held and free > 0:
             free -= 1
         else:

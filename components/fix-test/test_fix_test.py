@@ -3227,6 +3227,8 @@ def problems_variant_reads_390():
          [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")]),
         ("an original with SET QUOTED_IDENTIFIER OFF lets its variant keep it, and the rows in a double-quoted text are refused by the weight", qi_original,
          dq_proof("SET QUOTED_IDENTIFIER OFF"), [margin_390(dq_count, 0)]),
+        ("an original with SET QUOTED_IDENTIFIER OFF weighs the double-quoted text of a variant that has no SET", qi_original,
+         dq_proof("SET NOCOUNT ON"), [margin_390(dq_count, 0)]),
         ("an original with SET QUOTED_IDENTIFIER OFF lets its variant hold short double-quoted texts", qi_original,
          'SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = "abc" AND p.Body <> "def";', []),
         ("a long double-quoted name with no SET has no weight", plain_original, 'SELECT p.Id AS "' + "n" * 200 + '" FROM dbo.Posts AS p;', []),
@@ -4079,7 +4081,7 @@ DEFECTS = [
     ("V390-17 QUOTED_IDENTIFIER is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "QUOTED_IDENTIFIER"), "problems_variant_reads_390"),
     ("V390-18 ANSI_DEFAULTS is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "ANSI_DEFAULTS"), "problems_variant_reads_390"),
     ("V390-19 a double-quoted text weighs nothing after SET QUOTED_IDENTIFIER OFF", "literal_list",
-     planted_function("literal_list", "    reads_quoted = bool(QUOTE_SWITCHES.intersection(name_routes(sql)))", "    reads_quoted = False"), "problems_variant_reads_390"),
+     planted_function("literal_list", "    reads_quoted = quoted or bool(QUOTE_SWITCHES.intersection(name_routes(sql)))", "    reads_quoted = False"), "problems_variant_reads_390"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),

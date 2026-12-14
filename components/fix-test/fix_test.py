@@ -1909,14 +1909,14 @@ def dotted_name(tokens, at):
     return before or after
 
 
-def literal_list(sql):
+def literal_list(sql, quoted=False):
     """[(written, weight)], the literals of the text in order (#390), or None when the text cannot be cut. A string is one token, and a name, a comment
-    and a bracketed name hold none, nor does a double-quoted name unless the text holds QUOTED_IDENTIFIER or ANSI_DEFAULTS, where each double-quoted text
+    and a bracketed name hold none, nor does a double-quoted name unless the text holds QUOTED_IDENTIFIER or ANSI_DEFAULTS (or quoted is true: the original holds one), where each double-quoted text
     that is no piece of a dotted name weighs as a string; a number is read from the rest of the text, where each of those is white space."""
     tokens = sql_tokens(sql)
     if tokens is None:
         return None
-    reads_quoted = bool(QUOTE_SWITCHES.intersection(name_routes(sql)))
+    reads_quoted = quoted or bool(QUOTE_SWITCHES.intersection(name_routes(sql)))
     rest, found = [" "] * len(sql), []
     for at, (kind, text, after_comment, start, end) in enumerate(tokens):
         if kind == "string":
@@ -1939,7 +1939,9 @@ def literal_count(sql):
 def variant_literal_count(sql, original):
     """The weight of the literals of a variant against its original (#390): each reuse of a literal text of the original weighs nothing, up to
     REUSE_FACTOR times the count of the original's literals, and the rest weigh as usual. None when either text cannot be cut."""
-    mine, theirs = literal_list(sql), literal_list(original)
+    theirs = literal_list(original)
+    # an original that holds QUOTED_IDENTIFIER or ANSI_DEFAULTS leaves the setting on for its variants, so their double-quoted texts weigh too
+    mine = literal_list(sql, theirs is not None and bool(QUOTE_SWITCHES.intersection(name_routes(original))))
     if mine is None or theirs is None:
         return None
     held = {written for written, _ in theirs}
