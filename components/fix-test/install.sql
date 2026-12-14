@@ -2423,6 +2423,10 @@ DECLARE
     @sql nvarchar(max),
     @colid integer,
     @set nvarchar(400) = N'SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET CONCAT_NULL_YIELDS_NULL ON; SET ARITHABORT ON; SET NUMERIC_ROUNDABORT OFF; ',
+    @objid integer,
+    @idcolid integer,
+    @idname sysname,
+    @idtype sysname,
     @work sysname,
     @target nvarchar(517),
     @columns nvarchar(max),
@@ -2527,35 +2531,12 @@ BEGIN
             BEGIN
                 SELECT TOP (1)
                     @colid = c.col_id,
-                    @target = QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name),
-                    @columns = x.columns_list,
-                    @mapped = x.mapped_list
+                    @objid = c.object_id,
+                    @idcolid = c.column_id,
+                    @idname = c.column_name,
+                    @idtype = c.type_name,
+                    @target = QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name)
                 FROM #ctl_cols AS c
-                CROSS APPLY
-                (
-                    SELECT
-                        columns_list =
-                            STRING_AGG(CONVERT(nvarchar(max), QUOTENAME(k.name)), N', ') WITHIN GROUP (ORDER BY k.column_id),
-                        mapped_list =
-                            STRING_AGG
-                            (
-                                CONVERT
-                                (
-                                    nvarchar(max),
-                                    CASE
-                                        WHEN k.column_id = c.column_id
-                                        THEN N'CASE WHEN w.old_value IS NULL THEN t.' + QUOTENAME(k.name) + N' ELSE CONVERT(' + c.type_name + N', w.cur_value) END AS ' + QUOTENAME(k.name)
-                                        ELSE N't.' + QUOTENAME(k.name)
-                                    END
-                                ),
-                                N', '
-                            )
-                            WITHIN GROUP (ORDER BY k.column_id)
-                    FROM [$(control_db)].sys.columns AS k
-                    WHERE k.object_id = c.object_id
-                    AND   k.is_computed = 0
-                    AND   k.system_type_id <> 189
-                ) AS x
                 WHERE c.group_id = @g
                 AND   c.is_identity = 1
                 AND   c.col_id > @colid
@@ -2568,14 +2549,35 @@ BEGIN
                 END;
 
                 SELECT
+                    @columns =
+                        STRING_AGG(CONVERT(nvarchar(max), QUOTENAME(k.name)), N', ') WITHIN GROUP (ORDER BY k.column_id),
+                    @mapped =
+                        STRING_AGG
+                        (
+                            CONVERT
+                            (
+                                nvarchar(max),
+                                CASE
+                                    WHEN k.column_id = @idcolid
+                                    THEN N'CASE WHEN w.old_value IS NULL THEN t.' + QUOTENAME(k.name) + N' ELSE CONVERT(' + @idtype + N', w.cur_value) END AS ' + QUOTENAME(k.name)
+                                    ELSE N't.' + QUOTENAME(k.name)
+                                END
+                            ),
+                            N', '
+                        )
+                        WITHIN GROUP (ORDER BY k.column_id)
+                FROM [$(control_db)].sys.columns AS k
+                WHERE k.object_id = @objid
+                AND   k.is_computed = 0
+                AND   k.system_type_id <> 189;
+
+                SELECT
                     @work = N'ctl_work_' + REPLACE(CONVERT(nvarchar(36), NEWID()), N'-', N'');
 
                 SELECT
                     @sql =
                         @set + N'SELECT ' + @mapped + N' INTO dbo.' + QUOTENAME(@work) + N' FROM ' + @target + N' AS t LEFT JOIN #ctl_w AS w ON w.old_value = CONVERT(bigint, t.'
-                        + QUOTENAME(c.column_name) + N');'
-                FROM #ctl_cols AS c
-                WHERE c.col_id = @colid;
+                        + QUOTENAME(@idname) + N');';
 
                 EXECUTE [$(control_db)].sys.sp_executesql
                     @sql;
