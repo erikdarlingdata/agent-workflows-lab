@@ -46,7 +46,7 @@ What it does:
        made would fire on the GRANT and DENY of this script, run as the admin. Step 6 reads both as each agents' login too.
        Before the first statement that the script runs in the copy, of any kind, a batch reads sys.triggers where parent_class = 0 and stops with error 50015 when the
        copy holds a database DDL trigger, enabled or disabled, other than fix_test_no_switch with exactly the definition that this script makes (the SHA-256 of
-       sys.sql_modules.definition is compared), because such a trigger would fire on the script's own DENY, GRANT and CREATE OR ALTER TRIGGER as the admin (#391).
+       sys.sql_modules.definition is compared), because such a trigger would fire on the script's own DENY, GRANT and CREATE TRIGGER as the admin (#391).
        The message names each trigger and says to read and remove it, then run the install again.
     2. Creates the login fix_test, or sets its password again when it exists. The password is only the value of PASSWORD in a
        plain CREATE LOGIN or ALTER LOGIN, so that no batch that SQL Server records holds it (#472). The batch after it refuses an
@@ -193,17 +193,17 @@ GO
 
 /*
 The proof that the copy holds no database DDL trigger of its own (#391, round 2). This is the first batch that reads the copy for this purpose and it comes before
-the first statement that the script runs in the copy, of any kind: the DENY, GRANT and CREATE OR ALTER TRIGGER statements below are database DDL events, and a
+the first statement that the script runs in the copy, of any kind: the DENY, GRANT and CREATE TRIGGER statements below are database DDL events, and a
 database DDL trigger that is already in the copy, made by the agents' principal while it held db_ddladmin, fires on each of them with the identity and the rights
 of the admin who runs this script. The DENY of ALTER ANY DATABASE DDL TRIGGER below stops new ones only. The proof of the owners does not see one (a database DDL
 trigger has no owner in sys.objects), and the snapshot would take it as the baseline. The batch reads sys.triggers where parent_class = 0 (a SELECT fires nothing)
 and stops with error 50015, naming each trigger, when it holds any database DDL trigger, enabled or disabled, other than fix_test_no_switch with exactly the
 definition that this script makes: the SHA-256 of sys.sql_modules.definition is compared with that of the text below, since a trigger can be made under that name
 before the first install. A rerun over the trigger of an earlier install passes. The text of the trigger is kept here once, in the temp table #fix_test_no_switch,
-and the batch that makes the trigger reads it from there. It starts at the word CREATE, so it is what sys.sql_modules.definition holds.
+and the batch that makes the trigger reads it from there. It is a plain CREATE TRIGGER, so it is what sys.sql_modules.definition holds (measured: SQL Server stores CREATE OR ALTER TRIGGER with the words OR ALTER blanked, so that text would not be what the hash compares). The batch that makes the trigger runs it only when the copy has no trigger of that name, and enables the one that is there otherwise, so that a rerun keeps the object_id that the snapshot holds.
 */
 DECLARE
-    @no_switch nvarchar(max) = N'CREATE OR ALTER TRIGGER fix_test_no_switch
+    @no_switch nvarchar(max) = N'CREATE TRIGGER fix_test_no_switch
 ON DATABASE
 FOR ALTER_TABLE
 AS
@@ -1130,7 +1130,7 @@ SWITCH in any letter case (CHARINDEX with the case-insensitive collation of the 
 ends the transaction and stops with error 50014. It refuses every SWITCH of the copy, not only of a table of the snapshot, so a name that holds the word (a table
 named switchboard) is refused too. The trigger is made here by the admin, so it is owned by dbo, and the agents cannot disable or drop it (ALTER ANY DATABASE DDL
 TRIGGER is denied to them above and read in step 6). It comes after every check above and before the snapshot, which holds it as a row of the kind
-database_ddl_trigger, so a drop, an ALTER or a DISABLE of it is refused by the compare. A rerun makes it again with the same text.
+database_ddl_trigger, so a drop, an ALTER or a DISABLE of it is refused by the compare. A rerun finds it there with the same text, which the proof of the strays checked, and enables it.
 */
 DECLARE
     @no_switch nvarchar(max);
@@ -1139,7 +1139,21 @@ SELECT
     @no_switch = n.definition
 FROM #fix_test_no_switch AS n;
 
-EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;
+IF NOT EXISTS
+(
+    SELECT
+        1/0
+    FROM [$(copy_db)].sys.triggers AS tr
+    WHERE tr.parent_class = 0
+    AND   tr.name = N'fix_test_no_switch'
+)
+BEGIN
+    EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;
+END;
+ELSE
+BEGIN
+    EXECUTE [$(copy_db)].sys.sp_executesql N'ENABLE TRIGGER fix_test_no_switch ON DATABASE;';
+END;
 GO
 
 /*
