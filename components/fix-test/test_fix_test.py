@@ -1893,7 +1893,7 @@ def problems_approval():
     bad_signature = ["the signature of the token does not verify against the approver's public key"]
     not_compact = ["approval_token is not a compact token of three base64url parts"]
     other = make_action()
-    other["payload"]["variants"][1]["variant_sql"] = "UPDATE dbo.Posts SET Score = 0; SELECT 1;"
+    other["payload"]["variants"][1]["variant_sql"] = "UPDATE dbo.Posts SET Score = 0; SELECT p.Id FROM dbo.Posts AS p;"
     for label, want, extra in [
             ("no token", ["approval_token is missing"], {"doc_changes": {"approval_token": KeyError}}),
             ("a blank token", ["approval_token is missing"], {"doc_changes": {"approval_token": "  "}}),

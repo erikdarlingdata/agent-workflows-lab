@@ -3390,7 +3390,7 @@ def cases():
         sources = sorted(check_variants.table_sources(original))
         silent = [t for t in texts if check_variants.reads_none_of_the_originals(t, original)]
         changes = {}
-        if silent and len(silent) == len(texts) and original == ORIGINAL:
+        if silent and len(silent) == len(texts) and original == ORIGINAL and not name.startswith("386-"):
             original = "SELECT 12345 AS cqv_no_object"
         elif silent:
             changes = {t: t + "\n;SELECT 1 FROM " + ".".join(sources[0]) for t in silent}

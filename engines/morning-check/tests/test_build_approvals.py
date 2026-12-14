@@ -1309,9 +1309,11 @@ def case_each_passed_variant_must_pass_the_variants_check_again(mod, env):
     # The names of rule 30 are compared in the case that they are written in, so DBO.POSTS is not the dbo.Posts of the original (#386).
     unnamed = ("variant 'a': the text reads DBO.POSTS, an object that the original does not name, and a variant may read only the "
                "objects that the original names, so the check refuses it")
-    cases = [(SQL.upper().replace(" ", "  "), "a", [again, unnamed]),
-             ("SELECT 1\nGO\nSELECT 2", "a", ["variant 'a': a line holds only GO, which ends the batch"]),
-             ("USE master\nSELECT 1", "a", ["variant 'a': the text holds USE, which changes the database"])]
+    # DBO.POSTS is no read of the dbo.Posts of the original either, so the source guard of #390 refuses the text as well.
+    none = "variant 'a': the text reads none of the objects that the original reads, so its results cannot come from the data, and the check refuses it"
+    cases = [(SQL.upper().replace(" ", "  "), "a", [again, unnamed, none]),
+             ("SELECT p.Id FROM dbo.Posts AS p\nGO\nSELECT 2", "a", ["variant 'a': a line holds only GO, which ends the batch"]),
+             ("USE master\nSELECT p.Id FROM dbo.Posts AS p", "a", ["variant 'a': the text holds USE, which changes the database"])]
     for text, name, expected in cases:
         check = passed_check(name)
         check["variants"][0]["variant_sql"] = text
@@ -1593,7 +1595,7 @@ def edited_stored_request(mod, mutate, names=("first", "second"), whole=False, e
 
 def case_a_stored_request_with_an_edited_variant_is_not_reused(mod, env):
     reason = "a stored variant does not pass the variants check again" + HINT
-    go = {"variant_sql": "SELECT 1\nGO\nSELECT 2"}
+    go = {"variant_sql": "SELECT p.Id FROM dbo.Posts AS p\nGO\nSELECT 2"}
     cases = {
         # Probe Q7d of the review: a GO line and the name Original, in the file on disk.
         "a GO line and the name Original": (lambda v: v[1].update(variant_name="Original", **go), "ok",
@@ -1601,13 +1603,15 @@ def case_a_stored_request_with_an_edited_variant_is_not_reused(mod, env):
                                              "variant 'Original': the name is 'original', which labels the original text, "
                                              "so a variant may not carry it"]),
         "a GO line": (lambda v: v[1].update(**go), "ok", ["variant 'first': a line holds only GO, which ends the batch"]),
-        "a USE statement": (lambda v: v[2].update(variant_sql="USE master"), "ok",
+        "a USE statement": (lambda v: v[2].update(variant_sql="USE master\nSELECT p.Id FROM dbo.Posts AS p"), "ok",
                             ["variant 'second': the text holds USE, which changes the database"]),
         "the original text": (lambda v: v[1].update(variant_sql=SQL.lower()), "ok",
                               ["variant 'first': the text is the original after comments, brackets, a last semicolon, "
                                "white space and letter case are normalized",
                                "variant 'first': the text reads dbo.posts, an object that the original does not name, and a variant "
-                               "may read only the objects that the original names, so the check refuses it"]),
+                               "may read only the objects that the original names, so the check refuses it",
+                               "variant 'first': the text reads none of the objects that the original reads, so its results cannot come "
+                               "from the data, and the check refuses it"]),
         "two names that are one": (lambda v: v[2].update(variant_name=" FIRST"), "ok",
                                    ["variant ' FIRST': an earlier variant has the same name"]),
         "a text that is no text": (lambda v: v[1].update(variant_sql=5), "precondition",
@@ -1765,7 +1769,7 @@ def case_an_investigation_that_could_not_run_is_not_a_quiet_night(mod, env):
 def case_a_stored_request_that_is_not_the_request_of_its_action_is_not_reused(mod, env):
     # Edits that the variants check and the compare of the action both pass: `True == 1` and `2.0 == 2` in Python, and a variant
     # text that is as good as the agent's own (field-1's probes of PR 58). The hash of the stored action tells.
-    by_hand_sql = "SELECT 2 /* edited by hand */"
+    by_hand_sql = "SELECT p.Id FROM dbo.Posts AS p /* edited by hand */"
     edits = {
         "a variant text that is as good as the agent's": (lambda a: a["payload"]["variants"][1].update(variant_sql=by_hand_sql), True),
         "a variant_id that is true": (lambda a: a["payload"]["variants"][0].update(variant_id=True), True),
