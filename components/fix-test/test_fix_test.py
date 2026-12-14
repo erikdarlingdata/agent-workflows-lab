@@ -8072,8 +8072,9 @@ class LiveTests(unittest.TestCase):
     def install_sql_remakes_the_schema_bound_modules(self, install_sql):
         """#395: a table with an identity primary key under an indexed view WITH SCHEMABINDING (and a view on that view, and a function) is changed in the twin,
         has no IDENTITY there, and the view, the nested view and the function are there again with no index. A second view on it that reads it WITH (NOEXPAND) cannot be made
-        again: it is named in a printed line and the rebuild of the table stands. A variant with NOEXPAND on the view matches on the copy and is
-        read as uncontrolled on the twin (Msg 8171), and a variant without the hint is counted."""
+        again: it is named in a printed line and the rebuild of the table stands. A variant with a hint that the twin rejects (NOEXPAND on the view, or an index hint on the
+        index that the copy has) matches on the copy and is read as uncontrolled on the twin, and a variant that the twin runs is counted. Each hinted text is run in the twin
+        as the admin first, so the step's reading is compared with what the twin does with it."""
         def body(code, text):
             self.assertEqual(code, 0, "the install failed: " + text[:600])
             v = twin_values(twin_change_sql() + twin_modules_sql())
@@ -8086,14 +8087,32 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(v["bound"], "3", "the view, the nested view and the function are not all there again WITH SCHEMABINDING in the twin")
             self.assertEqual(v["nested"], "1", "the nested view is not schema-bound on the view in the twin")
             self.assertEqual((v["v3_copy"], v["v3_twin"]), ("1", "0"), "the view that reads the view WITH (NOEXPAND) is made again in the twin, or is not in the copy")
-            self.assertTrue(re.search(r"awl_ctl_v3 \(WITH SCHEMABINDING on dbo\.awl_ctl_parent\) could not be made again: Msg \d+", text), "the view that cannot be made again is not named: " + text[:400])
+            named = re.search(r"awl_ctl_v3 \(WITH SCHEMABINDING on dbo\.awl_ctl_parent\) could not be made again: Msg \d+[^\r\n]{0,200}", text)
+            self.assertTrue(named, "the view that cannot be made again is not named: " + text[:400])
+            print("\nTWIN-LINE " + named.group(0)[:260], file=sys.stderr)
             self.assertNotIn("awl_ctl_v2 (WITH SCHEMABINDING", text, "the nested view could not be made again")
+            # Each hinted variant is run in the twin as the admin first, so that the step's reading is compared with what the twin does with the text.
             original = "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WHERE v.Id <= 20;"
+            hinted = {2: "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND) WHERE v.Id <= 20;",
+                      4: "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND, INDEX (IX_awl_ctl_v1)) WHERE v.Id <= 20;"}
+            rejected = {}
+            for vid, hint_text in hinted.items():
+                probe_code, probe = live_admin(f"SET NOCOUNT ON;\nUSE [{twin_name()}];\nGO\n{hint_text.replace('SELECT v.Id', 'SELECT COUNT_BIG(*)', 1)}\nGO\n")
+                flat = " ".join(probe.split())
+                rejected[vid] = probe_code != 0
+                if rejected[vid]:
+                    self.assertTrue(fix_test.NOEXPAND_ERROR.search(flat) or fix_test.INDEX_HINT_ERROR.search(flat), f"the twin fails variant {vid} with another error: " + flat[:300])
+                print(f"\nTWIN-PROBE variant {vid} as the admin in the twin: " + (flat[flat.find('Msg'):][:200] if rejected[vid] else "runs"), file=sys.stderr)
+            self.assertTrue(any(rejected.values()), "the twin runs both hints on a view with no index, so the case reads no uncontrolled variant")
             out = self.control_run([{"variant_id": 1, "variant_name": "original", "variant_sql": original},
-                                    {"variant_id": 2, "variant_name": "noexpand", "variant_sql": "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND) WHERE v.Id <= 20;"},
-                                    {"variant_id": 3, "variant_name": "plain", "variant_sql": "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WHERE 20 >= v.Id;"}])
-            self.assertEqual((out["status"], out["matching"]), ("ok", [3]), out)
-            self.assertTrue(any("NOEXPAND" in r and "awl_ctl_v1" in r and "uncontrolled" in r for r in out["reasons"]), out["reasons"])
+                                    {"variant_id": 2, "variant_name": "noexpand", "variant_sql": hinted[2]},
+                                    {"variant_id": 3, "variant_name": "plain", "variant_sql": "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WHERE 20 >= v.Id;"},
+                                    {"variant_id": 4, "variant_name": "noexpand and index", "variant_sql": hinted[4]}])
+            self.assertEqual(out["status"], "ok", out["reasons"])
+            self.assertEqual(out["matching"], [3] + [vid for vid in (2, 4) if not rejected[vid]], out["reasons"])
+            for vid, is_rejected in rejected.items():
+                if is_rejected:
+                    self.assertTrue(any(r.startswith(f"variant {vid} is not counted as matching") and "uncontrolled" in r and "awl_ctl_v1" in r for r in out["reasons"]), out["reasons"])
         self.twin_with_modules(install_sql, body)
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
