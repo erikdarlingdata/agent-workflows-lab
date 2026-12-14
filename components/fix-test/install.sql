@@ -4,7 +4,7 @@ Install the login that fix-test runs as.
 Run it as a login that can create logins and users, read password hashes and change rights in master and in the copy (a sysadmin), on the instance that holds the copy:
 
     set fix_test_password=<a password you generated, with no single quote and no dollar sign>
-    sqlcmd -S <your test instance> -E -b -i components/fix-test/install.sql -v copy_db=<the copy> agents_principal=<user or role>
+    sqlcmd -S <your test instance> -E -b -i components/fix-test/install.sql -v copy_db=<the copy> agents_principal=<user or role> retake_snapshot=0
 
 The password is a sqlcmd variable. Pass it in the environment, as above, and not with -v, so
 that it is never on a command line. agents_principal is the database user or role in the copy
@@ -74,6 +74,15 @@ What it does:
        collections, sequences, procedures and functions, or the definition of any module, so it could not read what the snapshot holds. The
        proof of step 6 then reads INSERT, UPDATE, DELETE, ALTER and CONTROL on that table as each agents' login, and stops with error 50012
        when any is 1.
+   11. Writes the snapshot of the copy (see below) when the table holds no row for this copy's name and create_date, or when
+       retake_snapshot is 1. The variable has no default: sqlcmd takes a value that :setvar gives over a value of -v, and stops on a variable
+       that is not defined, so pass retake_snapshot=0 for an ordinary run and retake_snapshot=1 to take the snapshot again.
+
+The snapshot is the catalog of the copy as it is when this runs: each user object (schema, name, type, object_id, create_date), the columns of each
+table and view, a hash of each module's definition, the row count of each heap or clustered index, and the schemas, user types, XML schema
+collections, partition functions and schemes, sequences, synonyms and extended properties. It is the baseline that the step compares the copy
+with (part 2 of #391), because the agents' principal holds db_ddladmin and can change what the step reads. A rerun on the same copy does not take
+it again, since the changes of the agents since the first run would then be the baseline; a copy that is made again has a new create_date and gets its own.
 
 It sets nothing on any other database, and it gives the login no server permission and no
 right to change data. A rerun makes those states true again, and it does not undo anything
@@ -864,6 +873,274 @@ BEGIN
             + N'. A DENY VIEW DEFINITION hides an object from the step''s check, and the right on it still works. Remove the DENY or the right and run this again.';
 
     THROW 50007, @message, 1;
+END;
+GO
+
+/*
+The snapshot of the copy (#391). It is written when master.dbo.fix_test_copy_catalog holds no row for the name of this copy and its create_date, or when
+retake_snapshot is 1, and then it replaces every row of this name. It comes after every check above and before the last batch, so an install that stops
+earlier leaves no snapshot for this copy and the step that compares with it refuses. A second run on the same copy does not take it again, since the changes
+of the agents since the first run would pass as the baseline. A copy that is made again has a new create_date and gets a new one.
+Each row is one item: the kind, the schema, the name, the type, the object_id and create_date when it has them, and a value. modify_date is not read, since an
+index or a statistic changes it. The kinds are object (every user object of sys.objects), columns (the column list of a table or a view, with the hash of a
+computed column), module (the hash of the definition), row_count (the rows of a heap or of a clustered index), schema (with its owner), type, xml_schema_collection,
+partition_function (with its boundary values), partition_scheme, sequence (without its current value), synonym (with its base object) and extended_property
+(the name and the hash of the value).
+*/
+DECLARE
+    @copy_name sysname = DB_NAME(),
+    @copy_create_date datetime =
+    (
+        SELECT
+            d.create_date
+        FROM sys.databases AS d
+        WHERE d.database_id = DB_ID()
+    ),
+    @retake integer = $(retake_snapshot);
+
+IF @retake = 1
+OR NOT EXISTS
+   (
+       SELECT
+           1/0
+       FROM [master].dbo.fix_test_copy_catalog AS c
+       WHERE c.copy_name = @copy_name
+       AND   c.copy_create_date = @copy_create_date
+   )
+BEGIN
+    DELETE
+        c
+    FROM [master].dbo.fix_test_copy_catalog AS c
+    WHERE c.copy_name = @copy_name;
+
+    INSERT
+        [master].dbo.fix_test_copy_catalog
+    (
+        copy_name,
+        copy_create_date,
+        kind,
+        schema_name,
+        object_name,
+        object_type,
+        object_id,
+        create_date,
+        value
+    )
+    SELECT
+        @copy_name,
+        @copy_create_date,
+        s.kind,
+        s.schema_name,
+        s.object_name,
+        s.object_type,
+        s.object_id,
+        s.create_date,
+        s.value
+    FROM
+    (
+        SELECT
+            kind = 'object',
+            schema_name = SCHEMA_NAME(o.schema_id),
+            object_name = o.name,
+            object_type = o.type,
+            object_id = o.object_id,
+            create_date = o.create_date,
+            value = CONVERT(nvarchar(max), NULL)
+        FROM sys.objects AS o
+        WHERE o.is_ms_shipped = 0
+
+        UNION ALL
+
+        SELECT
+            'columns',
+            SCHEMA_NAME(o.schema_id),
+            o.name,
+            o.type,
+            o.object_id,
+            o.create_date,
+            (
+                SELECT
+                    STRING_AGG
+                    (
+                        CONVERT
+                        (
+                            nvarchar(max),
+                            CONCAT
+                            (
+                                c.column_id, N':', c.name, N':', c.user_type_id, N':', c.max_length, N':', c.precision, N':', c.scale, N':',
+                                c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',
+                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)
+                            )
+                        ),
+                        N','
+                    )
+                    WITHIN GROUP (ORDER BY c.column_id)
+                FROM sys.columns AS c
+                LEFT JOIN sys.computed_columns AS cc
+                  ON  cc.object_id = c.object_id
+                  AND cc.column_id = c.column_id
+                WHERE c.object_id = o.object_id
+            )
+        FROM sys.objects AS o
+        WHERE o.is_ms_shipped = 0
+        AND   o.type IN ('U', 'V')
+
+        UNION ALL
+
+        SELECT
+            'module',
+            SCHEMA_NAME(o.schema_id),
+            o.name,
+            o.type,
+            o.object_id,
+            o.create_date,
+            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)
+        FROM sys.sql_modules AS m
+        JOIN sys.objects AS o
+          ON o.object_id = m.object_id
+        WHERE o.is_ms_shipped = 0
+
+        UNION ALL
+
+        SELECT
+            'row_count',
+            SCHEMA_NAME(o.schema_id),
+            o.name,
+            o.type,
+            o.object_id,
+            o.create_date,
+            CONVERT(nvarchar(30), SUM(p.rows))
+        FROM sys.objects AS o
+        JOIN sys.partitions AS p
+          ON  p.object_id = o.object_id
+          AND p.index_id IN (0, 1)
+        WHERE o.is_ms_shipped = 0
+        AND   o.type IN ('U', 'V')
+        GROUP BY
+            o.schema_id,
+            o.name,
+            o.type,
+            o.object_id,
+            o.create_date
+
+        UNION ALL
+
+        SELECT
+            'schema',
+            sc.name,
+            N'',
+            N'SCHEMA',
+            NULL,
+            NULL,
+            USER_NAME(sc.principal_id)
+        FROM sys.schemas AS sc
+        WHERE sc.schema_id < 16384
+        AND   sc.name NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest')
+
+        UNION ALL
+
+        SELECT
+            'type',
+            SCHEMA_NAME(t.schema_id),
+            t.name,
+            N'TYPE',
+            NULL,
+            NULL,
+            CONCAT(t.user_type_id, N':', t.system_type_id, N':', t.max_length, N':', t.precision, N':', t.scale, N':', t.is_nullable, N':', t.is_table_type)
+        FROM sys.types AS t
+        WHERE t.is_user_defined = 1
+
+        UNION ALL
+
+        SELECT
+            'xml_schema_collection',
+            SCHEMA_NAME(x.schema_id),
+            x.name,
+            N'XML SCHEMA COLLECTION',
+            NULL,
+            x.create_date,
+            CONVERT(nvarchar(20), x.xml_collection_id)
+        FROM sys.xml_schema_collections AS x
+        WHERE x.schema_id <> SCHEMA_ID(N'sys')
+
+        UNION ALL
+
+        SELECT
+            'partition_function',
+            N'',
+            pf.name,
+            N'PARTITION FUNCTION',
+            NULL,
+            pf.create_date,
+            CONCAT
+            (
+                pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',
+                (
+                    SELECT
+                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)
+                    FROM sys.partition_range_values AS r
+                    WHERE r.function_id = pf.function_id
+                )
+            )
+        FROM sys.partition_functions AS pf
+
+        UNION ALL
+
+        SELECT
+            'partition_scheme',
+            N'',
+            ps.name,
+            N'PARTITION SCHEME',
+            NULL,
+            NULL,
+            CONCAT(ps.data_space_id, N':', ps.function_id)
+        FROM sys.partition_schemes AS ps
+
+        UNION ALL
+
+        SELECT
+            'sequence',
+            SCHEMA_NAME(q.schema_id),
+            q.name,
+            q.type,
+            q.object_id,
+            q.create_date,
+            CONCAT
+            (
+                CONVERT(nvarchar(100), q.start_value), N':', CONVERT(nvarchar(100), q.increment), N':', CONVERT(nvarchar(100), q.minimum_value), N':',
+                CONVERT(nvarchar(100), q.maximum_value), N':', q.is_cycling, N':', q.user_type_id
+            )
+        FROM sys.sequences AS q
+
+        UNION ALL
+
+        SELECT
+            'synonym',
+            SCHEMA_NAME(sy.schema_id),
+            sy.name,
+            sy.type,
+            sy.object_id,
+            sy.create_date,
+            sy.base_object_name
+        FROM sys.synonyms AS sy
+
+        UNION ALL
+
+        SELECT
+            'extended_property',
+            ISNULL(CASE e.class WHEN 1 THEN OBJECT_SCHEMA_NAME(e.major_id) WHEN 3 THEN SCHEMA_NAME(e.major_id) END, N''),
+            CASE e.class
+                WHEN 0 THEN N''
+                WHEN 1 THEN ISNULL(OBJECT_NAME(e.major_id), N'') + CASE WHEN e.minor_id > 0 THEN N'.' + ISNULL(COL_NAME(e.major_id, e.minor_id), N'') ELSE N'' END
+                WHEN 3 THEN N''
+                ELSE CONCAT(e.major_id, N':', e.minor_id)
+            END,
+            e.class_desc,
+            CASE e.class WHEN 1 THEN e.major_id END,
+            NULL,
+            CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))
+        FROM sys.extended_properties AS e
+    ) AS s;
 END;
 GO
 
