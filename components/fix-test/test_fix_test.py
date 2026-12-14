@@ -121,7 +121,8 @@ GOOD_CHECKS = {
     "instance_settings_on": "0", "instance_settings_on_names": "NULL", "is_trustworthy": "0", "is_db_chaining": "0",
     "harness_exists": "1", "harness_executable": "1", "harness_definition_visible": "1", "harness_sha256": HARNESS_HASH.upper(),
     "harness_unchanged": "1", "harness_executes_as": "0", "harness_signatures": "0", "local_object_absent": "1", "deny_execute_in_copy": "1",
-    "master_changing_rights": "0", "no_temp_synonym": "1", "no_other_deny": "1"}
+    "master_changing_rights": "0", "no_temp_synonym": "1", "no_other_deny": "1",
+    "catalog_snapshot_present": "1", "catalog_differences": "0", "catalog_differences_names": "NULL"}
 
 
 def check_row(**changes):
@@ -636,6 +637,8 @@ def extra(name, count, names=None):
     return {name: str(count), name + "_names": names or "NULL"}
 
 
+CATALOG_NO_SNAPSHOT = 'master.dbo.fix_test_copy_catalog holds no snapshot of this copy for its name and create_date: the copy has no snapshot, or it was made again since. The admin takes one with install.sql, run on the copy with retake_snapshot=1'
+
 RIGHTS_CASES = [
     ("database", {"database_name": "Prod", "database_is_copy": "0"}, ["the connection is in database 'Prod', not the configured copy 'CopyDb'"]),
     ("marker", {"marker_present": "0", "marker_matches": "0"}, ["the database has no extended property agent_workflows_copy"]),
@@ -686,6 +689,14 @@ RIGHTS_CASES = [
     ("no answer for the temp synonym", {"no_temp_synonym": "NULL"}, [TEMP_SYNONYM_REASON]),
     ("other DENY", {"no_other_deny": "0"}, [OTHER_DENY_REASON]),
     ("no answer for the other DENY", {"no_other_deny": "NULL"}, [OTHER_DENY_REASON]),
+    ("no snapshot", {"catalog_snapshot_present": "0", "catalog_differences": "17", "catalog_differences_names": "columns dbo.Posts added"}, [CATALOG_NO_SNAPSHOT]),
+    ("no answer for the snapshot", {"catalog_snapshot_present": "NULL"}, [CATALOG_NO_SNAPSHOT]),
+    ("catalog changed", extra("catalog_differences", 3, "columns dbo.Posts changed, object dbo.s_t added, row_count dbo.Posts changed"),
+     ["the catalog of the copy differs from its snapshot in 3 items: columns dbo.Posts changed, object dbo.s_t added, row_count dbo.Posts changed"]),
+    ("catalog changed in one item", extra("catalog_differences", 1, "module dbo.p gone"), ["the catalog of the copy differs from its snapshot in 1 item: module dbo.p gone"]),
+    ("catalog changed in more than five items", extra("catalog_differences", 9, "a dbo.a added, b dbo.b added, c dbo.c added, d dbo.d added, e dbo.e added"),
+     ["the catalog of the copy differs from its snapshot in 9 items: a dbo.a added, b dbo.b added, c dbo.c added, d dbo.d added, e dbo.e added and 4 more"]),
+    ("no answer for the differences", {"catalog_differences": "NULL"}, ["the catalog of the copy differs from its snapshot in NULL items: NULL"]),
     ("no answer", {"is_db_owner": "NULL"}, ["the login is a member of db_owner (IS_MEMBER gave NULL)"]),
     ("no answer to a count", {"linked_servers": "NULL"}, ["the instance has NULL linked servers"]),
     ("several", {"database_name": "Prod", "database_is_copy": "0", "marker_present": "0", "marker_matches": "0", "is_db_datawriter": "1",
@@ -2334,6 +2345,73 @@ def problems_gate_text():
     return problems
 
 
+def catalog_run(stdout):
+    fake, out, doc = run_with(ok_scenario(stdout))
+    try:
+        return out, len(fake.claim_files())
+    finally:
+        fake.close()
+
+
+def problems_catalog_compare():
+    """#391 part 2: the one text of the catalog SELECT, the compare before the variants (a check of the check row) and the one after them (a
+    FIXTEST_CATALOG row that voids the run), and the reasons of each."""
+    problems = Problems()
+    select = fix_test.CATALOG_SELECT
+    block = "    FROM\n    (\n" + select + "\n    ) AS s;"
+    if INSTALL_TEXT.count(block) != 1:
+        problems.append("install.sql does not write the snapshot with the one SELECT of the step (fix_test.CATALOG_SELECT) as the derived table of its INSERT")
+    if "UNION ALL" not in select or "sys.extended_properties" not in select or not select.isascii() or "$(" in select:
+        problems.append("the catalog SELECT is not the whole SELECT, or is not ASCII text with no sqlcmd variable")
+    batch = run_batch_of_ok_run()
+    head, _, tail = batch.partition("INTO #fix_test_checks")
+    if batch.count(select) != 2:
+        problems.append(f"the batch holds the catalog SELECT {batch.count(select)} times, not once before the checks and once after the variants")
+    if select not in head or head.count("INTO #fix_test_diff\n") != 1 or head.count("FROM master.dbo.fix_test_copy_catalog AS c") != 1:
+        problems.append("the compare is not made before the check row, from the SELECT and the table of the snapshot")
+    if "c.copy_name = DB_NAME()" not in head or "FROM sys.databases AS d\n          WHERE d.database_id = DB_ID()" not in head:
+        problems.append("the snapshot is not read for DB_NAME() and the create_date of this database in sys.databases")
+    if head.count("EXCEPT") != 2 or "SELECT TOP (5)" not in head or "N'gone'" not in head or "N'changed'" not in head or "N'added'" not in head:
+        problems.append("the compare is not an EXCEPT in each direction that names up to 5 items as added, changed or gone")
+    gate = fix_test.build_gate()
+    for wanted in ("c.catalog_snapshot_present = 1", "c.catalog_differences = 0"):
+        if wanted not in gate or wanted not in batch:
+            problems.append(f"the gate does not stop on {wanted}")
+    if batch.find("INTO #fix_test_diff\n") > batch.find("INTO #fix_test_checks") or batch.find("IF NOT EXISTS") < batch.find("INTO #fix_test_checks"):
+        problems.append("the compare is not before the check row and the check row before the gate")
+    harness = batch.find("EXECUTE dbo.sp_CompareQueryVariants")
+    after = batch.find("FIXTEST_CATALOG")
+    if not 0 < harness < batch.rfind("SELECT 'FIXTEST_TAMPER';") < after or batch.count("FIXTEST_CATALOG") != 2:
+        problems.append("the compare after the variants is not after the harness and the FIXTEST_TAMPER compare, with a FIXTEST_CATALOG row for a difference and one for an error")
+    elif batch.rfind("INTO #fix_test_diff_after\n") < batch.rfind("END CATCH;", 0, after) or "#fix_test_now_after" not in batch[harness:]:
+        problems.append("the compare after the variants does not read the catalog and the snapshot again, into temp tables of its own")
+    if batch.count("BEGIN CATCH\n    SELECT 'FIXTEST_CATALOG', N'error', ERROR_MESSAGE();") != 1:
+        problems.append("an error in the compare after the variants is not a FIXTEST_CATALOG row with the word error")
+    names = "columns dbo.Posts changed, object dbo.s_t added, row_count dbo.Posts changed"
+    out, claims = catalog_run(GOOD_RUN + f"FIXTEST_CATALOG{S}3{S}{names}\r\n")
+    want = [f"the catalog of the copy changed while the variants ran, so the run is void: it differs from its snapshot in 3 items: {names}. {RETRY}"]
+    if (out["status"], out["continue"], out["reasons"], claims) != ("error", False, want, 1) or "variants" in out:
+        problems.append(f"a FIXTEST_CATALOG row gave {out['status']} {out['continue']} {out['reasons']} and {claims} claims, not a void run with its claim kept")
+    five = "a dbo.a added, b dbo.b added, c dbo.c added, d dbo.d added, e dbo.e added"
+    out, claims = catalog_run(GOOD_RUN + f"FIXTEST_CATALOG{S}9{S}{five}\r\n")
+    want = [f"the catalog of the copy changed while the variants ran, so the run is void: it differs from its snapshot in 9 items: {five} and 4 more. {RETRY}"]
+    if (out["status"], out["reasons"]) != ("error", want):
+        problems.append(f"a FIXTEST_CATALOG row of 9 differences gave {out['status']} {out['reasons']}")
+    out, claims = catalog_run(GOOD_RUN + f"FIXTEST_CATALOG{S}1{S}module dbo.p changed\r\n")
+    want = [f"the catalog of the copy changed while the variants ran, so the run is void: it differs from its snapshot in 1 item: module dbo.p changed. {RETRY}"]
+    if (out["status"], out["reasons"]) != ("error", want):
+        problems.append(f"a FIXTEST_CATALOG row of 1 difference gave {out['status']} {out['reasons']}")
+    out, claims = catalog_run(GOOD_RUN + f"FIXTEST_CATALOG{S}error{S}Invalid object name 'master.dbo.fix_test_copy_catalog'.\r\n")
+    want = [f"the compare of the catalog of the copy after the variants failed, so the run is void: Invalid object name 'master.dbo.fix_test_copy_catalog'. {RETRY}"]
+    if (out["status"], out["continue"], out["reasons"], claims) != ("error", False, want, 1):
+        problems.append(f"a FIXTEST_CATALOG row of an error gave {out['status']} {out['continue']} {out['reasons']} and {claims} claims")
+    out, claims = catalog_run(f"FIXTEST_ERROR{S}4321{S}11{S}Some other error.\r\nFIXTEST_CATALOG{S}2{S}object dbo.s_t added, synonym dbo.s_t added\r\n")
+    want = [f"the catalog of the copy changed while the variants ran, so the run is void: it differs from its snapshot in 2 items: object dbo.s_t added, synonym dbo.s_t added. {RETRY}"]
+    if (out["status"], out["reasons"]) != ("error", want):
+        problems.append(f"a harness error with a FIXTEST_CATALOG row gave {out['status']} {out['reasons']}, not the void of the catalog")
+    return problems
+
+
 def squeezed(text):
     return " ".join(text.split())
 
@@ -3104,7 +3182,7 @@ CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, pro
           problems_nulls, problems_target, problems_hash, problems_rights, problems_claim,
           problems_parse, problems_harness_errors, problems_unnamed_reads, problems_statuses, problems_password_is_not_printed, problems_input,
           problems_approval, problems_input_keys, problems_result_dir, problems_stored_result, problems_settings_file,
-          problems_check_text, problems_gate_text, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
+          problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
           problems_input_limits, problems_home_in_settings, problems_install_plants_match_the_text, problems_install_hidden_check_rights,
           problems_install_stops_at_an_error, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
@@ -3285,6 +3363,31 @@ def refuses_a_bad_result_dir_after_the_claim(document, settings):
 
 LONG_AGO = fix_test.datetime(2000, 1, 1, tzinfo=fix_test.timezone.utc)
 AT_IMPORT = fix_test.datetime.now(fix_test.timezone.utc)  # what a clock read at import would hold
+
+
+REAL_CATALOG_COMPARE = fix_test.catalog_compare
+REAL_BUILD_CATALOG_AFTER = fix_test.build_catalog_after
+REAL_PARSE_VARIANTS = fix_test.parse_variants
+
+
+def compare_replacing(old, new):
+    """The defect: the T-SQL of the compare of the catalog has `old` changed to `new`, in the compare before the variants and in the one after them."""
+    return lambda tag: REAL_CATALOG_COMPARE(tag).replace(old, new)
+
+
+def compare_without_the_before(tag):
+    """The defect: the compare before the variants is not in the batch."""
+    return "" if tag == "" else REAL_CATALOG_COMPARE(tag)
+
+
+def parse_variants_without_the_catalog_row(stdout, names):
+    """The defect: a FIXTEST_CATALOG row is not read."""
+    return REAL_PARSE_VARIANTS("\n".join(line for line in stdout.splitlines() if not line.startswith("FIXTEST_CATALOG")), names)
+
+
+def checks_wanting_nothing_of(column):
+    """The defect: the gate does not ask for the wanted value of one column."""
+    return tuple((c, sql, None if c == column else want) for c, sql, want in fix_test.CHECKS)
 
 
 def checks_replacing(names, old, new):
@@ -3894,6 +3997,24 @@ DEFECTS = [
      planted_function("objects_read", 'and not (len(parts) == 1 and parts[0][0] != "word")', ""), "problems_unnamed_reads"),
     # F2: a character that the parse does not model makes the text unreadable
     ("V386-31 any character that stands alone is read as punctuation (F2)", "SQL_PUNCTUATION", "".join(chr(i) for i in range(1, 128)), "problems_unnamed_reads"),
+    # #391 part 2: the compare of the catalog of the copy with its snapshot
+    ("C391-1 the step reads the catalog with another SELECT than install.sql writes the snapshot with", "CATALOG_SELECT",
+     fix_test.CATALOG_SELECT.replace("sc.schema_id < 16384", "sc.schema_id < 16383"), "problems_catalog_compare"),
+    ("C391-2 the compare before the variants is not in the batch", "catalog_compare", compare_without_the_before, "problems_catalog_compare"),
+    ("C391-3 the compare after the variants is not in the batch", "build_catalog_after", lambda: "", "problems_catalog_compare"),
+    ("C391-4 the compare after the variants does not return a row for an error in it", "build_catalog_after",
+     lambda: REAL_BUILD_CATALOG_AFTER().replace("SELECT 'FIXTEST_CATALOG', N'error', ERROR_MESSAGE();", "SELECT 1;"), "problems_catalog_compare"),
+    ("C391-5 a FIXTEST_CATALOG row is not read", "parse_variants", parse_variants_without_the_catalog_row, "problems_catalog_compare"),
+    ("C391-6 the reason of a void by the compare after the variants is the reason of the tamper", "CATALOG_CHANGED_AFTER",
+     "a variant changed the rows of #variants while it ran, so the results are not those of the approved variants", "problems_catalog_compare"),
+    ("C391-7 the reason of an error in the compare after the variants is not its own", "CATALOG_ERROR_AFTER", "the batch failed: ", "problems_catalog_compare"),
+    ("C391-8 the reason of the compare leaves out the count of the items that are not named", "catalog_difference_text",
+     lambda count, names: f"{count} {'item' if count == '1' else 'items'}: {names}", "problems_rights"),
+    ("C391-9 the reason of the compare names 6 items, not 5", "CATALOG_LISTED", 6, "problems_catalog_compare"),
+    ("C391-10 the compare before the variants does not stop the gate on the count of differences", "CHECKS",
+     checks_wanting_nothing_of("catalog_differences"), "problems_catalog_compare"),
+    ("C391-11 the compare before the variants does not stop the gate on a missing snapshot", "CHECKS",
+     checks_wanting_nothing_of("catalog_snapshot_present"), "problems_catalog_compare"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -3905,7 +4026,8 @@ RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marke
                  ("harness execute", "harness not executable"), ("harness definition visible", "harness not visible"),
                  ("harness hash", "harness changed"), ("harness EXECUTE AS", "harness EXECUTE AS"), ("harness signature", "harness signed"),
                  ("local object", "local object"), ("DENY in the copy", "no DENY in the copy"), ("rights in master", "changing rights in master"),
-                 ("temp synonym", "temp synonym"), ("other DENY", "other DENY")]
+                 ("temp synonym", "temp synonym"), ("other DENY", "other DENY"),
+                 ("catalog snapshot present", "no snapshot"), ("catalog differences", "catalog changed")]
 # Planted defects of install.sql and of the restore of the harness, each with the live case that must fail on it (#76). Each is
 # (description, text in install.sql, its replacement, case). The case "restore" has no install.sql text: it runs the restore without its SET lines.
 INSTALL_PLANTS = [
@@ -5195,6 +5317,10 @@ OFFLINE_INSTALL_PLANTS = [
      "/*\n:setvar fix_test_password Fixed-test-value-1\n*/\n:on error exit\n", "problems_install_refuses_an_unset_password", "has a :setvar line"),
 ]
 OFFLINE_INSTALL_PLANTS += [
+    ("C391-12 install.sql writes the snapshot with another SELECT than the step reads the catalog with", "INSTALL_TEXT", "        WHERE sc.schema_id < 16384\n",
+     "        WHERE sc.schema_id < 16383\n", "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
+    ("C391-13 install.sql leaves a kind out of the SELECT that the step reads with", "INSTALL_TEXT", "            'partition_scheme',\n", "            'partition_scheme_x',\n",
+     "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
     # #514 (field-2 finding 1): plants of the guard batch that left every piece of the case standing
     ("t5: the guard reads another login (#514)", "INSTALL_TEXT", LOGIN_GUARD, LOGIN_GUARD.replace("WHERE sl.name = N'fix_test';", "WHERE sl.name = N'fix_test_x';"),
      "problems_install_refuses_an_unset_password", "is not the pinned text"),
@@ -5271,7 +5397,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 512
+PLANT_TOTAL = 531
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -6765,6 +6891,211 @@ class LiveTests(unittest.TestCase):
             live_admin(use + "DROP TABLE IF EXISTS dbo.awl_after;\nGO\n")
             code, text = self.run_install_sql(retake=1)
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+
+# #391, part 2a: the compare of the catalog before the variants. A live case that changes the copy and then runs the step would be refused by it,
+# so the step is given a snapshot that the admin takes just before each batch of checks, as fix_test sees the copy (the snapshot that the install
+# takes is the admin's view). The cases of the compare switch it off: they take the snapshot themselves.
+LEGACY_RETAKE = [True]
+RETAKE_AS_FIX_TEST = (
+    "SET NOCOUNT ON;\nSET QUOTED_IDENTIFIER ON;\nSET ARITHABORT ON;\n"
+    "IF OBJECT_ID(N'master.dbo.fix_test_copy_catalog', N'U') IS NOT NULL AND USER_ID(N'fix_test') IS NOT NULL\nBEGIN\n    BEGIN TRY\n"
+    "        DECLARE @d datetime = (SELECT d.create_date FROM sys.databases AS d WHERE d.database_id = DB_ID());\n"
+    "        EXECUTE AS USER = N'fix_test';\n        SELECT s.* INTO #awl_snapshot FROM (\n" + fix_test.CATALOG_SELECT + "\n        ) AS s;\n        REVERT;\n"
+    "        DELETE c FROM master.dbo.fix_test_copy_catalog AS c WHERE c.copy_name = DB_NAME();\n"
+    "        INSERT master.dbo.fix_test_copy_catalog (copy_name, copy_create_date, kind, schema_name, object_name, object_type, object_id, create_date, value)\n"
+    "        SELECT DB_NAME(), @d, s.kind, s.schema_name, s.object_name, s.object_type, s.object_id, s.create_date, s.value FROM #awl_snapshot AS s;\n"
+    "    END TRY\n    BEGIN CATCH\n        REVERT;\n    END CATCH;\nEND;\nGO\n")
+if SETTINGS is not None and os.environ.get("FIX_TEST_ADMIN_SQLCMD"):
+    _CALL_SQLCMD_OF_THE_STEP = fix_test.call_sqlcmd
+
+    def call_sqlcmd_after_a_retake(batch, settings, password):
+        if LEGACY_RETAKE[0] and "INTO #fix_test_checks" in batch and settings.get("database") == SETTINGS["database"]:
+            live_admin(f"USE [{SETTINGS['database']}];\nGO\n" + RETAKE_AS_FIX_TEST)
+        return _CALL_SQLCMD_OF_THE_STEP(batch, settings, password)
+
+    fix_test.call_sqlcmd = call_sqlcmd_after_a_retake
+
+CATALOG_DROP = ("DROP VIEW IF EXISTS dbo.awl_cat_v;\nDROP PROCEDURE IF EXISTS dbo.awl_cat_p;\nDROP TABLE IF EXISTS dbo.awl_cat_t;\nDROP TABLE IF EXISTS dbo.awl_cat_e;\nGO\n")
+CATALOG_BASE = ("SET QUOTED_IDENTIFIER ON;\nGO\n"
+                "CREATE TABLE dbo.awl_cat_t (a integer NOT NULL, b integer NOT NULL);\nINSERT dbo.awl_cat_t (a, b) VALUES (1, 1), (2, 2), (3, 3);\n"
+                "CREATE TABLE dbo.awl_cat_e (a integer NOT NULL, b integer NOT NULL);\nGO\n"
+                "CREATE VIEW dbo.awl_cat_v WITH SCHEMABINDING AS SELECT p.Id, p.Score FROM dbo.Posts AS p;\nGO\n"
+                "CREATE PROCEDURE dbo.awl_cat_p AS SELECT 1;\nGO\n")
+CATALOG_VIEW_INDEX = "SET QUOTED_IDENTIFIER ON;\nSET ARITHABORT ON;\nCREATE UNIQUE CLUSTERED INDEX awl_cat_cx ON dbo.awl_cat_v (Id);"
+CATALOG_NEW_VIEW = ("EXECUTE (N'CREATE VIEW dbo.awl_cat_nv WITH SCHEMABINDING AS SELECT p.Id FROM dbo.Posts AS p');\n"
+                    "SET QUOTED_IDENTIFIER ON;\nSET ARITHABORT ON;\nCREATE UNIQUE CLUSTERED INDEX awl_cat_ncx ON dbo.awl_cat_nv (Id);")
+CATALOG_XML = ("CREATE XML SCHEMA COLLECTION dbo.awl_cat_x AS N'<xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">"
+               "<xsd:element name=\"r\" type=\"xsd:string\"/></xsd:schema>';")
+CATALOG_PROPERTY = ("EXECUTE sys.sp_addextendedproperty @name = N'awl_cat_ep', @value = N'v1', @level0type = N'SCHEMA', @level0name = N'dbo', "
+                    "@level1type = N'TABLE', @level1name = N'Posts';")
+CATALOG_PROPERTY_DROP = ("EXECUTE sys.sp_dropextendedproperty @name = N'awl_cat_ep', @level0type = N'SCHEMA', @level0name = N'dbo', "
+                         "@level1type = N'TABLE', @level1name = N'Posts';")
+# (label, who makes the change, the change, the undo, the items that the reason names). The counts are the length of the list.
+CATALOG_REFUSED = [
+    ("a new table", "agents", "CREATE TABLE dbo.awl_cat_n (a integer NOT NULL);", "DROP TABLE dbo.awl_cat_n;",
+     ["columns dbo.awl_cat_n added", "object dbo.awl_cat_n added", "row_count dbo.awl_cat_n added"]),
+    ("a new table with a key and an index", "agents",
+     "CREATE TABLE dbo.awl_cat_n (a integer NOT NULL CONSTRAINT awl_cat_pk PRIMARY KEY);\nCREATE INDEX awl_cat_ix ON dbo.awl_cat_n (a);", "DROP TABLE dbo.awl_cat_n;",
+     ["columns dbo.awl_cat_n added", "object dbo.awl_cat_n added", "object dbo.awl_cat_pk added", "row_count dbo.awl_cat_n added"]),
+    ("a new view", "agents", "EXECUTE (N'CREATE VIEW dbo.awl_cat_nv AS SELECT 1 AS a');", "DROP VIEW dbo.awl_cat_nv;",
+     ["columns dbo.awl_cat_nv added", "module dbo.awl_cat_nv added", "object dbo.awl_cat_nv added"]),
+    ("an index on a new view", "agents", CATALOG_NEW_VIEW, "DROP VIEW dbo.awl_cat_nv;",
+     ["columns dbo.awl_cat_nv added", "module dbo.awl_cat_nv added", "object dbo.awl_cat_nv added", "row_count dbo.awl_cat_nv added"]),
+    ("ALTER VIEW of a view of the snapshot", "agents",
+     "EXECUTE (N'ALTER VIEW dbo.awl_cat_v WITH SCHEMABINDING AS SELECT p.Id, p.Score, p.ViewCount FROM dbo.Posts AS p');",
+     "EXECUTE (N'ALTER VIEW dbo.awl_cat_v WITH SCHEMABINDING AS SELECT p.Id, p.Score FROM dbo.Posts AS p');",
+     ["columns dbo.awl_cat_v changed", "module dbo.awl_cat_v changed"]),
+    ("a new procedure", "agents", "EXECUTE (N'CREATE PROCEDURE dbo.awl_cat_np AS SELECT 1');", "DROP PROCEDURE dbo.awl_cat_np;",
+     ["module dbo.awl_cat_np added", "object dbo.awl_cat_np added"]),
+    ("ALTER PROCEDURE of a module of the snapshot", "agents", "EXECUTE (N'ALTER PROCEDURE dbo.awl_cat_p AS SELECT 2');", "EXECUTE (N'ALTER PROCEDURE dbo.awl_cat_p AS SELECT 1');",
+     ["module dbo.awl_cat_p changed"]),
+    ("a new synonym (made by the admin, since the login of the agents may not)", "admin", "CREATE SYNONYM dbo.awl_cat_sy FOR dbo.Posts;", "DROP SYNONYM dbo.awl_cat_sy;",
+     ["object dbo.awl_cat_sy added", "synonym dbo.awl_cat_sy added"]),
+    ("a new schema", "agents", "CREATE SCHEMA awl_cat_s AUTHORIZATION awl_agents;", "DROP SCHEMA awl_cat_s;", ["schema awl_cat_s added"]),
+    ("a new user type", "agents", "CREATE TYPE dbo.awl_cat_ty FROM varchar(20) NOT NULL;", "DROP TYPE dbo.awl_cat_ty;", ["type dbo.awl_cat_ty added"]),
+    ("a new sequence", "agents", "CREATE SEQUENCE dbo.awl_cat_q AS integer START WITH 1;", "DROP SEQUENCE dbo.awl_cat_q;",
+     ["object dbo.awl_cat_q added", "sequence dbo.awl_cat_q added"]),
+    ("a new XML schema collection", "agents", CATALOG_XML, "DROP XML SCHEMA COLLECTION dbo.awl_cat_x;", ["xml_schema_collection dbo.awl_cat_x added"]),
+    ("a new partition function", "agents", "CREATE PARTITION FUNCTION awl_cat_pf (integer) AS RANGE LEFT FOR VALUES (10, 20);", "DROP PARTITION FUNCTION awl_cat_pf;",
+     ["partition_function awl_cat_pf added"]),
+    ("an extended property on dbo.Posts", "agents", CATALOG_PROPERTY, CATALOG_PROPERTY_DROP, ["extended_property dbo.Posts added"]),
+    ("a check constraint added to a table of the snapshot", "agents", "ALTER TABLE dbo.awl_cat_e ADD CONSTRAINT awl_cat_ck CHECK (a > 0);",
+     "ALTER TABLE dbo.awl_cat_e DROP CONSTRAINT awl_cat_ck;", ["object dbo.awl_cat_ck added"]),
+    ("a column added to a table of the snapshot", "agents", "ALTER TABLE dbo.awl_cat_e ADD awl_cat_c integer NULL;", "ALTER TABLE dbo.awl_cat_e DROP COLUMN awl_cat_c;",
+     ["columns dbo.awl_cat_e changed"]),
+    ("TRUNCATE of a table of the snapshot (db_ddladmin may)", "agents", "TRUNCATE TABLE dbo.awl_cat_t;", "INSERT dbo.awl_cat_t (a, b) VALUES (1, 1), (2, 2), (3, 3);",
+     ["row_count dbo.awl_cat_t changed"]),
+    ("a table of the snapshot dropped and made again", "agents", "DROP TABLE dbo.awl_cat_e;\nCREATE TABLE dbo.awl_cat_e (a integer NOT NULL, b integer NOT NULL);", "SELECT 1;",
+     ["columns dbo.awl_cat_e changed", "object dbo.awl_cat_e changed", "row_count dbo.awl_cat_e changed"])]
+# What passes as index work: (label, the change, the undo).
+CATALOG_PASSES = [
+    ("CREATE INDEX on dbo.Posts", "CREATE INDEX awl_cat_ix ON dbo.Posts (Score);", "DROP INDEX awl_cat_ix ON dbo.Posts;"),
+    ("CREATE STATISTICS on dbo.Posts", "CREATE STATISTICS awl_cat_st ON dbo.Posts (Score);", "DROP STATISTICS dbo.Posts.awl_cat_st;"),
+    ("a unique constraint added to a table of the snapshot", "ALTER TABLE dbo.awl_cat_e ADD CONSTRAINT awl_cat_uq UNIQUE (a);", "ALTER TABLE dbo.awl_cat_e DROP CONSTRAINT awl_cat_uq;"),
+    ("a primary key added to a table of the snapshot", "ALTER TABLE dbo.awl_cat_e ADD CONSTRAINT awl_cat_pk PRIMARY KEY (b);", "ALTER TABLE dbo.awl_cat_e DROP CONSTRAINT awl_cat_pk;"),
+    ("a clustered index on a view of the snapshot", CATALOG_VIEW_INDEX, "DROP INDEX awl_cat_cx ON dbo.awl_cat_v;"),
+    ("a rebuild of the indexes of dbo.Posts and new statistics for it", "ALTER INDEX ALL ON dbo.Posts REBUILD;\nUPDATE STATISTICS dbo.Posts;", "SELECT 1;")]
+CATALOG_REASON = "the catalog of the copy differs from its snapshot in "
+LIVE_CATALOG_PLANTS = [
+    ("C391-14 a key constraint passes whatever its parent", ["                  AND t.object_id = o.parent_object_id\n"], ["                  AND 1 = 1\n"],
+     "test_each_change_of_the_copy_that_is_not_index_work_is_refused"),
+    ("C391-15 an object row of any type passes", ["x.object_type IN (N'PK', N'UQ')"], ["x.object_type IS NOT NULL"],
+     "test_each_change_of_the_copy_that_is_not_index_work_is_refused"),
+    ("C391-16 the row count of a view passes whether or not the view is in the snapshot", ["FROM #fix_test_then AS v\n                WHERE v.kind = N'object'"],
+     ["FROM #fix_test_now AS v\n                WHERE v.kind = N'object'"], "test_each_change_of_the_copy_that_is_not_index_work_is_refused"),
+    ("C391-17 the row count of any table passes", ["x.object_type = N'V'", "g.object_type = N'V'", "v.object_type = N'V'"], ["1 = 1", "1 = 1", "1 = 1"],
+     "test_each_change_of_the_copy_that_is_not_index_work_is_refused")]
+
+
+@unittest.skipIf(SETTINGS is None or not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "no live settings or no admin program (see README.md, Live cases)")
+class CatalogLiveTests(unittest.TestCase):
+    """#391 part 2a: the compare of the catalog of the copy with its snapshot, before the variants, on the live copy."""
+
+    def setUp(self):
+        LEGACY_RETAKE[0] = False
+        self.use = f"USE [{SETTINGS['database']}];\nGO\n"
+        self.admin(CATALOG_DROP + CATALOG_BASE)
+        self.retake()
+
+    def tearDown(self):
+        try:
+            self.admin(CATALOG_DROP)
+            self.retake()
+        finally:
+            LEGACY_RETAKE[0] = True
+
+    def admin(self, sql, expect_ok=True):
+        code, text = live_admin(self.use + sql)
+        if expect_ok:
+            self.assertEqual(code, 0, text[:400])
+        return code, text
+
+    def agents(self, sql):
+        return self.admin("EXECUTE AS LOGIN = N'awl_agents';\nGO\n" + sql + "\nGO\nREVERT;\nGO\n", expect_ok=False)
+
+    def retake(self):
+        self.admin(RETAKE_AS_FIX_TEST)
+
+    def step(self, label):
+        return live_run(SETTINGS, [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
+                                   {"variant_id": 2, "variant_name": "same rows", "variant_sql": TOP50}], "live-catalog-" + label)
+
+    def assert_passes(self, label):
+        out = self.step(label)
+        self.assertEqual((out["status"], out["matching"], out["reasons"]), ("ok", [2], []), f"{label}: {out}")
+
+    def assert_refused(self, label, items):
+        out = self.step(label)
+        noun = "item" if len(items) == 1 else "items"
+        self.assertEqual((out["status"], out["reasons"]), ("precondition", [f"{CATALOG_REASON}{len(items)} {noun}: " + ", ".join(items)]), f"{label}: {out}")
+
+    def test_a_fresh_install_leaves_no_difference(self):
+        self.admin(CATALOG_DROP)
+        code, text = LiveTests("run_install_sql").run_install_sql(retake=1)
+        self.assertEqual(code, 0, text[:600])
+        self.assert_passes("fresh")
+
+    def test_each_change_of_the_copy_that_is_not_index_work_is_refused(self):
+        self.assert_passes("before")
+        # The login of the agents may not make a synonym: the admin makes it, and the attempt of the login fails first.
+        code, text = self.agents("CREATE SYNONYM dbo.awl_cat_sy0 FOR dbo.Posts;")
+        self.assertIn("CREATE SYNONYM permission denied", text, "the agents' login made a synonym")
+        for label, who, change, undo, items in CATALOG_REFUSED:
+            with self.subTest(change=label):
+                try:
+                    code, text = self.admin(change, expect_ok=False) if who == "admin" else self.agents(change)
+                    self.assertEqual(code, 0, f"{label} was not made: {text[:300]}")
+                    self.assert_refused(label, items)
+                finally:
+                    self.admin(undo, expect_ok=False)
+                    self.retake()
+
+    def test_index_work_passes_and_dropping_the_index_passes(self):
+        for label, change, undo in CATALOG_PASSES:
+            with self.subTest(change=label):
+                try:
+                    code, text = self.agents(change)
+                    self.assertEqual(code, 0, f"{label} was not made: {text[:300]}")
+                    self.assert_passes(label)
+                finally:
+                    self.agents(undo)
+                    self.retake()
+                if undo.startswith("DROP INDEX") or undo.startswith("DROP STATISTICS"):
+                    self.assert_passes(label + " dropped")
+
+    def test_a_snapshot_taken_again_lets_the_step_pass_again(self):
+        self.agents("CREATE TABLE dbo.awl_cat_n (a integer NOT NULL);")
+        self.assert_refused("before the retake", CATALOG_REFUSED[0][4])
+        code, text = LiveTests("run_install_sql").run_install_sql(retake=1)
+        self.assertEqual(code, 0, text[:600])
+        self.assert_passes("after the retake")
+        self.admin("DROP TABLE IF EXISTS dbo.awl_cat_n;\nGO\n")
+
+    def test_a_copy_with_no_snapshot_is_refused_by_the_name_of_the_remedy(self):
+        self.admin("UPDATE master.dbo.fix_test_copy_catalog SET copy_create_date = DATEADD(day, 1, copy_create_date) WHERE copy_name = DB_NAME();\nGO\n")
+        out = self.step("no snapshot")
+        self.assertEqual((out["status"], out["reasons"]), ("precondition", [CATALOG_NO_SNAPSHOT]), out)
+        self.assertIn("retake_snapshot=1", out["reasons"][0])
+
+
+@unittest.skipIf(SETTINGS is None or not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "no live settings or no admin program (see README.md, Live cases)")
+class LiveCatalogPlantedDefectTests(unittest.TestCase):
+    """The plants of LIVE_CATALOG_PLANTS: each widens an exemption of the compare, and the live case that names it must fail."""
+
+    def test_each_widened_exemption_fails_its_live_case(self):
+        real = fix_test.catalog_compare
+        for description, olds, news, method in LIVE_CATALOG_PLANTS:
+            def planted(tag, olds=olds, news=news):
+                text = real(tag)
+                for old, new in zip(olds, news):
+                    self.assertGreaterEqual(text.count(old), 1, f"the plant '{description}' does not match the compare")
+                    text = text.replace(old, new)
+                return text
+            with self.subTest(defect=description), mock.patch.object(fix_test, "catalog_compare", planted):
+                result = unittest.TestResult()
+                CatalogLiveTests(method).run(result)
+                self.assertFalse(result.wasSuccessful(), f"the planted defect '{description}' was not caught by {method}")
 
 
 @unittest.skipIf(SETTINGS is None or not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "no live settings or no admin program (see README.md, Live cases)")
