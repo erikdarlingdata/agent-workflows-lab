@@ -3390,6 +3390,117 @@ def problems_variant_reads_390():
     return problems
 
 
+WRAPPER_HEAD_394 = "EXECUTE sys.sp_executesql N'"
+WRAPPER_PARAMETERS_394 = "@p1 int, @p2 nvarchar(20)"
+WRAPPER_VALUES_394 = "@p1 = 5, @p2 = N'it''s; x'"
+WRAPPER_SHAPE_394 = ("action.payload.variants[2] variant_sql is not in the shape of the original, a call EXECUTE sys.sp_executesql N'<body>', N'<parameter list>', "
+                     "@name = <value>, ...; with every quote of the body doubled, nothing after the ;, and no backslash directly before a line break, so it is "
+                     "refused")
+WRAPPER_LIST_394 = "action.payload.variants[2] variant_sql has another parameter list than the original, so it is refused"
+WRAPPER_VALUES_REASON_394 = "action.payload.variants[2] variant_sql has other values for the parameters than the original, so it is refused"
+
+
+def wrapped_394(body, parameters=WRAPPER_PARAMETERS_394, values=WRAPPER_VALUES_394):
+    """The batch that morning-check runs a parameterized query in: the body as an N string with each quote doubled, the parameter list and the values."""
+    return WRAPPER_HEAD_394 + body.replace("'", "''") + "', N'" + parameters.replace("'", "''") + "', " + values + ";"
+
+
+def reasons_of_texts_394(original, *texts):
+    """The reasons that check_input gives for an original and up to two variants (variant ids 2 and 3; the original again when there is one text)."""
+    action = make_action()
+    variants = action["payload"]["variants"]
+    variants[0]["variant_sql"] = original
+    for index in (1, 2):
+        variants[index]["variant_sql"] = texts[index - 1] if index <= len(texts) else original
+    fake = FakeSqlcmd([{}])
+    try:
+        return fix_test.check_input(fake.document(action))[0]
+    finally:
+        fake.close()
+
+
+def problems_wrapped_394():
+    """#394: a text of the exact shape of the call of sp_executesql that morning-check writes for a parameterized query is read as its body, for the original
+    and for each variant. A variant must be wrapped as the original is, with the original's parameter list and values, and every check of a variant reads
+    its body against the body of the original. Any other text with EXEC, EXECUTE or sp_executesql stays dynamic SQL."""
+    problems = []
+    body = "SELECT TOP (50) p.Id, p.Score FROM dbo.Posts AS p WHERE p.Score > @p1 AND p.Title <> @p2 ORDER BY p.Score DESC, p.Id"
+    rewrite = "SELECT TOP (40) p.Id, p.Score FROM dbo.Posts AS p WHERE p.Score > @p1 AND p.Title <> @p2 ORDER BY p.Score DESC, p.Id"
+    rewrite_two = "SELECT TOP (50) x.Id, x.Score FROM dbo.Posts AS x WHERE x.Score > @p1 AND x.Title <> @p2 ORDER BY x.Score DESC, x.Id"
+    original = wrapped_394(body)
+    tail = wrapped_394("")[len(WRAPPER_HEAD_394):]
+    many_parameters = "@p1 int, @p2 nvarchar(20), @p3 int, @p4 varbinary(8), @p5 money, @p6 float, @p7 uniqueidentifier"
+    many_values = ("@p1 = 5, @p2 = N'a'', N''b; c', @p3 = NULL, @p4 = 0x1F, @p5 = $1.50, @p6 = -3.5e+2, "
+                   "@p7 = {guid'6F9619FF-8B86-D011-B42D-00C04FC964FF'}")
+    many = wrapped_394(body, many_parameters, many_values)
+    in_list = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(100 + i) for i in range(1, 13)) + ")"
+    # the texts of the rules of #392 (the routes, and the weight of a double-quoted text), as the cases of problems_variant_reads_390 have them, wrapped
+    plain_body = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > @p1 AND p.Title <> @p2;"
+    plain = wrapped_394(plain_body)
+    qi_original = "SET QUOTED_IDENTIFIER OFF; " + plain_body
+    xml_original = "SELECT STUFF((SELECT N',' + CONVERT(nvarchar(20), p.Id) FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 FOR XML PATH(N'')), 1, 1, N'') AS ids;"
+    json_proof = ("SELECT OwnerUserId = CONVERT(integer, NULLIF(LEFT(k.[key], CHARINDEX(':', k.[key]) - 1), '')), n = CONVERT(bigint, STUFF(k.[key], 1, CHARINDEX(':', k.[key]), '')) "
+                  "FROM OPENJSON((SELECT TOP (1) p.Id AS [1:10], p.Id AS [2:17] FROM dbo.Posts AS p FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)) AS k;")
+    dq_rows = "[" + ",".join(f"[{i},{i * 10}]" for i in range(1, 52)) + "]"
+    dq_count = -(-len(dq_rows) // 10) + 4  # the text, the strings '$[0]' and '$[1]', and the numbers of 1/0
+
+    def dq_proof(setting):
+        return (setting + '; SELECT OwnerUserId = j.c1, n = j.c2 FROM OPENJSON("' + dq_rows + "\") WITH (c1 integer '$[0]', c2 bigint '$[1]') AS j "
+                "WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p);")
+
+    # (label, original, texts, reasons that must be there, whether they are the whole list)
+    cases = [
+        ("two wrapped variants of a wrapped original", original, [wrapped_394(rewrite), wrapped_394(rewrite_two)], [], True),
+        ("a wrapped original with every form of value, and a wrapped variant with the same values", many,
+         [wrapped_394(rewrite, many_parameters, many_values)], [], True),
+        ("other values", original, [wrapped_394(rewrite, values="@p1 = 6, @p2 = N'it''s; x'")], [WRAPPER_VALUES_REASON_394], True),
+        ("another parameter list", original, [wrapped_394(rewrite, parameters="@p1 bigint, @p2 nvarchar(20)")], [WRAPPER_LIST_394], True),
+        ("a second EXEC inside the body", original, [wrapped_394(rewrite + ";\nEXEC ('SELECT 1')")], [DYNAMIC_REASON], False),
+        ("a body that reads an object that the body of the original does not name", original,
+         [wrapped_394("SELECT p.Id FROM dbo.Posts AS p JOIN dbo.cheat_scores AS o ON o.c1 = p.Id WHERE p.Score > @p1 AND p.Title <> @p2")],
+         [unnamed_reason("dbo.cheat_scores")], True),
+        ("a body that reads none of the objects of the original's body", original,
+         [wrapped_394("SELECT t.Id, t.Score FROM (VALUES (1, 10), (2, 20), (3, 30)) AS t (Id, Score)")], [GUARD_390], True),
+        ("a body that holds more literals than the original's body plus 10", original, [wrapped_394(in_list)], [margin_390(12, 1)], True),
+        ("a body that cannot be cut", original, [wrapped_394("SELECT [p.Id FROM dbo.Posts AS p")], [UNREADABLE_REASON], True),
+        ("an original whose body cannot be cut", wrapped_394("SELECT p.Id FROM dbo.Posts AS p WHERE p.CreationDate > {d '2013-01-01'}"),
+         [wrapped_394(rewrite)], [UNREADABLE_390], True),
+        ("an unwrapped variant of a wrapped original", original, [rewrite], [WRAPPER_SHAPE_394], True),
+        ("a body with a lone quote that ends the string early", original,
+         [WRAPPER_HEAD_394 + "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = 'x' AND p.Score > @p1 AND p.Title <> @p2" + tail], [WRAPPER_SHAPE_394], False),
+        ("a second statement after the ;", original, [wrapped_394(rewrite) + " SELECT 1"], [WRAPPER_SHAPE_394], False),
+        ("a comment after the ;", original, [wrapped_394(rewrite) + " -- x"], [WRAPPER_SHAPE_394], False),
+        ("a space after the ;", original, [wrapped_394(rewrite) + " "], [WRAPPER_SHAPE_394], False),
+        ("a backslash directly before a line break in the body", original, [wrapped_394(rewrite.replace("Posts AS p", "Posts\\\nAS p"))],
+         [WRAPPER_SHAPE_394], False),
+        ("a wrapped variant of an unwrapped original", UNNAMED_ORIGINAL, [wrapped_394("SELECT TOP (50) p.Id, p.Score FROM dbo.Posts AS p ORDER BY p.Score DESC, p.Id")],
+         [DYNAMIC_REASON], False),
+        ("a wrapped variant of an original with a trailing space", original + " ", [wrapped_394(rewrite)], [DYNAMIC_REASON], False),
+        # the rules of #392 read the body as well: the whole wrapped text holds the body as one string, so no route and no double-quoted text is seen in it
+        ("FOR JSON in the body of a variant, and none in the body of the original", plain, [wrapped_394(json_proof)], [route_390("FOR JSON")], True),
+        ("SET QUOTED_IDENTIFIER OFF in the body of a variant turns a double-quoted text into rows", plain, [wrapped_394(dq_proof("SET QUOTED_IDENTIFIER OFF"))],
+         [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")], True),
+        ("SET ANSI_DEFAULTS OFF in the body of a variant turns a double-quoted text into rows", plain, [wrapped_394(dq_proof("SET ANSI_DEFAULTS OFF"))],
+         [margin_390(dq_count, 0), route_390("ANSI_DEFAULTS")], True),
+        ("a body with FOR XML PATH, and a variant body that keeps it", wrapped_394(xml_original), [wrapped_394(xml_original.replace("FOR XML", "ORDER BY p.Id FOR XML"))], [], True),
+        ("a wrapped original with SET QUOTED_IDENTIFIER OFF lets its variant keep it, and the rows in a double-quoted text are refused by the weight",
+         wrapped_394(qi_original), [wrapped_394(dq_proof("SET QUOTED_IDENTIFIER OFF"))], [margin_390(dq_count, 0)], True),
+        ("a wrapped original with SET QUOTED_IDENTIFIER OFF weighs the double-quoted text of a variant that has no SET", wrapped_394(qi_original),
+         [wrapped_394(dq_proof("SET NOCOUNT ON"))], [margin_390(dq_count, 0)], True),
+        ("a wrapped variant with a short double-quoted alias and neither word", plain, [wrapped_394(plain_body.replace("p.Id", 'p.Id AS "alias"', 1))], [], True),
+    ]
+    for label, first, texts, want, exact in cases:
+        reasons = reasons_of_texts_394(first, *texts)
+        if exact and reasons != want:
+            problems.append(f"{label} gave {reasons}")
+        elif not exact and not (reasons and all(w in reasons for w in want)):
+            problems.append(f"{label} gave {reasons}")
+        if first == UNNAMED_ORIGINAL or first.endswith(" "):
+            if any("in the shape of the original" in r for r in reasons):
+                problems.append(f"{label} is read against a wrapper, and the original has none: {reasons}")
+    return problems
+
+
 def planted_function(name, old, new, missing_ok=False):
     """A plant of a line inside the function `name` of fix_test.py: the module compiled again from its file with `old` (which must occur once in the
     file) made `new`, and that function of it. With missing_ok, a file that no longer has `old` gives the function as it is: the revert of the fix
@@ -3412,7 +3523,7 @@ def run_sqlcmd_without_cap(command, env, timeout):
 
 CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, problems_error_message_cap, problems_result_columns,
           problems_nulls, problems_target, problems_hash, problems_rights, problems_claim,
-          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_variant_reads_390, problems_statuses, problems_password_is_not_printed, problems_input,
+          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_variant_reads_390, problems_wrapped_394, problems_statuses, problems_password_is_not_printed, problems_input,
           problems_approval, problems_input_keys, problems_result_dir, problems_stored_result, problems_settings_file,
           problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
@@ -4276,7 +4387,7 @@ DEFECTS = [
     ("V390-11 a reuse has no cap", "variant_literal_count",
      planted_function("variant_literal_count", "if written in held and free > 0:", "if written in held:"), "problems_variant_reads_390"),
     ("V390-12 an original that cannot be cut turns the checks off", "check_input",
-     planted_function("check_input", "    if original is not None and sql_tokens(original) is None:", "    if False:"), "problems_variant_reads_390"),
+     planted_function("check_input", "    if original is not None and sql_tokens(original_body) is None:", "    if False:"), "problems_variant_reads_390"),
     ("V390-13 FOR JSON is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "FOR JSON"), "problems_variant_reads_390"),
     ("V390-14 FOR XML is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "FOR XML"), "problems_variant_reads_390"),
     ("V390-15 UNPIVOT is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "UNPIVOT"), "problems_variant_reads_390"),
@@ -4285,6 +4396,34 @@ DEFECTS = [
     ("V390-18 ANSI_DEFAULTS is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "ANSI_DEFAULTS"), "problems_variant_reads_390"),
     ("V390-19 a double-quoted text weighs nothing after SET QUOTED_IDENTIFIER OFF", "literal_list",
      planted_function("literal_list", "    reads_quoted = quoted or bool(QUOTE_SWITCHES.intersection(name_routes(sql)))", "    reads_quoted = False"), "problems_variant_reads_390"),
+    # #394: a wrapped original and its wrapped variants are read as their bodies
+    ("V394-1 the wrapper is read as dynamic SQL again", "wrapper_parts", lambda text: None, "problems_wrapped_394"),
+    ("V394-2 the parameter list of a variant is not compared with the original's", "check_input",
+     planted_function("check_input", "if parts[1] != original_wrapper[1]:", "if False:"), "problems_wrapped_394"),
+    ("V394-3 the values of a variant are not compared with the original's", "check_input",
+     planted_function("check_input", "elif parts[2] != original_wrapper[2]:", "elif False:"), "problems_wrapped_394"),
+    ("V394-4 the body parse takes a lone quote as part of the body", "wrapper_parts",
+     planted_function("wrapper_parts", 'at = text.find("\'", at)', 'at = text.find("\', N\'", at)'), "problems_wrapped_394"),
+    ("V394-5 a backslash directly before a line break is read as part of the body", "wrapper_parts",
+     planted_function("wrapper_parts", " or BACKSLASH_BREAK.search(text)", ""), "problems_wrapped_394"),
+    ("V394-6 the objects that a variant reads are read from the whole wrapped text", "check_input",
+     planted_function("check_input", "for written, why in unnamed_object_reads(body, original_body)[:5]:",
+                      "for written, why in unnamed_object_reads(sql, original_body)[:5]:"), "problems_wrapped_394"),
+    ("V394-7 the source guard reads the whole wrapped original", "check_input",
+     planted_function("check_input", "if body.strip() and reads_none_of_the_originals(body, original_body):",
+                      "if body.strip() and reads_none_of_the_originals(body, original):"), "problems_wrapped_394"),
+    ("V394-8 the literals of the original are counted over the whole wrapped original", "check_input",
+     planted_function("check_input", "count, base = variant_literal_count(body, original_body), literal_count(original_body)",
+                      "count, base = variant_literal_count(body, original_body), literal_count(original)"), "problems_wrapped_394"),
+    ("V394-9 the routes of a variant and of the original are read from the whole wrapped texts", "check_input",
+     planted_function("check_input", "for route in routes_not_in_the_original(body, original_body):",
+                      "for route in routes_not_in_the_original(sql, original):"), "problems_wrapped_394"),
+    ("V394-10 the routes of the original are read from the whole wrapped original", "check_input",
+     planted_function("check_input", "for route in routes_not_in_the_original(body, original_body):",
+                      "for route in routes_not_in_the_original(body, original):"), "problems_wrapped_394"),
+    ("V394-11 the weight of a double-quoted text reads the QUOTED_IDENTIFIER and ANSI_DEFAULTS of the whole wrapped original", "check_input",
+     planted_function("check_input", "count, base = variant_literal_count(body, original_body), literal_count(original_body)",
+                      "count, base = variant_literal_count(body, original), literal_count(original_body)"), "problems_wrapped_394"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -5709,7 +5848,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 572
+PLANT_TOTAL = 583
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -5970,6 +6109,20 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(code, 0, "the table could not be dropped: " + text[:300])
         again = live_run(SETTINGS, [variants[0], {"variant_id": 2, "variant_name": "same", "variant_sql": original}], "live-filled-table-clean")
         self.assertEqual((again["status"], again["matching"]), ("ok", [2]), "a clean copy is refused after the table is dropped: " + str(again))
+
+    def test_a_wrapped_pair_of_a_parameterized_query_runs_and_other_values_are_refused(self):
+        """#394: the original and a variant in the call of sp_executesql that morning-check writes for a parameterized query run and match, and a variant with
+        other values is refused before any call."""
+        original = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p WHERE p.Id >= @p1 GROUP BY p.Id % 5;"
+        rewrite = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p WHERE p.Id >= @p1 AND p.Id >= @p1 GROUP BY p.Id % 5;"
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": wrapped_394(original, "@p1 int", "@p1 = 0")},
+                    {"variant_id": 2, "variant_name": "rewrite", "variant_sql": wrapped_394(rewrite, "@p1 int", "@p1 = 0")}]
+        out = live_run(SETTINGS, variants, "live-wrapped-pair")
+        self.assertEqual((out["status"], out["matching"]), ("ok", [2]), str(out))
+        variants[1]["variant_sql"] = wrapped_394(rewrite, "@p1 int", "@p1 = 1")
+        other = live_run(SETTINGS, variants, "live-wrapped-values")
+        self.assertEqual((other["status"], other["continue"], other["reasons"], "variants" in other),
+                         ("precondition", False, [WRAPPER_VALUES_REASON_394], False), str(other))
 
     def test_a_variant_that_reads_a_global_temp_table_of_another_session_is_refused(self):
         self.variant_reads_a_global_temp_table_of_another_session()
