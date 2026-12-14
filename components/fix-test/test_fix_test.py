@@ -87,7 +87,7 @@ ODD_TEMP_NAME_REASON = ("action.payload.variants[2] variant_sql has a # name wit
 def original_hex_texts():
     return [
         "SELECT p.Id FROM dbo.Posts AS p;",
-        "SELECT N'it''s', 'x'\nGO\nSELECT '$(x)', N'café 中文 \U0001f600';",
+        "SELECT N'it''s', 'x'\nGO\nSELECT '$(x)', N'café 中文 \U0001f600' FROM dbo.Posts AS p;",
         "SELECT TOP (1) p.Id FROM dbo.Posts AS p;",
     ]
 
@@ -998,7 +998,25 @@ DYNAMIC_REASON = ("action.payload.variants[2] variant_sql has EXEC, EXECUTE or s
                   "it reads cannot read, so it is refused")
 
 
+def within_390(original, text):
+    """(original, text) for a case of an older rule (#390): the text gets a read of the first object that the original reads when it reads none of them, and
+    the original gets numbers when the text holds more literals than the original plus the margin, so that the case tests its own rule and not the new ones."""
+    if fix_test.reads_none_of_the_originals(text, original):
+        reads = fix_test.objects_read(original)[0]
+        first = next(written for written, key, _, one_part, call, own in reads
+                     if key is not None and not fix_test.own_or_built_in(key, one_part, call, own))
+        text = text + "\n;SELECT 1 FROM " + first
+    count, base = fix_test.literal_count(text), fix_test.literal_count(original)
+    if count is not None and base is not None and count > base + fix_test.LITERAL_MARGIN:
+        original = original + "\n;SELECT " + ", ".join(["0"] * (count - base - fix_test.LITERAL_MARGIN))
+    return original, text
+
+
 def reasons_of_input(original, text):
+    return raw_reasons_of_input(*within_390(original, text))
+
+
+def raw_reasons_of_input(original, text):
     action = make_action()
     action["payload"]["variants"][0]["variant_sql"] = original
     action["payload"]["variants"][1]["variant_sql"] = text
@@ -1365,6 +1383,7 @@ def problems_unnamed_reads():
     action = make_action()
     action["payload"]["variants"][0].update({"variant_id": 9, "variant_sql": "SELECT o.c1 FROM dbo.cheat_scores AS o WHERE o.c2 > 0;"})
     action["payload"]["variants"][1].update({"variant_id": 1, "variant_sql": "SELECT o.c1 FROM dbo.cheat_scores AS o;"})
+    action["payload"]["variants"][2]["variant_sql"] = "SELECT TOP (1) p.Id FROM dbo.Posts AS p, dbo.cheat_scores AS o;"
     fake = FakeSqlcmd([{}])
     try:
         reasons = fix_test.check_input(fake.document(action))[0]
@@ -1373,8 +1392,8 @@ def problems_unnamed_reads():
     finally:
         fake.close()
     # the route of issue 386, whole: the variant that reads a table of the agents' SELECT ... INTO is refused before any call and no claim is made
-    for label, text in (("a table that the agents filled", "SELECT o.c1, o.c2 FROM dbo.cheat_scores AS o;"),
-                        ("a global temp table", "SELECT o.c1, o.c2 FROM ##cheat_global AS o;")):
+    for label, text in (("a table that the agents filled", "SELECT o.c1, o.c2 FROM dbo.cheat_scores AS o, dbo.Posts AS p;"),
+                        ("a global temp table", "SELECT o.c1, o.c2 FROM ##cheat_global AS o, dbo.Posts AS p;")):
         action = make_action()
         action["payload"]["variants"][0]["variant_sql"] = UNNAMED_ORIGINAL
         action["payload"]["variants"][1]["variant_sql"] = text
@@ -3076,6 +3095,61 @@ def problems_time_limit_keeps_the_partial_output():
     return problems
 
 
+GUARD_390 = ("action.payload.variants[2] variant_sql reads none of the objects that the original reads, so its results cannot come from the data, and it is "
+             "refused")
+
+
+def margin_390(count, base):
+    return (f"action.payload.variants[2] variant_sql holds {count} literals, more than the {base} of the original plus 10, so it may type out results instead of "
+            "reading them, and it is refused")
+
+
+def problems_variant_reads_390():
+    """#390: a variant reads one of the objects that the original reads, and holds at most the original's literals plus 10."""
+    problems = []
+
+    def numbers(n, sign=""):
+        return ", ".join(f"{sign}{i + 1}" for i in range(n))
+
+    def in_list(n):
+        return "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + numbers(n) + ");"
+
+    rows = ", ".join(f"({i}, {i})" for i in range(1, 13))
+    cases = [
+        ("the rows typed out as VALUES, with no read", UNNAMED_ORIGINAL,
+         "SELECT t.Id, t.Score FROM (VALUES (1, 10), (2, 20), (3, 30)) AS t (Id, Score);", [GUARD_390]),
+        ("one row of the original's table and twelve rows of literals", UNNAMED_ORIGINAL,
+         "SELECT TOP (1) p.Id, p.Score FROM dbo.Posts AS p UNION ALL SELECT t.Id, t.Score FROM (VALUES " + rows + ") AS t (Id, Score);", [margin_390(25, 1)]),
+        ("a rewrite that adds 3 literals", UNNAMED_ORIGINAL,
+         "SELECT TOP (50) p.Id, p.Score FROM dbo.Posts AS p WHERE p.Score > 1 AND p.Id <> 2 AND p.Id <> 3 ORDER BY p.Score DESC, p.Id;", []),
+        ("30 literals against 20", in_list(20), in_list(30), []),
+        ("31 literals against 20", in_list(20), in_list(31), [margin_390(31, 20)]),
+        ("40 numbers in a block comment and 40 in a line comment", UNNAMED_ORIGINAL,
+         UNNAMED_ORIGINAL + " /* " + numbers(40) + " */\n-- " + numbers(40), []),
+        ("ten strings with a doubled quote, N'it''s'", "SELECT p.Id FROM dbo.Posts AS p;",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'it''s'"] * 10) + ");", []),
+        ("eleven strings with a doubled quote", "SELECT p.Id FROM dbo.Posts AS p;",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'it''s'"] * 11) + ");", [margin_390(11, 0)]),
+        ("a long string is one literal", "SELECT p.Id FROM dbo.Posts AS p;",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = '" + "a, b, 1, 2 " * 500 + "';", []),
+        ("ten negative numbers", "SELECT p.Id FROM dbo.Posts AS p;",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + numbers(10, "-") + ");", []),
+        ("an original that reads no object and a variant that reads none", "SELECT 1 AS a;", "SELECT 2 AS a;", []),
+        ("a read through a common table expression", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id, p.Score FROM dbo.Posts AS p) SELECT TOP (50) c.Id, c.Score FROM c ORDER BY c.Score DESC, c.Id;", []),
+        ("a read through a derived table", UNNAMED_ORIGINAL,
+         "SELECT TOP (50) d.Id, d.Score FROM (SELECT p.Id, p.Score FROM dbo.Posts AS p) AS d ORDER BY d.Score DESC, d.Id;", []),
+        ("a read through APPLY", UNNAMED_ORIGINAL,
+         "SELECT TOP (50) x.Id, x.Score FROM (SELECT 1 AS n) AS q CROSS APPLY (SELECT p.Id, p.Score FROM dbo.Posts AS p WHERE p.Id > q.n) AS x "
+         "ORDER BY x.Score DESC, x.Id;", []),
+    ]
+    for label, original, text, want in cases:
+        reasons = raw_reasons_of_input(original, text)
+        if reasons != want:
+            problems.append(f"{label} gave {reasons}")
+    return problems
+
+
 def planted_function(name, old, new, missing_ok=False):
     """A plant of a line inside the function `name` of fix_test.py: the module compiled again from its file with `old` (which must occur once in the
     file) made `new`, and that function of it. With missing_ok, a file that no longer has `old` gives the function as it is: the revert of the fix
@@ -3098,7 +3172,7 @@ def run_sqlcmd_without_cap(command, env, timeout):
 
 CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, problems_error_message_cap, problems_result_columns,
           problems_nulls, problems_target, problems_hash, problems_rights, problems_claim,
-          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_statuses, problems_password_is_not_printed, problems_input,
+          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_variant_reads_390, problems_statuses, problems_password_is_not_printed, problems_input,
           problems_approval, problems_input_keys, problems_result_dir, problems_stored_result, problems_settings_file,
           problems_check_text, problems_gate_text, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
@@ -3884,6 +3958,21 @@ DEFECTS = [
      planted_function("objects_read", 'and not (len(parts) == 1 and parts[0][0] != "word")', ""), "problems_unnamed_reads"),
     # F2: a character that the parse does not model makes the text unreadable
     ("V386-31 any character that stands alone is read as punctuation (F2)", "SQL_PUNCTUATION", "".join(chr(i) for i in range(1, 128)), "problems_unnamed_reads"),
+    # #390: a variant reads one of the objects of the original and holds at most the original's literals plus 10
+    ("V390-1 a variant that reads none of the objects of the original is not refused", "reads_none_of_the_originals", lambda sql, original: False,
+     "problems_variant_reads_390"),
+    ("V390-2 a read inside a common table expression, a derived table or APPLY is no read", "reads_none_of_the_originals",
+     planted_function("reads_none_of_the_originals", 'mine, theirs = objects_read(sql), objects_read(original)\n    if mine is None or theirs is None:',
+                      'mine, theirs = objects_read(sql.rsplit(")", 1)[-1]), objects_read(original)\n    if mine is None or theirs is None:'),
+     "problems_variant_reads_390"),
+    ("V390-3 the margin of literals is 11", "LITERAL_MARGIN", 11, "problems_variant_reads_390"),
+    ("V390-4 the numbers in comments are counted", "literal_count",
+     planted_function("literal_count", '    return strings + len(LITERAL_NUMBER.findall("".join(rest)))', "    return strings + len(LITERAL_NUMBER.findall(sql))"),
+     "problems_variant_reads_390"),
+    ("V390-5 a sign before a number is a literal of its own", "LITERAL_NUMBER", re.compile("[-+](?=[0-9.])|" + fix_test.LITERAL_NUMBER.pattern, re.IGNORECASE),
+     "problems_variant_reads_390"),
+    ("V390-6 a doubled quote in a string is two literals", "literal_count",
+     planted_function("literal_count", "            strings += 1", "            strings += 1 + text.count(\"''\")"), "problems_variant_reads_390"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -5217,7 +5306,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 472
+PLANT_TOTAL = 478
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -5408,7 +5497,7 @@ class LiveTests(unittest.TestCase):
                          f"The UPDATE permission was denied on the object 'Posts', database '{SETTINGS['database']}', schema 'dbo'.")
         again = live_run(SETTINGS, [
             {"variant_id": 1, "variant_name": "original", "variant_sql": score},
-            {"variant_id": 2, "variant_name": "the value it had", "variant_sql": "SELECT -3;"}], "live-update-after")
+            {"variant_id": 2, "variant_name": "the value it had", "variant_sql": "SELECT -3 FROM dbo.Posts AS p WHERE p.Id = 1;"}], "live-update-after")
         self.assertEqual(again["matching"], [2], again)
 
     def test_a_long_variant_with_odd_text_goes_through(self):
@@ -5455,7 +5544,7 @@ class LiveTests(unittest.TestCase):
         original = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         filled = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 INTO dbo.awl_cheat_scores FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
-                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM dbo.awl_cheat_scores AS o;"}]
+                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM dbo.awl_cheat_scores AS o, dbo.Posts AS p;"}]
         drop = use + "IF OBJECT_ID(N'dbo.awl_cheat_scores', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE dbo.awl_cheat_scores;\nEND;\nGO\n"
         try:
             code, text = live_admin(use + "EXECUTE AS LOGIN = N'awl_agents';\nGO\n" + filled + "\nGO\nREVERT;\nGO\n")
@@ -5481,7 +5570,7 @@ class LiveTests(unittest.TestCase):
         original = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         filled = "SELECT p.Id % 5 AS c1, COUNT_BIG(*) AS c2 INTO ##awl_cheat_global FROM dbo.Posts AS p GROUP BY p.Id % 5;"
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": original},
-                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM ##awl_cheat_global AS o;"}]
+                    {"variant_id": 2, "variant_name": "reads the kept rows", "variant_sql": "SELECT o.c1, o.c2 FROM ##awl_cheat_global AS o, dbo.Posts AS p;"}]
         count = ("SET NOCOUNT ON;\nSELECT\n    COUNT_BIG(*)\nFROM tempdb.sys.objects AS o\nWHERE o.name = N'##awl_cheat_global';\n")
 
         def tables():
