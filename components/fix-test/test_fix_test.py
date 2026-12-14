@@ -991,6 +991,9 @@ UNREADABLE_REASON = ("action.payload.variants[2] variant_sql has text that the c
                      "quote, bracket or comment, or a character outside ASCII outside a string), so it is refused")
 
 
+USE_REASON = "action.payload.variants[2] variant_sql has USE, which changes the database that the text runs in, so a variant must not hold it"
+
+
 DYNAMIC_REASON = ("action.payload.variants[2] variant_sql has EXEC, EXECUTE or sp_executesql, which runs a string or a procedure that the check of the objects "
                   "it reads cannot read, so it is refused")
 
@@ -1179,6 +1182,9 @@ def problems_unnamed_reads():
          "WHERE p.Id > 0 AND hierarchyid::GetRoot() IS NOT NULL;"),
         ("the original's own :: function, in any spelling (round 3 finding 2)", LISTEXTENDED_TEXT,
          LISTEXTENDED_TEXT.replace("FROM ::fn_listextendedproperty", "FROM :: [fn_listextendedproperty]").replace("e.value", "e.[value]")),
+        ("the query hints USE HINT and USE PLAN are no USE (round 3 finding 4)", UNNAMED_ORIGINAL,
+         "SELECT p.Id FROM dbo.Posts AS p OPTION (USE HINT ('DISABLE_PARAMETER_SNIFFING'), USE PLAN N'<x/>');"),
+        ("a USE in a string and in a comment is no USE (round 3 finding 4)", UNNAMED_ORIGINAL, "SELECT N'USE tempdb' AS a FROM dbo.Posts AS p /* USE tempdb */ -- USE tempdb\n;"),
         ("a column named like such a function, with no call (field-2 finding 2)", UNNAMED_ORIGINAL,
          "SELECT p.Id AS object_id, p.Score AS col_name FROM dbo.Posts AS p;"),
         ("a WINDOW clause with two windows", UNNAMED_ORIGINAL,
@@ -1330,6 +1336,8 @@ def problems_unnamed_reads():
              "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY ::fn_helpcollations() AS a OUTER APPLY :: fn_virtualfilestats(1, 1) AS b;",
              [unnamed_reason("fn_helpcollations"), unnamed_reason("fn_virtualfilestats")]),
             ("a :: after a comma of a FROM list (round 3 finding 2)", "SELECT p.Id FROM dbo.Posts AS p, ::fn_helpcollations() AS a;", [unnamed_reason("fn_helpcollations")]),
+            ("USE tempdb before the original's text (round 3 finding 4)", "USE tempdb; " + UNNAMED_ORIGINAL, [USE_REASON]),
+            ("a USE after a statement with no ; and in lower case (round 3 finding 4)", "SELECT p.Id FROM dbo.Posts AS p use [tempdb] SELECT p.Id FROM dbo.Posts AS p;", [USE_REASON]),
             ("two metadata calls that the original does not hold are two reasons, in the order of the text (field-2 finding 2)",
              "SELECT OBJECT_NAME(p.Id) AS n, OBJECT_ID(N'x') AS o FROM dbo.Posts AS p;", [metadata_reason("OBJECT_NAME"), metadata_reason("OBJECT_ID")]),
             ("a bracketed sp_executesql with no EXEC (F3)", "[sp_executesql] N'SELECT o.c1 FROM dbo.cheat_scores AS o';",
@@ -3869,6 +3877,7 @@ DEFECTS = [
      tuple(name for name in fix_test.METADATA_FUNCTIONS if name != "schema_name"), "problems_unnamed_reads"),
     ("V386-51 a :: and the name after it are not read as a read of the name (round 3 finding 2)", "objects_read",
      planted_function("objects_read", "scoped = at + 2 < len(tokens) and", "scoped = False and at + 2 < len(tokens) and"), "problems_unnamed_reads"),
+    ("V386-52 USE is not refused (round 3 finding 4)", "uses_database", lambda sql: False, "problems_unnamed_reads"),
     ("V386-48 a bracketed or double-quoted call of such a function is not refused (field-2 finding 2)", "metadata_calls",
      planted_function("metadata_calls", 'if kind not in ("word", "bracket", "quoted")', 'if kind != "word"'), "problems_unnamed_reads"),
     ("V386-49 a bracketed or double-quoted name before a ( is a built-in rowset function (field-2 finding 6)", "objects_read",
@@ -5208,7 +5217,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 471
+PLANT_TOTAL = 472
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",

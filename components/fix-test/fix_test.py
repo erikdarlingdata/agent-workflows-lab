@@ -697,6 +697,8 @@ def check_input(document):
                 elif why == "dynamic":
                     reasons.append(f"{where} variant_sql has EXEC, EXECUTE or sp_executesql, which runs a string or a procedure that the check of the objects "
                                    "it reads cannot read, so it is refused")
+                elif why == "use":
+                    reasons.append(f"{where} variant_sql has USE, which changes the database that the text runs in, so a variant must not hold it")
                 elif why == "metadata":
                     reasons.append(f"{where} variant_sql calls {written[:80]}, which reads an object by its name or its ID, and the original does not call it, "
                                    "so a variant must not")
@@ -1828,6 +1830,18 @@ def metadata_calls(sql):
     return list(found.items())
 
 
+def uses_database(sql):
+    """True when the text holds the word USE (in ASCII, in any case) that is no query hint: USE HINT and USE PLAN follow OPTION, and a USE of a database changes
+    the database that every later name is read in. The word counts wherever it stands, after a ; or with none, so a column or an alias named use is refused too."""
+    tokens = sql_tokens(sql) or []
+    for at, (kind, text) in enumerate(token[:2] for token in tokens):
+        if kind == "word" and text.isascii() and text.lower() == "use":
+            following = tokens[at + 1] if at + 1 < len(tokens) else ("", "")
+            if not (following[0] == "word" and following[1].lower() in ("hint", "plan")):
+                return True
+    return False
+
+
 def unnamed_object_reads(sql, original):
     """[(written, why)]: each object that sql reads and original does not name, why 'unnamed'; a name that the parse cannot fold or read with certainty,
     'unclear'; and [('', 'unreadable')] for a text that cannot be cut. A name is named when the original reads the same name as written: brackets
@@ -1847,6 +1861,8 @@ def unnamed_object_reads(sql, original):
             found.append((written, "unclear" if unclear else "unnamed"))
     called = {low for low, _ in metadata_calls(original)}
     found.extend((written, "metadata") for low, written in metadata_calls(sql) if low not in called)
+    if uses_database(sql):
+        found.append(("", "use"))
     if mine[1]:
         found.append(("", "dynamic"))
     return found
