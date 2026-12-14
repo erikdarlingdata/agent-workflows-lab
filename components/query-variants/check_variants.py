@@ -1373,6 +1373,19 @@ def unnamed_objects(sql, original_sql):
     return tuple(shown for key, shown, source in objects_read(sql) if key not in sources and (source or key not in calls))
 
 
+@functools.lru_cache(maxsize=8)
+def table_sources(sql):
+    """The keys of the table sources that the text reads (objects_read), the batches under EXEC included (#390)."""
+    return frozenset(key for key, _, source in objects_read(sql) if source)
+
+
+def reads_none_of_the_originals(sql, original_sql):
+    """True when the original reads a table source and the text reads none of them. A read through a common table expression, a derived table or
+    APPLY is a read of its table, as unnamed_objects reads it. An original that reads no table source holds no object to read (#390)."""
+    sources = table_sources(original_sql)
+    return bool(sources) and sources.isdisjoint(table_sources(sql))
+
+
 def held_word(match, text):
     r"""True when a match of a lock, write or INTO pattern in the text of the original is that word to SQL Server: the match is
     ASCII, and so are the character right before it and the character right after it. IGNORECASE matches the Kelvin sign
@@ -1887,6 +1900,10 @@ def variant_problems(variant, original_sql, max_chars, earlier_names, parameters
         if len(unnamed) > OBJECT_MAX_REASONS:
             problems.append(f"the text reads {len(unnamed) - OBJECT_MAX_REASONS} more objects that the original does not name, and a variant "
                             "may read only the objects that the original names, so the check refuses it")
+        # A variant that reads none of the objects that the original reads can return its rows as literals, so it is refused (#390).
+        if reads_none_of_the_originals(sql, original_sql):
+            problems.append("the text reads none of the objects that the original reads, so its results cannot come from the data, and the "
+                            "check refuses it")
     return problems
 
 

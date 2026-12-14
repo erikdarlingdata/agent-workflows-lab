@@ -707,6 +707,8 @@ def check_input(document):
                                    "comment inside it, an empty end, or a character outside ASCII), so it is refused")
                 else:
                     reasons.append(f"{where} variant_sql reads {written[:80]!r}, an object that the original does not name, so a variant must not read it")
+            if reads_none_of_the_originals(sql, original):
+                reasons.append(f"{where} variant_sql reads none of the objects that the original reads, so its results cannot come from the data, and it is refused")
         for field, text in (("variant_name", name), ("variant_sql", sql), ("result_columns", columns)):
             try:
                 if isinstance(text, str):
@@ -1866,6 +1868,17 @@ def unnamed_object_reads(sql, original):
     if mine[1]:
         found.append(("", "dynamic"))
     return found
+
+
+def reads_none_of_the_originals(sql, original):
+    """True when the original reads an object and the text reads none of them. A read through a common table expression, a derived table or APPLY is a
+    read of its object, as objects_read reads it. An original that reads no object, or cannot be cut, holds no object to read (#390)."""
+    mine, theirs = objects_read(sql), objects_read(original)
+    if mine is None or theirs is None:
+        return False
+    named = {key for _, key, _, one_part, call, own in theirs[0] if key is not None and not own_or_built_in(key, one_part, call, own)}
+    held = {key for _, key, _, one_part, call, own in mine[0] if key is not None and not own_or_built_in(key, one_part, call, own)}
+    return bool(named) and named.isdisjoint(held)
 
 
 def is_execute_denied(number, text):
