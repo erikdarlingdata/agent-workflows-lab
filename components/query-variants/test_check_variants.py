@@ -6141,7 +6141,7 @@ PLANTS.extend([
     ("390: a reuse of a literal of the original is not free", "        if written in held and free > 0:", "        if False:",
      "390-an-or-rewritten-as-three-union-arms-that-repeat-the-filters-passes"),
     ("390: a reuse has no cap", "        if written in held and free > 0:", "        if written in held:",
-     "390-23-literals-of-the-originals-own-text-are-refused-against-2")),
+     "390-23-literals-of-the-originals-own-text-are-refused-against-2"),
 ])
 
 
