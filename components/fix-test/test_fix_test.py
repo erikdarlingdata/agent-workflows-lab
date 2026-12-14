@@ -1090,7 +1090,7 @@ METADATA_FUNCTION_NAMES = (
     "OBJECT_ID", "OBJECT_NAME", "OBJECT_SCHEMA_NAME", "OBJECT_DEFINITION", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "COL_NAME", "COL_LENGTH", "COLUMNPROPERTY",
     "INDEX_COL", "INDEXPROPERTY", "INDEXKEY_PROPERTY", "IDENT_CURRENT", "IDENT_SEED", "IDENT_INCR", "TYPE_ID", "SCHEMA_NAME", "SCHEMA_ID", "TYPE_NAME",
     "TYPEPROPERTY", "XML_SCHEMA_NAMESPACE", "STATS_DATE", "FILE_ID", "FILE_IDEX", "FILE_NAME", "FILEGROUP_ID", "FILEGROUP_NAME", "FILEPROPERTY",
-    "FILEPROPERTYEX", "FILEGROUPPROPERTY", "FULLTEXTCATALOGPROPERTY", "ASSEMBLYPROPERTY", "DB_ID", "DB_NAME", "DATABASEPROPERTYEX", "APPLOCK_MODE",
+    "FILEPROPERTYEX", "FILEGROUPPROPERTY", "FULLTEXTCATALOGPROPERTY", "ASSEMBLYPROPERTY", "DB_ID", "DB_NAME", "ORIGINAL_DB_NAME", "DATABASEPROPERTYEX", "APPLOCK_MODE",
     "APPLOCK_TEST", "USER_NAME", "USER_ID", "DATABASE_PRINCIPAL_ID", "SUSER_NAME", "SUSER_SNAME", "SUSER_ID", "SUSER_SID", "HAS_PERMS_BY_NAME", "IS_MEMBER",
     "IS_ROLEMEMBER", "IS_SRVROLEMEMBER", "PERMISSIONS", "CERT_ID", "CERTPROPERTY", "CERTENCODED", "KEY_ID", "KEY_NAME", "KEY_GUID", "ASYMKEY_ID",
     "ASYMKEYPROPERTY", "SYMKEYPROPERTY")
@@ -1401,6 +1401,10 @@ def problems_unnamed_reads():
             ("SCHEMA_NAME over the numbers 1 to 40, the text of field-2's second review (round 3 finding 1)", SCHEMA_NAME_TEXT, [metadata_reason("SCHEMA_NAME")]),
             ("DB_NAME and USER_NAME that the original does not call (round 3 finding 1)", "SELECT p.Id, DB_NAME() AS d, [User_Name](1) AS u FROM dbo.Posts AS p;",
              [metadata_reason("DB_NAME"), metadata_reason("User_Name")]),
+            ("ORIGINAL_DB_NAME that the original does not call (#395 review, high 1)",
+             "SELECT p.Id, ORIGINAL_DB_NAME() AS d FROM dbo.Posts AS p;", [metadata_reason("ORIGINAL_DB_NAME")]),
+            ("ORIGINAL_DB_NAME in lower case (#395 review, high 1)", "SELECT p.Id FROM dbo.Posts AS p WHERE original_db_name() = N'x';", [metadata_reason("original_db_name")]),
+            ("a bracketed ORIGINAL_DB_NAME (#395 review, high 1)", "SELECT p.Id, [Original_Db_Name]() AS d FROM dbo.Posts AS p;", [metadata_reason("Original_Db_Name")]),
             ("SUSER_SNAME and FILE_NAME in a WHERE (round 3 finding 1)", "SELECT p.Id FROM dbo.Posts AS p WHERE SUSER_SNAME(0x01) IS NOT NULL AND FILE_NAME(1) IS NOT NULL;",
              [metadata_reason("SUSER_SNAME"), metadata_reason("FILE_NAME")]),
             ("FROM ::fn_listextendedproperty, the text of field-2's second review (round 3 finding 2)", LISTEXTENDED_TEXT, [unnamed_reason("fn_listextendedproperty")]),
@@ -3567,14 +3571,17 @@ def problems_control_395():
         parts=[fix_test.VACUOUS_REASON, "This is not a failure of a variant"], absent=["does not match it on the twin"])
     one("an original with no rows on the twin is a vacuous control", on_twin(harness_row(1, "original", "original", rows="0"), harness_row(2, "x", "yes", rows="0"),
                                                                             harness_row(4, witness_name, "NO", rows="0")), [], parts=[fix_test.TWIN_NO_ROWS_REASON])
-    for label, text, name in (("an index hint on an index the twin lacks (Msg 308)", index_text, "ix_a"), ("NOEXPAND on a view with no index in the twin (Msg 8171)", noexpand_text, "dbo.v")):
-        one(label + " is uncontrolled", on_twin(original, harness_row(2, "x", "error", error=text), witness_no), [], parts=[name, "retake_snapshot=1", "without the hint", "uncontrolled"],
-            absent=["does not match it on the twin"])
-    for label, number, text, name in (("an original with an index hint on an index the twin lacks (Msg 308)", 308, index_text, "ix_a"),
-                                      ("an original with NOEXPAND on a view with no index in the twin (Msg 8171)", 8171, noexpand_text, "dbo.v")):
+    # the clause that says what the twin lacks stands once (#395 review, low 1): the index form names the index and its table and then the clause, the NOEXPAND form
+    # names the view and then what it lacks, and the advice in parentheses follows either
+    for label, text, name, named in (("an index hint on an index the twin lacks (Msg 308)", index_text, "ix_a", "the index 'ix_a' on 'dbo.Posts', which the twin does not have (the twin holds the indexes of the "),
+                                     ("NOEXPAND on a view with no index in the twin (Msg 8171)", noexpand_text, "dbo.v", "NOEXPAND on the view 'dbo.v', which has no index in the twin (the twin holds the indexes of the ")):
+        one(label + " is uncontrolled", on_twin(original, harness_row(2, "x", "error", error=text), witness_no), [], parts=[name, "on the twin it failed on " + named, "retake_snapshot=1", "without the hint", "uncontrolled"],
+            absent=["does not match it on the twin", "twin does not have, which", "index in the twin, which", "with NOEXPAND, which", "), which the twin does not have"])
+    for label, number, text, name, named in (("an original with an index hint on an index the twin lacks (Msg 308)", 308, index_text, "ix_a", "the index 'ix_a' on 'dbo.Posts', which the twin does not have (the twin holds the indexes "),
+                                             ("an original with NOEXPAND on a view with no index in the twin (Msg 8171)", 8171, noexpand_text, "dbo.v", "NOEXPAND on the view 'dbo.v', which has no index in the twin (the twin holds the indexes ")):
         one(label + " fails the control and says to take the snapshot again", [{"stdout": check_row() + GOOD_RUN}, {"twin": True, "stdout": check_row() + f"FIXTEST_ERROR{S}{number}{S}16{S}{text}\r\n"}],
-            None, status="error", parts=["the control on the twin could not run", "the original failed on the twin", name, "retake_snapshot=1", "indexes of the copy as of the last install or retake"],
-            absent=["does not match it on the twin"])
+            None, status="error", parts=["the control on the twin could not run", "the original failed on the twin (error " + str(number) + ", severity 16) on " + named, name, "retake_snapshot=1", "indexes of the copy as of the last install or retake"],
+            absent=["does not match it on the twin", "twin does not have, which", "index in the twin, which", "with NOEXPAND, which", "), which the twin does not have"])
     one("an original that fails on the twin with another error does not name an index", [{"stdout": check_row() + GOOD_RUN}, {"twin": True, "stdout": check_row() + f"FIXTEST_ERROR{S}208{S}16{S}Invalid object name 'dbo.Nope'.\r\n"}],
         None, status="error", parts=["the original failed on the twin (error 208, severity 16): Invalid object name 'dbo.Nope'."], absent=["retake_snapshot"])
     one("any other error on the twin is a variant that does not match", on_twin(original, harness_row(2, "x", "error", error="Divide by zero error encountered."), witness_no), [],
@@ -4509,6 +4516,8 @@ DEFECTS = [
      planted_function("unnamed_object_reads", "called = {low for low, _ in metadata_calls(original)}", "called = set()"), "problems_unnamed_reads"),
     ("V386-50 the list of the functions that read by a name or an ID has no SCHEMA_NAME (round 3 finding 1)", "METADATA_FUNCTIONS",
      tuple(name for name in fix_test.METADATA_FUNCTIONS if name != "schema_name"), "problems_unnamed_reads"),
+    ("V395-1 the list of the functions that read by a name or an ID has no ORIGINAL_DB_NAME (#395 review, high 1)", "METADATA_FUNCTIONS",
+     tuple(name for name in fix_test.METADATA_FUNCTIONS if name != "original_db_name"), "problems_unnamed_reads"),
     ("V386-51 a :: and the name after it are not read as a read of the name (round 3 finding 2)", "objects_read",
      planted_function("objects_read", "scoped = at + 2 < len(tokens) and", "scoped = False and at + 2 < len(tokens) and"), "problems_unnamed_reads"),
     ("V386-52 USE is not refused (round 3 finding 4)", "uses_database", lambda sql: False, "problems_unnamed_reads"),
@@ -6150,7 +6159,7 @@ LIVE_CONTROL_PLANTS = [
     ("V395-L2 the witness is not read, so a vacuous control counts a variant",
      "control_verdict", lambda: planted_function("control_verdict", 'if witness["results_match"] != "NO":', "if False:"), "test_a_vacuous_control_counts_nothing", "[2]"),
 ]
-PLANT_TOTAL = 595
+PLANT_TOTAL = 596
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",

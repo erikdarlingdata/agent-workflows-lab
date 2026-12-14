@@ -2342,12 +2342,14 @@ def own_or_built_in(key, one_part, call, own):
 # The functions of the metadata, security and cryptographic function lists of SQL Server that take a name or an ID and read a name, a property or the existence of
 # something by it (a name in a string, or a number that a query makes, reaches an object, a schema, a type, a file, a principal or a key that the text does not name:
 # SCHEMA_NAME(n) over the numbers 1 to 40 gives the names of the schemas, and the agents may make schemas whose names hold the original's rows). A call of one is
-# refused by a one-part name in any case, bracketed or double-quoted, wherever it stands, unless the original holds a call of the same function.
+# refused by a one-part name in any case, bracketed or double-quoted, wherever it stands, unless the original holds a call of the same function. A function that
+# names the current database (DB_NAME, DB_ID, ORIGINAL_DB_NAME) lets a variant test which database it runs in, and give typed-out rows on the copy and read the
+# data on the twin, so it is refused too (#395).
 METADATA_FUNCTIONS = ("object_id", "object_name", "object_schema_name", "object_definition", "objectproperty", "objectpropertyex", "col_name", "col_length",
                       "columnproperty", "index_col", "indexproperty", "indexkey_property", "ident_current", "ident_seed", "ident_incr", "type_id",
                       "schema_name", "schema_id", "type_name", "typeproperty", "xml_schema_namespace", "stats_date", "file_id", "file_idex", "file_name",
                       "filegroup_id", "filegroup_name", "fileproperty", "filepropertyex", "filegroupproperty", "fulltextcatalogproperty", "assemblyproperty",
-                      "db_id", "db_name", "databasepropertyex", "applock_mode", "applock_test", "user_name", "user_id", "database_principal_id", "suser_name",
+                      "db_id", "db_name", "original_db_name", "databasepropertyex", "applock_mode", "applock_test", "user_name", "user_id", "database_principal_id", "suser_name",
                       "suser_sname", "suser_id", "suser_sid", "has_perms_by_name", "is_member", "is_rolemember", "is_srvrolemember", "permissions", "cert_id",
                       "certproperty", "certencoded", "key_id", "key_name", "key_guid", "asymkey_id", "asymkeyproperty", "symkeyproperty")
 
@@ -2606,10 +2608,10 @@ def uncontrolled_index(message):
     text = " ".join((message or "").split())
     found = INDEX_HINT_ERROR.search(text)
     if found:
-        return f"the index {found.group(1)!r} on {found.group(2)!r}"
+        return f"the index {found.group(1)!r} on {found.group(2)!r}, which the twin does not have"
     found = NOEXPAND_ERROR.search(text)
     if found:
-        return f"the view {found.group(1)!r} with NOEXPAND, which has no index in the twin"
+        return f"NOEXPAND on the view {found.group(1)!r}, which has no index in the twin"
     return None
 
 
@@ -2651,7 +2653,7 @@ def control_verdict(matched, twin, witness_id):
             continue
         named = uncontrolled_index(v["error_message"]) if v["results_match"] == "error" else None
         if named:
-            reasons.append(f"variant {vid} is not counted as matching: on the twin it failed on {named}, which the twin does not have (the twin holds the indexes of the "
+            reasons.append(f"variant {vid} is not counted as matching: on the twin it failed on {named} (the twin holds the indexes of the "
                            "copy as of the last install or retake), so it is uncontrolled and not wrong. Submit it without the hint (a hint does not change the rows), or run "
                            "install.sql again with retake_snapshot=1, which makes the twin again with the indexes that the copy holds then")
         else:
@@ -2688,7 +2690,7 @@ def control_run(payload, settings, password, out):
             return control_failed("the catalog of the twin changed while the variants ran: " + (text if severity == "error" else catalog_difference_text(severity, text)))
         named = uncontrolled_index(text) if str(number) in UNCONTROLLED_NUMBERS else None
         if named:
-            return control_failed(f"the original failed on the twin (error {number}, severity {severity}) on {named}, which the twin does not have (the twin holds the indexes "
+            return control_failed(f"the original failed on the twin (error {number}, severity {severity}) on {named} (the twin holds the indexes "
                                   "of the copy as of the last install or retake). Run install.sql again with retake_snapshot=1, which makes the twin again with the indexes that the copy "
                                   "holds then, and submit again")
         return control_failed(f"the original failed on the twin (error {number}, severity {severity}): {text}")
