@@ -1161,8 +1161,8 @@ class CrossWithTheFixTest(StepCase):
         self.first, self.second = (self.request_for(sql) for sql in ("SELECT 1;", "SELECT 2;"))
         # One settings file: approval_decide reads the key owner and the result folder from it, and the fix test reads all of it.
         self.settings.write_text(json.dumps({
-            "server": self.FIX_SERVER, "database": self.FIX_DATABASE, "copy_of": self.SOURCE_DATABASE, "login": "fix_test",
-            "password_file": str(self.keys / "no-password"), "approver_public_key": str(self.public), "approver_key_owner": OWNER,
+            "server": self.FIX_SERVER, "database": self.FIX_DATABASE, "control_database": self.FIX_DATABASE + "Twin",
+            "copy_of": self.SOURCE_DATABASE, "login": "fix_test", "password_file": str(self.keys / "no-password"), "approver_public_key": str(self.public), "approver_key_owner": OWNER,
             "result_dir": str(self.results), "harness_sha256": "ab" * 32}), encoding="utf-8")
 
     def request_for(self, sql, run_key=RUN_KEY):

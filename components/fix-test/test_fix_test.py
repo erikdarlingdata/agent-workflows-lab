@@ -469,7 +469,8 @@ def problems_ok_run_and_batch():
             if text not in head:
                 problems.append("the expected database, source instance or harness hash is not in the checks")
         for number, call in enumerate(calls, 1):
-            if call["args"][:-1] != ["-S", "test-server", "-d", "CopyDb", "-U", "fix_test", "-x", "-b", "-h", "-1", "-W", "-k2", "-r1",
+            want_database = "CopyDb" if number == 1 else CONTROL  # the second call is the compare on the twin
+            if call["args"][:-1] != ["-S", "test-server", "-d", want_database, "-U", "fix_test", "-x", "-b", "-h", "-1", "-W", "-k2", "-r1",
                                      "-l", "5", "-t", "10", "-s", S, "-i"]:
                 problems.append(f"call {number}: sqlcmd was given {call['args'][:-1]}, not the exact arguments of the contract")
             if "-P" in call["args"] or any(PASSWORD in a for a in call["args"]) or PASSWORD in (call["batch"] or ""):
@@ -478,8 +479,8 @@ def problems_ok_run_and_batch():
                 problems.append(f"call {number}: SQLCMDPASSWORD is not the password from the file")
             if call["sqlcmd_variables"] != ["SQLCMDPASSWORD"]:
                 problems.append(f"call {number}: sqlcmd saw {call['sqlcmd_variables']}, not only SQLCMDPASSWORD")
-            if call["args"][call["args"].index("-U") + 1] != "fix_test" or call["args"][call["args"].index("-d") + 1] != "CopyDb":
-                problems.append(f"call {number}: sqlcmd was not given the login and the copy")
+            if call["args"][call["args"].index("-U") + 1] != "fix_test" or call["args"][call["args"].index("-d") + 1] != want_database:
+                problems.append(f"call {number}: sqlcmd was not given the login and the database of its compare")
         if os.path.exists(run_call["args"][run_call["args"].index("-i") + 1]):
             problems.append("the batch file was left behind")
     finally:
