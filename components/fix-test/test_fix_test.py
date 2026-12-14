@@ -4799,24 +4799,28 @@ TWIN_TABLES = (
 
 
 # #395: the modules WITH SCHEMABINDING that the live case makes on awl_ctl_parent in the copy: an indexed view, a view on that view and an inline function. The settings
-# of the session are the ones that an index on a view needs. The case removes them at its end, dependents first.
+# of the session are the ones that an index on a view needs. A second view on the indexed view reads it WITH (NOEXPAND), which the twin cannot make again (the view has
+# no index there). The case removes them at its end, dependents first.
 TWIN_MODULES = (
     "SET ARITHABORT ON;\nSET QUOTED_IDENTIFIER ON;\nSET ANSI_NULLS ON;\nSET ANSI_PADDING ON;\nSET ANSI_WARNINGS ON;\nSET CONCAT_NULL_YIELDS_NULL ON;\nSET NUMERIC_ROUNDABORT OFF;\nGO\n"
     "CREATE VIEW dbo.awl_ctl_v1 WITH SCHEMABINDING AS SELECT p.Id, p.Name FROM dbo.awl_ctl_parent AS p;\nGO\n"
     "CREATE UNIQUE CLUSTERED INDEX IX_awl_ctl_v1 ON dbo.awl_ctl_v1 (Id);\nGO\n"
     "CREATE VIEW dbo.awl_ctl_v2 WITH SCHEMABINDING AS SELECT v.Id, v.Name FROM dbo.awl_ctl_v1 AS v WHERE v.Id > 0;\nGO\n"
+    "CREATE VIEW dbo.awl_ctl_v3 WITH SCHEMABINDING AS SELECT v.Id FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND);\nGO\n"
     "CREATE FUNCTION dbo.awl_ctl_f1 () RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT p.Id FROM dbo.awl_ctl_parent AS p;\nGO\n")
 
 
 def twin_modules_sql():
-    """A script that prints what the twin and the copy hold of those modules (#395): there, the view, its nested view and the function, whether each is schema-bound,
+    """A script that prints what the twin and the copy hold of those modules (#395): there, the view, its nested view, the view that cannot be made again and the function, whether each is schema-bound,
     and the indexes of the view in the twin and in the copy."""
     c, t = SETTINGS["database"], twin_name()
     return (twin_print("copy_indexes", f"(SELECT COUNT_BIG(*) FROM [{c}].sys.indexes AS i WHERE i.object_id = OBJECT_ID(N'[{c}].dbo.awl_ctl_v1') AND i.index_id > 0)")
             + twin_print("twin_indexes", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.indexes AS i WHERE i.object_id = OBJECT_ID(N'[{t}].dbo.awl_ctl_v1') AND i.index_id > 0)")
             + twin_print("bound", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.sql_modules AS m WHERE m.is_schema_bound = 1 AND m.object_id IN "
                                   f"(OBJECT_ID(N'[{t}].dbo.awl_ctl_v1'), OBJECT_ID(N'[{t}].dbo.awl_ctl_v2'), OBJECT_ID(N'[{t}].dbo.awl_ctl_f1')))")
-            + twin_print("nested", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.sql_expression_dependencies AS d WHERE d.referencing_id = OBJECT_ID(N'[{t}].dbo.awl_ctl_v2') "
+            + twin_print("v3_twin", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.objects AS o WHERE o.object_id = OBJECT_ID(N'[{t}].dbo.awl_ctl_v3'))")
+            + twin_print("v3_copy", f"(SELECT COUNT_BIG(*) FROM [{c}].sys.objects AS o WHERE o.object_id = OBJECT_ID(N'[{c}].dbo.awl_ctl_v3'))")
+            + twin_print("nested", f"(SELECT COUNT_BIG(DISTINCT d.referenced_id) FROM [{t}].sys.sql_expression_dependencies AS d WHERE d.referencing_id = OBJECT_ID(N'[{t}].dbo.awl_ctl_v2') "
                                    f"AND d.referenced_id = OBJECT_ID(N'[{t}].dbo.awl_ctl_v1') AND d.is_schema_bound_reference = 1)"))
 
 
@@ -8056,7 +8060,7 @@ class LiveTests(unittest.TestCase):
             code, text = self.run_install_sql(install_sql, retake=1)
             body(code, text)
         finally:
-            live_admin(use + "DROP FUNCTION IF EXISTS dbo.awl_ctl_f1;\nDROP VIEW IF EXISTS dbo.awl_ctl_v2;\nDROP VIEW IF EXISTS dbo.awl_ctl_v1;\n"
+            live_admin(use + "DROP FUNCTION IF EXISTS dbo.awl_ctl_f1;\nDROP VIEW IF EXISTS dbo.awl_ctl_v3;\nDROP VIEW IF EXISTS dbo.awl_ctl_v2;\nDROP VIEW IF EXISTS dbo.awl_ctl_v1;\n"
                        "DROP TABLE IF EXISTS dbo.awl_ctl_child;\nDROP TABLE IF EXISTS dbo.awl_ctl_parent;\nGO\n")
             code, text = self.run_install_sql(retake=1)
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
@@ -8067,18 +8071,23 @@ class LiveTests(unittest.TestCase):
 
     def install_sql_remakes_the_schema_bound_modules(self, install_sql):
         """#395: a table with an identity primary key under an indexed view WITH SCHEMABINDING (and a view on that view, and a function) is changed in the twin,
-        has no IDENTITY there, and the view, the nested view and the function are there again with no index. A variant with NOEXPAND on the view matches on the copy and is
+        has no IDENTITY there, and the view, the nested view and the function are there again with no index. A second view on it that reads it WITH (NOEXPAND) cannot be made
+        again: it is named in a printed line and the rebuild of the table stands. A variant with NOEXPAND on the view matches on the copy and is
         read as uncontrolled on the twin (Msg 8171), and a variant without the hint is counted."""
         def body(code, text):
             self.assertEqual(code, 0, "the install failed: " + text[:600])
             v = twin_values(twin_change_sql() + twin_modules_sql())
-            self.assertEqual(v["identity"], "0", "the Id of the identity table under the view is still an identity column in the twin (the table was left as it is): " + text[:400])
+            left = " | ".join(line.strip() for line in text.splitlines() if "left as it is" in line)
+            self.assertEqual(v["identity"], "0", "the Id of the identity table under the view is still an identity column in the twin (the table was left as it is): " + left[:500])
             self.assertEqual(v["distinct"], v["rows"], "the Ids of the twin are not unique")
             self.assertGreater(int(v["ids_changed"]), 0, "no Id of the identity table under the view is changed in the twin")
             self.assertEqual(v["copy_indexes"], "1", "the view has no index in the copy, so the case proves nothing")
             self.assertEqual(v["twin_indexes"], "0", "the view has an index in the twin")
             self.assertEqual(v["bound"], "3", "the view, the nested view and the function are not all there again WITH SCHEMABINDING in the twin")
             self.assertEqual(v["nested"], "1", "the nested view is not schema-bound on the view in the twin")
+            self.assertEqual((v["v3_copy"], v["v3_twin"]), ("1", "0"), "the view that reads the view WITH (NOEXPAND) is made again in the twin, or is not in the copy")
+            self.assertTrue(re.search(r"awl_ctl_v3 \(WITH SCHEMABINDING on dbo\.awl_ctl_parent\) could not be made again: Msg \d+", text), "the view that cannot be made again is not named: " + text[:400])
+            self.assertNotIn("awl_ctl_v2 (WITH SCHEMABINDING", text, "the nested view could not be made again")
             original = "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WHERE v.Id <= 20;"
             out = self.control_run([{"variant_id": 1, "variant_name": "original", "variant_sql": original},
                                     {"variant_id": 2, "variant_name": "noexpand", "variant_sql": "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND) WHERE v.Id <= 20;"},
