@@ -2690,22 +2690,53 @@ def problems_install_master_rights():
                 problems.append(f"the proof of the owners of install.sql does not hold '{part}'")
     if "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0\n    BEGIN\n        SELECT\n            @message" not in batch:
         problems.append("the THROW 50011 of the proof is not under IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0")
-    # #391 round 2: the database DDL trigger that refuses every ALTER TABLE ... SWITCH is made in a batch of its own, as the admin, after the proofs and before the
-    # batch of the snapshot, which holds it. Its text is pinned: a trigger that never fires (another word, no EXECUTE, a THROW that does not stop) leaves the twin of a
+    # #391 round 2: the database DDL trigger that refuses every ALTER TABLE ... SWITCH. Its text is kept once, in the batch of the proof of the strays (see below),
+    # which stores it in #fix_test_no_switch; the batch that makes the trigger reads it from there and runs it in the copy, as the admin, after the proofs and before the
+    # batch of the snapshot, which holds it. The text is pinned: a trigger that never fires (another word, no EXECUTE, a THROW that does not stop) leaves the twin of a
     # table of dbo open to a rewrite by DDL that is switched back with the same hobt_id and row count.
-    triggers = [i for i, other in enumerate(batches) if "THROW 50014" in other]
+    stray = [i for i, other in enumerate(batches) if "THROW 50015" in other]
+    makers = [i for i, other in enumerate(batches) if "EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;" in other]
     snapshot = [i for i, other in enumerate(batches) if "@retake integer" in other]
-    if len(triggers) != 1 or len(snapshot) != 1:
-        problems.append(f"install.sql has {len(triggers)} batches that makes the trigger fix_test_no_switch (THROW 50014) and {len(snapshot)} that take the snapshot, and one of each is expected (#391)")
-    elif " ".join(batches[triggers[0]].split()) != NO_SWITCH_BATCH:
-        problems.append("the batch that makes the trigger fix_test_no_switch of install.sql is not the pinned text (CREATE OR ALTER TRIGGER ... ON DATABASE FOR ALTER_TABLE that stops with THROW 50014 "
-                        "when the command text holds the word switch in any letter case, run through sys.sp_executesql of the copy, #391)")
-    elif not owners or not owners[0] < triggers[0] < snapshot[0] < len(batches) - 1:
-        problems.append("the trigger fix_test_no_switch of install.sql is not made after the proof of the owners and before the batch of the snapshot")
+    holders = [i for i, other in enumerate(batches) if "THROW 50014" in other]
+    if len(makers) != 1 or len(snapshot) != 1 or len(holders) != 1:
+        problems.append(f"install.sql has {len(makers)} batches that makes the trigger fix_test_no_switch (it runs @no_switch in the copy), {len(snapshot)} that take the snapshot and {len(holders)} that hold "
+                        "the text of the trigger (THROW 50014), and one of each is expected (#391)")
+    else:
+        keeper = " ".join(batches[holders[0]].split())
+        literal = re.search(r"@no_switch nvarchar\(max\) = N'((?:[^']|'')*)'", batches[holders[0]])
+        if literal is None or " ".join(literal.group(1).split()) != NO_SWITCH_TEXT:
+            problems.append("the text of the trigger fix_test_no_switch of install.sql is not the pinned text (CREATE OR ALTER TRIGGER ... ON DATABASE FOR ALTER_TABLE that stops with THROW 50014 "
+                            "when the command text holds the word switch in any letter case, #391)")
+        if "INSERT INTO #fix_test_no_switch ( definition ) VALUES ( @no_switch );" not in keeper:
+            problems.append("the batch of the proof of the strays of install.sql does not store the text of the trigger in #fix_test_no_switch, so the batch that makes the trigger would not run it")
+        if " ".join(batches[makers[0]].split()) != "DECLARE @no_switch nvarchar(max); SELECT @no_switch = n.definition FROM #fix_test_no_switch AS n; EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;":
+            problems.append("the batch that makes the trigger fix_test_no_switch of install.sql does not read the text from #fix_test_no_switch and run it with sys.sp_executesql of the copy")
+        elif not owners or not owners[0] < makers[0] < snapshot[0] < len(batches) - 1:
+            problems.append("the batch that makes the trigger fix_test_no_switch of install.sql is not after the proof of the owners and before the batch of the snapshot")
+    # #391 round 2 (owner's High at 06b2ab1d): a database DDL trigger that is in the copy before install.sql runs fires on the install's own DENY, GRANT and CREATE OR ALTER
+    # TRIGGER as the admin. The batch of the proof of the strays comes before the first batch that runs a statement in the copy (a sys.sp_executesql of the copy, a USE of the
+    # copy), reads sys.triggers where parent_class = 0 and compares the SHA-256 of the definition with the one of the text that it keeps, and stops with error 50015.
+    if len(stray) != 1:
+        problems.append(f"install.sql has {len(stray)} batches with a THROW 50015, and one is expected (the proof that the copy holds no database DDL trigger but fix_test_no_switch with the text of this script, #391)")
+    else:
+        if holders != stray:
+            problems.append("the text of the trigger fix_test_no_switch (THROW 50014) is not in the batch of the proof of the strays of install.sql")
+        first_in_copy = next((i for i, other in enumerate(batches) if re.search(r"(?i)\[\$\(copy_db\)\]\.sys\.sp_executesql|\bUSE\s+\[\$\(copy_db\)\]", other)), None)
+        if first_in_copy is None or not stray[0] < first_in_copy:
+            problems.append("the proof of the strays of install.sql (THROW 50015) is not before its first batch that runs a statement in the copy (sys.sp_executesql of the copy, USE of the copy)")
+        batch = " ".join(batches[stray[0]].split())
+        for part in ("FROM [$(copy_db)].sys.triggers AS tr", "WHERE tr.parent_class = 0", "ISNULL(HASHBYTES('SHA2_256', sm.definition), 0x00) <> HASHBYTES('SHA2_256', @no_switch)",
+                     "tr.name COLLATE Latin1_General_100_BIN2 <> N'fix_test_no_switch'", "IF @found IS NOT NULL", "THROW 50015, @message, 1;"):
+            if part not in batch:
+                problems.append(f"the proof of the strays of install.sql does not hold '{part}'")
+        if re.search(r"(?i)\b(?:DENY|GRANT|REVOKE|ALTER|DROP)\b", re.sub(r"N?'(?:[^']|'')*'", "''", batches[stray[0]])):
+            problems.append("the proof of the strays of install.sql holds a statement that changes something")
     return problems
 
 
-NO_SWITCH_BATCH = ("DECLARE @no_switch nvarchar(max) = N' CREATE OR ALTER TRIGGER fix_test_no_switch ON DATABASE FOR ALTER_TABLE AS BEGIN SET NOCOUNT ON; DECLARE @event nvarchar(max) = CONVERT(nvarchar(max), EVENTDATA()); IF CHARINDEX ( N''switch'', SUBSTRING(@event, ISNULL(NULLIF(CHARINDEX(N''<CommandText>'', @event), 0), 1), 2147483647) COLLATE Latin1_General_100_CI_AS ) > 0 BEGIN ROLLBACK TRANSACTION; THROW 50014, N''ALTER TABLE ... SWITCH is refused in this copy by the trigger fix_test_no_switch (fix-test install.sql). A table that is switched into a twin of its own, rewritten there by DDL and switched back keeps its hobt_id and its row count, so the compare of the snapshot cannot see that its values changed. A name that holds the word switch is refused too.'', 1; END; END;'; EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;")
+
+
+NO_SWITCH_TEXT = "CREATE OR ALTER TRIGGER fix_test_no_switch ON DATABASE FOR ALTER_TABLE AS BEGIN SET NOCOUNT ON; DECLARE @event nvarchar(max) = CONVERT(nvarchar(max), EVENTDATA()); IF CHARINDEX ( N''switch'', SUBSTRING(@event, ISNULL(NULLIF(CHARINDEX(N''<CommandText>'', @event), 0), 1), 2147483647) COLLATE Latin1_General_100_CI_AS ) > 0 BEGIN ROLLBACK TRANSACTION; THROW 50014, N''ALTER TABLE ... SWITCH is refused in this copy by the trigger fix_test_no_switch (fix-test install.sql). A table that is switched into a twin of its own, rewritten there by DDL and switched back keeps its hobt_id and its row count, so the compare of the snapshot cannot see that its values changed. A name that holds the word switch is refused too.'', 1; END; END;"
 
 
 UNSET_TEXT = "$(fix_test_password)"
@@ -4098,6 +4129,10 @@ INSTALL_PLANTS = [
     ("install.sql makes no trigger that refuses a SWITCH, so the agents' login rewrites a twin of a table of dbo by DDL and switches it back (#391 round 2)",
      "EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;", "PRINT @no_switch;", "noswitch"),
     ("the trigger that refuses a SWITCH looks for another word, so it never fires (#391 round 2)", "N''switch'',", "N''switchx'',", "noswitch"),
+    ("install.sql does not stop for a database DDL trigger that is in the copy before it runs, so the trigger fires on the DENY, GRANT and CREATE OR ALTER TRIGGER of the install as the admin (#391 round 2, the owner's High)",
+     "THROW 50015, @message, 1;", "PRINT @message;", "stray"),
+    ("install.sql lets any text pass under the name fix_test_no_switch, since the hash of the definition is not compared (#391 round 2, the owner's High)",
+     "    OR ISNULL(HASHBYTES('SHA2_256', sm.definition), 0x00) <> HASHBYTES('SHA2_256', @no_switch)\n", "    OR 1 = 0\n", "strayhash"),
     ("install.sql does not refuse a three-part name", "        OR d.referenced_database_name IS NOT NULL\n", "", "names"),
     ("install.sql does not refuse a one-part name of a user object (EXECUTE awl_test_proc;)",
      "        OR\n        (\n            d.referenced_database_name IS NULL\n            AND d.referenced_id IS NULL\n            AND EXISTS\n"
@@ -5387,7 +5422,15 @@ OFFLINE_INSTALL_PLANTS += [
     ("t6: install.sql makes no trigger that refuses a SWITCH (#391 round 2)", "INSTALL_TEXT", "EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;", "PRINT @no_switch;",
      "problems_install_master_rights", "makes the trigger fix_test_no_switch"),
     ("t6: the trigger that refuses a SWITCH looks for another word (#391 round 2)", "INSTALL_TEXT", "N''switch'',", "N''switchx'',", "problems_install_master_rights",
-     "makes the trigger fix_test_no_switch"),
+     "is not the pinned text"),
+    ("t6: the proof of the strays does not stop the install (#391 round 2, the owner's High)", "INSTALL_TEXT", "THROW 50015, @message, 1;", "PRINT @message;",
+     "problems_install_master_rights", "has 0 batches with a THROW 50015"),
+    ("t6: the proof of the strays does not compare the hash of the definition (#391 round 2, the owner's High)", "INSTALL_TEXT",
+     "    OR ISNULL(HASHBYTES('SHA2_256', sm.definition), 0x00) <> HASHBYTES('SHA2_256', @no_switch)\n", "    OR 1 = 0\n", "problems_install_master_rights",
+     "does not hold 'ISNULL(HASHBYTES"),
+    ("t6: the proof of the strays comes after the DENY of the copy (#391 round 2, the owner's High)", "INSTALL_TEXT",
+     "    THROW 50015, @message, 1;\nEND;\nGO\n", "    THROW 50015, @message, 1;\nEND;\nEXECUTE [$(copy_db)].sys.sp_executesql N'SELECT 1;';\nGO\n", "problems_install_master_rights",
+     "is not before its first batch that runs a statement in the copy"),
     ("C391-21 install.sql leaves the database DDL triggers out of the snapshot", "INSTALL_TEXT", "        WHERE tr.parent_class = 0", "        WHERE tr.parent_class = 99",
      "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
     # #514 (field-2 finding 1): plants of the guard batch that left every piece of the case standing
@@ -5466,7 +5509,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 548
+PLANT_TOTAL = 553
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -6851,6 +6894,81 @@ class LiveTests(unittest.TestCase):
             code, text = self.run_install_sql()
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_stops_for_a_database_ddl_trigger_that_is_in_the_copy_before_it_runs(self):
+        self.install_sql_stops_for_a_stray_trigger(INSTALL_SQL)
+
+    def install_sql_stops_for_a_stray_trigger(self, install_sql):
+        """#391 round 2 (the owner's High at 06b2ab1d): a database DDL trigger that is in the copy before install.sql runs fires on the install's own DENY, GRANT
+        and CREATE OR ALTER TRIGGER as the admin. The admin makes one FOR DDL_DATABASE_LEVEL_EVENTS (standing in for the agents before the deny) that writes
+        SUSER_SNAME() and the event data to a log table that the admin made. The install stops with error 50015 naming the trigger, and the log table is still
+        empty, which proves that the stop came before any statement of the install fired it. A disabled trigger stops it too. The trigger and the table are
+        dropped, and the clean install passes."""
+        use = f"USE [{SETTINGS['database']}];\nGO\n"
+        count = use + "SET NOCOUNT ON;\nSELECT CONCAT(N'log|', COUNT_BIG(*)) FROM dbo.awl_stray_log AS l;\nGO\n"
+        drop = use + "DROP TRIGGER IF EXISTS awl_stray_trg ON DATABASE;\nGO\nDROP TABLE IF EXISTS dbo.awl_stray_log;\nGO\n"
+        make = (use + "CREATE TABLE dbo.awl_stray_log (login_name sysname NULL, event_data nvarchar(max) NULL);\nGO\n"
+                "CREATE TRIGGER awl_stray_trg ON DATABASE FOR DDL_DATABASE_LEVEL_EVENTS AS\nBEGIN\n"
+                "    INSERT dbo.awl_stray_log (login_name, event_data) VALUES (SUSER_SNAME(), LEFT(CONVERT(nvarchar(max), EVENTDATA()), 4000));\nEND;\nGO\n")
+        try:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(make)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(count)
+            self.assertIn("log|0", text, "the log table was not empty before the install: " + text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertNotEqual(code, 0, "the install passed with a database DDL trigger in the copy: " + text[:600])
+            self.assertIn("Msg 50015", text, "the install did not stop with error 50015: " + text[:600])
+            self.assertIn("awl_stray_trg (enabled)", text)
+            code, text = live_admin(count)
+            self.assertIn("log|0", text, "the stray trigger fired on a statement of the install, so the stop came after it: " + text[:300])
+            code, text = live_admin(use + "DISABLE TRIGGER awl_stray_trg ON DATABASE;\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertNotEqual(code, 0, "the install passed with a disabled database DDL trigger in the copy: " + text[:600])
+            self.assertIn("Msg 50015", text, "the install did not stop with error 50015 for the disabled trigger: " + text[:600])
+            self.assertIn("awl_stray_trg (disabled)", text)
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_stops_for_the_trigger_name_with_other_text_and_a_rerun_over_its_own_passes(self):
+        self.install_sql_stops_for_other_text_under_the_name(INSTALL_SQL)
+
+    def install_sql_stops_for_other_text_under_the_name(self, install_sql):
+        """#391 round 2 (the owner's High at 06b2ab1d): a trigger can be made under the name fix_test_no_switch before the first install, so the proof compares
+        the hash of the definition. A rerun over the trigger that the install made passes twice (the copy holds the trigger of an earlier install, and then
+        the one of this run). A trigger of that name whose body tests for switchx stops the install with error 50015. It is dropped, and the clean install,
+        with the snapshot taken again, passes."""
+        use = f"USE [{SETTINGS['database']}];\nGO\n"
+        drop = use + "DROP TRIGGER IF EXISTS fix_test_no_switch ON DATABASE;\nGO\n"
+        found = re.search(r"@no_switch nvarchar\(max\) = N'((?:[^']|'')*)'", INSTALL_TEXT)
+        self.assertTrue(found, "the text of the trigger is not in install.sql")
+        text_of_trigger = found.group(1).replace("''", "'")
+        self.assertEqual(text_of_trigger.count("N'switch'"), 1)
+        other = text_of_trigger.replace("N'switch'", "N'switchx'")
+        try:
+            for label in ("over the trigger of an earlier install", "a second time"):
+                code, text = self.run_install_sql(install_sql)
+                self.assertEqual(code, 0, f"the install {label} failed: " + text[:600])
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + other + "\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertNotEqual(code, 0, "the install passed over a trigger named fix_test_no_switch with other text: " + text[:600])
+            self.assertIn("Msg 50015", text, "the install did not stop with error 50015: " + text[:600])
+            self.assertIn("fix_test_no_switch (enabled)", text)
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql(retake=1)
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no right can be made")
     def test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy(self):
         self.install_sql_proof_stops_for_create_synonym(INSTALL_SQL)
@@ -7577,6 +7695,8 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "schemadeny": ("install_sql_denies_create_schema_and_ddl_triggers", "test_install_sql_denies_create_schema_and_ddl_triggers_to_the_agents_login"),
                  "triggerdeny": ("install_sql_denies_create_schema_and_ddl_triggers", "test_install_sql_denies_create_schema_and_ddl_triggers_to_the_agents_login"),
                  "noswitch": ("install_sql_refuses_every_switch", "test_install_sql_refuses_every_switch_so_that_a_twin_of_dbo_cannot_be_rewritten_and_switched_back"),
+                 "stray": ("install_sql_stops_for_a_stray_trigger", "test_install_sql_stops_for_a_database_ddl_trigger_that_is_in_the_copy_before_it_runs"),
+                 "strayhash": ("install_sql_stops_for_other_text_under_the_name", "test_install_sql_stops_for_the_trigger_name_with_other_text_and_a_rerun_over_its_own_passes"),
                  "owners": ("install_sql_proof_stops_for_an_owned_schema_and_object", "test_install_sql_stops_when_the_agents_user_or_a_role_of_it_owns_a_schema_or_an_object"),
                  "proofsynonym": ("install_sql_proof_stops_for_create_synonym", "test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy"),
                  "names": ("install_sql_refuses_a_harness_that_names", "test_install_sql_refuses_a_harness_that_calls_a_user_object"),
