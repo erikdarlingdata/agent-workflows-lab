@@ -4489,8 +4489,8 @@ def twin_values(sql):
 
 
 def twin_print(name, expression):
-    """One PRINT of a value for twin_values."""
-    return f"PRINT CONCAT(N'R:{name}=', {expression});\n"
+    """One SELECT of a value for twin_values, printed as an R:name=value row."""
+    return f"SELECT CONCAT(N'R:{name}=', {expression});\n"
 
 
 def twin_change_sql():
