@@ -539,7 +539,7 @@ MONEY_SIGN = re.compile(r" *-")
 NAME_BEFORE = re.compile(r"[\w$#@]|" + NAME_MARK)
 
 
-def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names=False, at=None):
+def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names=False, at=None, literals=None):
     r"""The text without comments, one space for each. -- runs to the next line feed or carriage return, as SQL Server
     reads it, and /* */ nests as T-SQL nests them. Quoted text ('...' with '' inside), double-quoted names ("..." with ""
     inside) and bracketed names ([...] with ]] inside) are cut out whole, so a word inside one is never seen, and a ' or
@@ -551,7 +551,9 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
     kept without its quotes or brackets, between \x01 and \x02, with each white space character in it made \x00, so that
     a name is one token that holds no word of its own. When plain_names is true it is kept without its marks and with its
     white space, so EXEC [sys].[sp_executesql] @s reads as the call that it is (#43). A list in at gets, for each part that
-    parts gets, how long the cleaned text is where the part stands (#493)."""
+    parts gets, how long the cleaned text is where the part stands (#493). A list in literals gets one ("string", n) for each
+    '...' text, n being its index in parts (None when no list is given), and one ("number", None) for each number or money
+    constant, in order of appearance (#390)."""
     out, shape = _Pieces(), ""
     calls = _CallReader()
     i, n = 0, len(sql)
@@ -588,6 +590,8 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
             # is looked for in the text built so far, where a comment is one space: a comment that ends in a dot
             # (EXEC (--.<newline>"...")) does not make the text after it a name (#43, field-2 review of PR 44, round 3).
             dotted = close == '"' and (_ends_with_dot(out) or DOT_AFTER.match(sql, end))
+            if close == "'" and literals is not None:
+                literals.append(("string", None if parts is None else len(parts)))
             if close != "]" and parts is not None and not dotted:
                 parts.append(sql[i + 1:j].replace(close * 2, close))
                 if at is not None:
@@ -654,6 +658,8 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
             else:
                 number = None
             if number:
+                if literals is not None:
+                    literals.append(("number", None))
                 # A letter or _ right after the number starts the next word, so a space stands where the number ends (#119).
                 tail = " " if number.end() < n and re.match(r"\w", sql[number.end()]) else ""
                 out.append(number.group(0) + tail)
@@ -1070,10 +1076,10 @@ def holds_format_character(sql):
 @functools.lru_cache(maxsize=8)
 def _named_scan(sql):
     r"""The text with each bracketed or double-quoted name kept between \x01 and \x02, the quoted parts of the text, and whether
-    those parts run (runs_parts)."""
-    parts = []
-    named = _scan(sql, False, False, parts, True)
-    return named, tuple(parts), runs_parts(sql, _scan(sql, False, False))
+    those parts run (runs_parts), and the literals of the text (_scan)."""
+    parts, literals = [], []
+    named = _scan(sql, False, False, parts, True, False, None, literals)
+    return named, tuple(parts), runs_parts(sql, _scan(sql, False, False)), tuple(literals)
 
 
 # Rule 25 and rule 27 read the same text for one variant, so the second read costs nothing (#611).
@@ -1081,7 +1087,7 @@ def _named_scan(sql):
 def named_text(sql):
     r"""The text that expanded() reads, with each bracketed or double-quoted name kept between \x01 and \x02, and the same for each
     quoted part that runs. The word rules read such a name as [] or "", so a #temp name written that way is read here (#601)."""
-    named, parts, runs = _named_scan(sql)
+    named, parts, runs, _ = _named_scan(sql)
     texts = [named]
     if runs:
         texts.extend(named_text(part) for part in parts)
@@ -1092,7 +1098,7 @@ def named_text(sql):
 def named_batches(sql):
     r"""The text of named_text(sql), and then of each quoted part that runs, as one text each: a quoted part is its own batch, so a
     reader that follows brackets and statements (objects_read) starts over in each (#386)."""
-    named, parts, runs = _named_scan(sql)
+    named, parts, runs, _ = _named_scan(sql)
     texts = [named]
     if runs:
         for part in parts:
@@ -1371,6 +1377,19 @@ def unnamed_objects(sql, original_sql):
     # A table source of the text must be a table source of the original: a call in the select list of the original (Payload.value(...))
     # does not name the table source FROM Payload.value(...).
     return tuple(shown for key, shown, source in objects_read(sql) if key not in sources and (source or key not in calls))
+
+
+# A variant may hold at most the original's count of literals plus this many (#390). A literal is a number (integer, decimal, float, money, 0x
+# binary) or a string ('...' or N'...'), outside comments. A sign before a number is no part of it, and one string is one literal however long it is.
+LITERAL_MARGIN = 10
+
+
+@functools.lru_cache(maxsize=8)
+def literal_count(sql):
+    """The literals of the text (#390). A '...' text that runs as a batch, under EXEC or sp_executesql (runs_parts), counts as the literals inside
+    it, and as one when it holds none, so that a text with a run of its own somewhere cannot hide a string in it."""
+    _, parts, runs, literals = _named_scan(sql)
+    return sum(max(1, literal_count(parts[at])) if kind == "string" and runs else 1 for kind, at in literals)
 
 
 @functools.lru_cache(maxsize=8)
@@ -1904,6 +1923,10 @@ def variant_problems(variant, original_sql, max_chars, earlier_names, parameters
         if reads_none_of_the_originals(sql, original_sql):
             problems.append("the text reads none of the objects that the original reads, so its results cannot come from the data, and the "
                             "check refuses it")
+        count, base = literal_count(sql), literal_count(original_sql)
+        if count > base + LITERAL_MARGIN:
+            problems.append(f"the text holds {count} literals, more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out "
+                            "results instead of reading them, and the check refuses it")
     return problems
 
 

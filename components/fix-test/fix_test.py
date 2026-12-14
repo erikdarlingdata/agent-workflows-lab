@@ -709,6 +709,10 @@ def check_input(document):
                     reasons.append(f"{where} variant_sql reads {written[:80]!r}, an object that the original does not name, so a variant must not read it")
             if reads_none_of_the_originals(sql, original):
                 reasons.append(f"{where} variant_sql reads none of the objects that the original reads, so its results cannot come from the data, and it is refused")
+            count, base = literal_count(sql), literal_count(original)
+            if count is not None and base is not None and count > base + LITERAL_MARGIN:
+                reasons.append(f"{where} variant_sql holds {count} literals, more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out results "
+                               "instead of reading them, and it is refused")
         for field, text in (("variant_name", name), ("variant_sql", sql), ("result_columns", columns)):
             try:
                 if isinstance(text, str):
@@ -1868,6 +1872,27 @@ def unnamed_object_reads(sql, original):
     if mine[1]:
         found.append(("", "dynamic"))
     return found
+
+
+# A variant may hold at most the original's count of literals plus this many (#390). A literal is a number (integer, decimal, float, money, 0x binary) or
+# a string ('...' or N'...'), outside comments. A sign before a number is no part of it, and one string is one literal however long it is.
+LITERAL_MARGIN = 10
+LITERAL_NUMBER = re.compile(r"(?<![\w$#@])(?:0x[0-9a-f]*|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e[-+]?[0-9]*)?|\$ *[-+]? *(?:[0-9]+\.?[0-9]*|\.[0-9]+))", re.IGNORECASE)
+
+
+def literal_count(sql):
+    """The literals of the text (#390), or None when the text cannot be cut. A string is one token, and a name, a comment and a bracketed or double-quoted
+    name hold none; a number is read from the rest of the text, where each of those is white space."""
+    tokens = sql_tokens(sql)
+    if tokens is None:
+        return None
+    rest, strings = [" "] * len(sql), 0
+    for kind, text, _, start, end in tokens:
+        if kind == "string":
+            strings += 1
+        elif kind not in ("bracket", "quoted"):
+            rest[start:end] = text
+    return strings + len(LITERAL_NUMBER.findall("".join(rest)))
 
 
 def reads_none_of_the_originals(sql, original):
