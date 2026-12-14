@@ -5656,10 +5656,10 @@ class LiveTests(unittest.TestCase):
         drop = (use + f"IF OBJECT_ID(N'{name}', N'SN') IS NOT NULL\nBEGIN\n    DROP SYNONYM {name};\nEND;\n"
                 f"IF OBJECT_ID(N'{name}', N'P') IS NOT NULL\nBEGIN\n    DROP PROCEDURE {name};\nEND;\nGO\n")
         try:
-            code, text = live_admin(use + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\n")
-            self.assertEqual(code, 0, "the DENY of CREATE SYNONYM could not be lifted, so that the agents' login can make a synonym before it: " + text[:300])
             for label, make in shapes:
                 try:
+                    code, text = live_admin(use + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\n")
+                    self.assertEqual(code, 0, "the DENY of CREATE SYNONYM could not be lifted, so that the agents' login can make a synonym before it: " + text[:300])
                     code, text = live_admin(use + "EXECUTE AS LOGIN = N'awl_agents';\nGO\n" + make + "REVERT;\nGO\n")
                     self.assertEqual(code, 0, f"{label} could not be made: " + text[:300])
                     code, text = self.run_install_sql(install_sql)
