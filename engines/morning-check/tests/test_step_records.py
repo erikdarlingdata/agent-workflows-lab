@@ -586,7 +586,7 @@ def approvals_input(invs, checks):
 
 def passed_check(fid):
     return {"status": "ok", "continue": True, "reasons": [], "messages": [],
-            "variants": [{"variant_name": "a", "variant_sql": "SELECT 1 /* a */", "why": "Test text."}]}
+            "variants": [{"variant_name": "a", "variant_sql": "SELECT p.Id FROM dbo.Posts AS p /* a */", "why": "Test text."}]}
 
 
 def approvals(command, doc):
