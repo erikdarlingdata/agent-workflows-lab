@@ -2118,7 +2118,8 @@ def problems_install_master_rights():
     """t6 (#384 D2, D4): what install.sql does for the procedure in master, read from its text with the comments taken out. The refusal 50010 of a copy
     that holds an object named dbo.sp_CompareQueryVariants comes before the first login statement. Each login that maps to the agents' principal gets a
     DENY of ALTER, CONTROL and TAKE OWNERSHIP on the procedure, and one batch proves it as that login (EXECUTE AS LOGIN, HAS_PERMS_BY_NAME with an
-    answer of NULL counted as 1) and stops with error 50011 on any right, after the DENY batch and before the last batch."""
+    answer of NULL counted as 1) and stops with error 50011 on any right, after the DENY batch and before the last batch. It also reads CREATE SYNONYM in the
+    copy, which a DENY of it to the agents' principal (one batch, before the login statement and every GRANT) lowers to 0 (#384 round 3, F8)."""
     problems = Problems()
     text = without_comments(INSTALL_TEXT)
     batches = [batch for batch in re.split(r"(?im)^GO[ \t\r]*$", text) if batch.strip()]
@@ -2131,6 +2132,18 @@ def problems_install_master_rights():
     for right in ("ALTER", "CONTROL", "TAKE OWNERSHIP"):
         if f"N'DENY {right} ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';'" not in text:
             problems.append(f"install.sql does not DENY {right} ON dbo.sp_CompareQueryVariants to the user in master of each login of the agents")
+    # #384 round 3 (F8): CREATE SYNONYM is denied to the agents' principal in the copy, in a batch of its own that comes before the login statement and
+    # before every GRANT, so that a stop later leaves it in place. The principal is quoted with QUOTENAME and the DENY runs in the copy.
+    synonym_deny = [batch for batch in batches if "DENY CREATE SYNONYM TO" in batch]
+    if len(synonym_deny) != 1:
+        problems.append(f"install.sql has {len(synonym_deny)} batches with a DENY CREATE SYNONYM TO, and one is expected")
+    elif " ".join(synonym_deny[0].split()) != ("DECLARE @deny_synonym nvarchar(max) = N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';'; "
+                                               "EXECUTE [$(copy_db)].sys.sp_executesql @deny_synonym;"):
+        problems.append("the batch with the DENY of CREATE SYNONYM is not the DENY to QUOTENAME(agents_principal) run through sys.sp_executesql of the copy")
+    else:
+        at_deny, first_grant = text.find("DENY CREATE SYNONYM TO"), re.search(r"(?i)\bGRANT\b", text)
+        if not 0 <= at_deny < login or first_grant is None or at_deny > first_grant.start():
+            problems.append("the DENY of CREATE SYNONYM of install.sql does not come before the login statement and before every GRANT")
     proof = [i for i, batch in enumerate(batches) if "THROW 50011" in batch]
     deny = [i for i, batch in enumerate(batches) if "DENY TAKE OWNERSHIP ON" in batch]
     if len(proof) != 1 or len(deny) != 1:
@@ -2147,8 +2160,10 @@ def problems_install_master_rights():
             problems.append(f"the proof of install.sql does not read {right} with ISNULL(HAS_PERMS_BY_NAME(...), 1) on master.dbo.sp_CompareQueryVariants")
     if "@master_control = ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL'), 1)" not in batch:
         problems.append("the proof of install.sql does not read CONTROL on master with ISNULL(HAS_PERMS_BY_NAME(...), 1): a DENY on the procedure lowers the three rights on it for a member of db_owner")
-    if "IF @alter + @control + @take + @master_control > 0\n    BEGIN\n        SELECT\n            @message" not in batch:
-        problems.append("the THROW 50011 of the proof is not under IF @alter + @control + @take + @master_control > 0")
+    if "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)" not in batch:
+        problems.append("the proof of install.sql does not read CREATE SYNONYM in the copy with ISNULL(HAS_PERMS_BY_NAME(NULL, ...), 1): the batches since the USE of the copy run in it")
+    if "IF @alter + @control + @take + @master_control + @synonym > 0\n    BEGIN\n        SELECT\n            @message" not in batch:
+        problems.append("the THROW 50011 of the proof is not under IF @alter + @control + @take + @master_control + @synonym > 0")
     return problems
 
 
@@ -3334,7 +3349,11 @@ INSTALL_PLANTS = [
      "             + N'DENY TAKE OWNERSHIP ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';';\n", "        @sql = N'SELECT 1;';\n", "agents"),
     ("the proof of the DENY for the agents' logins does not stop the install (#384)", "        THROW 50011, @message, 1;\n", "        PRINT @message;\n", "agents"),
     ("the proof does not stop a login that holds CONTROL on master, which a DENY on the procedure does not lower (#384 round 2, F3)",
-     "    IF @alter + @control + @take + @master_control > 0\n", "    IF @alter + @control + @take > 0\n", "agents"),
+     "    IF @alter + @control + @take + @master_control + @synonym > 0\n", "    IF @alter + @control + @take + @synonym > 0\n", "agents"),
+    ("install.sql does not deny CREATE SYNONYM to the agents' principal in the copy, so a synonym made after the checks reads the harness's temp tables (#384 round 3, F8)",
+     "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'SELECT 1;';", "synonym"),
+    ("the proof does not read CREATE SYNONYM in the copy for the agents' logins (#384 round 3, F8)",
+     "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)", "@synonym = 0", "proofsynonym"),
     ("install.sql does not refuse a three-part name", "        OR d.referenced_database_name IS NOT NULL\n", "", "names"),
     ("install.sql does not refuse a one-part name of a user object (EXECUTE awl_test_proc;)",
      "        OR\n        (\n            d.referenced_database_name IS NULL\n            AND d.referenced_id IS NULL\n            AND EXISTS\n"
@@ -4503,10 +4522,20 @@ OFFLINE_INSTALL_PLANTS = [
     ("t6: the proof counts an answer of NULL as no right (#384 D4)", "INSTALL_TEXT",
      "@alter = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER'), 1)", "@alter = HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER')",
      "problems_install_master_rights", "does not read ALTER with ISNULL"),
-    ("t6: the proof throws only for a sum above 99 (#384 D4)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control > 0",
-     "IF @alter + @control + @take + @master_control > 99", "problems_install_master_rights", "is not under IF @alter"),
-    ("t6: the proof leaves CONTROL on master out of the condition (#384 round 2, F3)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control > 0",
-     "IF @alter + @control + @take > 0", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: the proof throws only for a sum above 99 (#384 D4)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
+     "IF @alter + @control + @take + @master_control + @synonym > 99", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: the proof leaves CONTROL on master out of the condition (#384 round 2, F3)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
+     "IF @alter + @control + @take + @synonym > 0", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: the proof leaves CREATE SYNONYM out of the condition (#384 round 3, F8)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
+     "IF @alter + @control + @take + @master_control > 0", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: install.sql makes no DENY of CREATE SYNONYM (#384 round 3, F8)", "INSTALL_TEXT", "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';",
+     "N'SELECT 1;';", "problems_install_master_rights", "has 0 batches with a DENY CREATE SYNONYM TO"),
+    ("t6: the DENY of CREATE SYNONYM goes to fix_test and not to the agents' principal (#384 round 3, F8)", "INSTALL_TEXT", "QUOTENAME(N'$(agents_principal)') + N';';",
+     "QUOTENAME(N'fix_test') + N';';", "problems_install_master_rights", "is not the DENY to QUOTENAME(agents_principal)"),
+    ("t6: the proof does not read CREATE SYNONYM (#384 round 3, F8)", "INSTALL_TEXT", "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)",
+     "@synonym = 0", "problems_install_master_rights", "does not read CREATE SYNONYM in the copy"),
+    ("t6: the proof reads CREATE SYNONYM in master and not in the copy (#384 round 3, F8)", "INSTALL_TEXT", "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)",
+     "@synonym = ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CREATE SYNONYM'), 1)", "problems_install_master_rights", "does not read CREATE SYNONYM in the copy"),
     ("t6: the proof reads CONTROL on master with no ISNULL (#384 round 2, F3)", "INSTALL_TEXT",
      "@master_control = ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL'), 1)", "@master_control = HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL')",
      "problems_install_master_rights", "does not read CONTROL on master"),
@@ -4623,7 +4652,7 @@ FAKE_CUT_PLANTS = [
 ]
 # The planted defects of fix_test.py (DEFECTS), of the rights checks, of install.sql and of the restore, of the offline cases that read them, and of the
 # fakes of sqlcmd (FAKE_CUT_PLANTS and PROCESS_FAKE_PLANTS). The README gives the same number.
-PLANT_TOTAL = 414
+PLANT_TOTAL = 421
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -5675,11 +5704,11 @@ class LiveTests(unittest.TestCase):
                     f.write(real.replace(deny, "        @sql = N'SELECT 1;';\n"))
                 code, text = self.run_install_sql(without)
                 self.assertNotEqual(code, 0, "an install with no DENY for the agents' logins was not stopped by its proof: " + text[:600])
-                self.assertIn("holds a right on sp_CompareQueryVariants in master that the DENY does not remove", text)
+                self.assertIn("holds a right that the DENY does not remove", text)
             self.assertEqual(rights(), ("1", "1", "1"), "the failed proof changed the rights")
             code, text = self.run_install_sql(install_sql)
             self.assertNotEqual(code, 0, "the install passed with the login in db_owner of master: " + text[:600])
-            self.assertIn("holds a right on sp_CompareQueryVariants in master that the DENY does not remove", text)
+            self.assertIn("holds a right that the DENY does not remove", text)
             self.assertIn("CONTROL on master 1", text)
             self.assertEqual(rights(), ("0", "0", "0"), "the DENY of the install does not lower the rights on the procedure for a member of db_owner of master")
         finally:
@@ -5688,6 +5717,82 @@ class LiveTests(unittest.TestCase):
             code, text = self.run_install_sql()
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
         self.assertEqual(rights(), ("0", "0", "0"))
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_denies_create_synonym_to_the_agents_login(self):
+        self.install_sql_denies_create_synonym(INSTALL_SQL)
+
+    def install_sql_denies_create_synonym(self, install_sql):
+        """#384 round 3, F8: the checks of the step's batch run once, before the harness, so a synonym that the agents' login makes while the harness
+        runs would read the #cqv_ tables of the session and let a wrong variant match. After the install, the agents' login gets Msg 262 for
+        CREATE SYNONYM for a temp table of the harness, in dbo and in a schema of its own, whether or not it tries to REVOKE the DENY (a REVOKE of a
+        permission to oneself is refused), and no synonym is left in the copy. No race: the DENY is read from its effect, in each place. The install
+        under test makes the DENY, so a planted install with no DENY stops in its own proof (error 50011) before the first check of this case."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        as_agents = "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
+        target = "tempdb.dbo.#cqv_original_results"
+        drop = (use + "IF OBJECT_ID(N'dbo.awl_late_scores', N'SN') IS NOT NULL\nBEGIN\n    DROP SYNONYM dbo.awl_late_scores;\nEND;\n"
+                "IF OBJECT_ID(N'awl_own.s1', N'SN') IS NOT NULL\nBEGIN\n    DROP SYNONYM awl_own.s1;\nEND;\n"
+                "IF SCHEMA_ID(N'awl_own') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_own;\nEND;\nGO\n")
+        count = use + "SELECT\n    CONCAT(N'synonyms|', COUNT_BIG(*))\nFROM sys.synonyms;\nGO\n"
+        has = use + as_agents + "SELECT\n    CONCAT(N'has|', HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'));\nGO\nREVERT;\nGO\n"
+
+        def refused(label):
+            for where, name in (("dbo", "dbo.awl_late_scores"), ("a schema of its own", "awl_own.s1")):
+                code, text = live_admin(use + as_agents + f"CREATE SYNONYM {name} FOR {target};\nGO\nREVERT;\nGO\n")
+                self.assertNotEqual(code, 0, f"{label}: the agents' login made a synonym in {where}: " + text[:300])
+                self.assertIn("Msg 262", text, f"{label}, {where}")
+                self.assertIn(f"CREATE SYNONYM permission denied in database '{database}'", text, f"{label}, {where}")
+
+        try:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertEqual(code, 0, "the install failed: " + text[:600])
+            code, text = live_admin(use + "CREATE SCHEMA awl_own AUTHORIZATION awl_agents;\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            refused("after the install")
+            code, text = live_admin(has)
+            self.assertEqual(code, 0, text[:300])
+            self.assertIn("has|0", text)
+            live_admin(use + as_agents + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\nREVERT;\nGO\n")
+            refused("after the REVOKE of the agents' login")
+            code, text = live_admin(has)
+            self.assertEqual(code, 0, text[:300])
+            self.assertIn("has|0", text, "the REVOKE of the agents' login lifted the DENY")
+            code, text = live_admin(count)
+            self.assertEqual(code, 0, text[:300])
+            self.assertIn("synonyms|0", text, "a synonym was made")
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no right can be made")
+    def test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy(self):
+        self.install_sql_proof_stops_for_create_synonym(INSTALL_SQL)
+
+    def install_sql_proof_stops_for_create_synonym(self, install_sql):
+        """#384 round 3, F8: the agents' login is a member of sysadmin, which passes every DENY (a member of db_owner of the copy does not: the DENY
+        to its user lowers CREATE SYNONYM to 0, measured). The proof reads CREATE SYNONYM in the copy as that login and the install stops with
+        error 50011, with the value in the text ("in <copy>: CREATE SYNONYM 1"). The master values of a sysadmin are 1 too, so the case holds the
+        value of the copy and the proof's own text; a proof that reads no CREATE SYNONYM says 0 there. The login leaves sysadmin at the end and the
+        clean install passes, also when the case fails."""
+        database = SETTINGS["database"]
+        try:
+            code, text = live_admin(USE_MASTER + "ALTER SERVER ROLE sysadmin ADD MEMBER [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertNotEqual(code, 0, "the install passed with the agents' login in sysadmin: " + text[:600])
+            self.assertIn("holds a right that the DENY does not remove", text)
+            self.assertIn(f"in {database}: CREATE SYNONYM 1)", text)
+        finally:
+            code, text = live_admin(USE_MASTER + "IF IS_SRVROLEMEMBER(N'sysadmin', N'awl_agents') = 1\nBEGIN\n    ALTER SERVER ROLE sysadmin DROP MEMBER [awl_agents];\nEND;\nGO\n")
+            self.assertEqual(code, 0, "the login could not be taken out of sysadmin: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
     def test_types_differ_is_reported_and_never_matched(self):
         out = live_run(SETTINGS, [
@@ -5733,6 +5838,8 @@ class LivePlantedDefectTests(unittest.TestCase):
         cases = {"local": ("install_sql_denies_a_local_name", "test_a_local_procedure_a_renamed_procedure_and_a_synonym_fail_for_fix_test_under_the_deny"),
                  "named": ("install_sql_refuses_a_copy_with_an_object_of_the_name", "test_install_sql_refuses_a_copy_that_holds_an_object_of_that_name"),
                  "agents": ("install_sql_denies_the_agents_logins_in_master", "test_install_sql_denies_the_agents_logins_in_master_and_its_proof_fails_without_the_deny"),
+                 "synonym": ("install_sql_denies_create_synonym", "test_install_sql_denies_create_synonym_to_the_agents_login"),
+                 "proofsynonym": ("install_sql_proof_stops_for_create_synonym", "test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy"),
                  "names": ("install_sql_refuses_a_harness_that_names", "test_install_sql_refuses_a_harness_that_calls_a_user_object"),
                  "denies": ("install_sql_leaves_the_step_refused", "test_a_refused_or_failed_install_leaves_the_step_refused"),
                  "first": ("install_sql_leaves_a_first_install_refused", "test_a_first_install_that_stops_leaves_the_step_refused"),
