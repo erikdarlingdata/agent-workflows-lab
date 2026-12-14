@@ -697,6 +697,9 @@ def check_input(document):
                 elif why == "dynamic":
                     reasons.append(f"{where} variant_sql has EXEC, EXECUTE or sp_executesql, which runs a string or a procedure that the check of the objects "
                                    "it reads cannot read, so it is refused")
+                elif why == "metadata":
+                    reasons.append(f"{where} variant_sql calls {written[:80]}, which reads an object by its name or its ID, and the original does not call it, "
+                                   "so a variant must not")
                 elif why == "unclear":
                     reasons.append(f"{where} variant_sql has the name {written[:80]!r}, which the check of the objects it reads cannot fold with certainty (a "
                                    "comment inside it, an empty end, or a character outside ASCII), so it is refused")
@@ -1794,6 +1797,25 @@ def own_or_built_in(key, one_part, call, own):
     return own or (call and key[1].lower() in BUILT_IN_ROWSETS)
 
 
+# The functions that read an object by its name or its ID (a name in a string, or a number that a query makes, reaches a table that the text does not name). A call
+# of one is refused by a one-part name in any case, bracketed or double-quoted, wherever it stands, unless the original holds a call of the same function.
+METADATA_FUNCTIONS = ("object_id", "object_name", "object_schema_name", "object_definition", "objectproperty", "objectpropertyex", "col_name", "col_length",
+                      "columnproperty", "index_col", "indexproperty", "indexkey_property", "ident_current", "ident_seed", "ident_incr", "type_id")
+
+
+def metadata_calls(sql):
+    """[(lower name, name as written)] for each function of METADATA_FUNCTIONS that the text calls (a one-part name before a ( ), once each, in order."""
+    tokens = sql_tokens(sql) or []
+    found = {}
+    for at, (kind, text) in enumerate(token[:2] for token in tokens):
+        if kind not in ("word", "bracket", "quoted") or at + 1 >= len(tokens) or tokens[at + 1][:2] != ("other", "(") or (at and tokens[at - 1][:2] == ("other", ".")):
+            continue
+        name = unquote_part(kind, text)
+        if name.isascii() and name.lower() in METADATA_FUNCTIONS:
+            found.setdefault(name.lower(), name)
+    return list(found.items())
+
+
 def unnamed_object_reads(sql, original):
     """[(written, why)]: each object that sql reads and original does not name, why 'unnamed'; a name that the parse cannot fold or read with certainty,
     'unclear'; and [('', 'unreadable')] for a text that cannot be cut. A name is named when the original reads the same name as written: brackets
@@ -1811,6 +1833,8 @@ def unnamed_object_reads(sql, original):
         if unclear or key not in named:
             seen.add(written)
             found.append((written, "unclear" if unclear else "unnamed"))
+    called = {low for low, _ in metadata_calls(original)}
+    found.extend((written, "metadata") for low, written in metadata_calls(sql) if low not in called)
     if mine[1]:
         found.append(("", "dynamic"))
     return found

@@ -982,6 +982,11 @@ def unclear_reason(written, number=2):
             "certainty (a comment inside it, an empty end, or a character outside ASCII), so it is refused")
 
 
+def metadata_reason(written, number=2):
+    return (f"action.payload.variants[{number}] variant_sql calls {written}, which reads an object by its name or its ID, and the original does not call it, "
+            "so a variant must not")
+
+
 UNREADABLE_REASON = ("action.payload.variants[2] variant_sql has text that the check of the objects it reads cannot cut with certainty (an unclosed "
                      "quote, bracket or comment, or a character outside ASCII outside a string), so it is refused")
 
@@ -1051,6 +1056,14 @@ def problems_unnamed_reads():
         reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
         if reasons != [DYNAMIC_REASON]:
             problems.append(f"{label} gave {reasons}")
+    # field-2 finding 2: each function that reads an object by its name or its ID is refused by its name, wherever the call stands
+    for function in ("OBJECT_ID", "OBJECT_NAME", "OBJECT_SCHEMA_NAME", "OBJECT_DEFINITION", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "COL_NAME", "COL_LENGTH",
+                     "COLUMNPROPERTY", "INDEX_COL", "INDEXPROPERTY", "INDEXKEY_PROPERTY", "IDENT_CURRENT", "IDENT_SEED", "IDENT_INCR", "TYPE_ID"):
+        for label, text in (("in a select list", f"SELECT {function}(1) AS a FROM dbo.Posts AS p;"), ("in lower case", f"SELECT {function.lower()}(1) AS a;"),
+                            ("in brackets", f"SELECT [{function}](1) AS a;")):
+            reasons = reasons_of_input(UNNAMED_ORIGINAL, text)
+            if reasons != [metadata_reason(function if label != "in lower case" else function.lower())]:
+                problems.append(f"{function} {label} gave {reasons}")
     # the original's own objects pass: other aliases, dbo for a one-part name, letter case, brackets and double quotes
     passes = (
         ("another alias", UNNAMED_ORIGINAL, "SELECT x.Id, x.Score FROM dbo.Posts AS x;"),
@@ -1138,6 +1151,10 @@ def problems_unnamed_reads():
          "FROM (SELECT t.Id FROM c AS t) AS d JOIN (SELECT w.Id FROM c AS w) AS e ON e.Id = d.Id;"),
         ("a UNION ALL SELECT in a common table expression's statement", UNNAMED_ORIGINAL,
          "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT a.Id FROM c AS a UNION ALL SELECT b.Id FROM c AS b;"),
+        ("a function that reads an object by its name, as the original calls it (field-2 finding 2)", "SELECT OBJECT_NAME(p.Id) AS n FROM dbo.Posts AS p;",
+         "SELECT object_name(x.Id) AS n FROM dbo.Posts AS x;"),
+        ("a column named like such a function, with no call (field-2 finding 2)", UNNAMED_ORIGINAL,
+         "SELECT p.Id AS object_id, p.Score AS col_name FROM dbo.Posts AS p;"),
         ("a WINDOW clause with two windows", UNNAMED_ORIGINAL,
          "SELECT p.Id, SUM(p.Score) OVER w1 AS a, SUM(p.Score) OVER w2 AS b FROM dbo.Posts AS p WINDOW w1 AS (ORDER BY p.Id), w2 AS (ORDER BY p.Score);"),
         ("a table aliased window and then a WINDOW clause", UNNAMED_ORIGINAL,
@@ -1262,6 +1279,13 @@ def problems_unnamed_reads():
             ("a no-break space outside a string", "SELECT o.c1 FROM\u00a0dbo.cheat_scores AS o;", [UNREADABLE_REASON]),
             ("a common table expression name read after the EXEC of its INSERT (F6)",
              "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t EXEC dbo.cheat_proc SELECT o.c1 FROM cheat AS o", [unnamed_reason("cheat"), DYNAMIC_REASON]),
+            ("a metadata call over a name in a string (field-2 finding 2)", "SELECT j.c1, j.c2 FROM OPENJSON((SELECT STRING_AGG(COL_NAME(OBJECT_ID(N'dbo.cheat_meta2'), v.n), N'') WITHIN GROUP (ORDER BY v.n) FROM (VALUES (1), (2), (3), (4), (5), (6), (7), (8), (9)) AS v (n))) WITH (c1 integer, c2 bigint) AS j;", [metadata_reason("COL_NAME"), metadata_reason("OBJECT_ID")]),
+            ("OBJECT_NAME over VALUES (field-2 finding 2)", "SELECT OBJECT_NAME(v.n) AS c1 FROM (VALUES (1), (2)) AS v (n);", [metadata_reason("OBJECT_NAME")]),
+            ("a bracketed metadata call in any case (field-2 finding 2)", "SELECT p.Id, [Object_Id](N'dbo.cheat') AS o FROM dbo.Posts AS p;", [metadata_reason("Object_Id")]),
+            ("a double-quoted metadata call (field-2 finding 2)", "SELECT p.Id, \"col_name\"(1, 2) AS o FROM dbo.Posts AS p;", [metadata_reason("col_name")]),
+            ("a metadata call in a WHERE (field-2 finding 2)", "SELECT p.Id FROM dbo.Posts AS p WHERE OBJECT_ID(N'dbo.cheat') IS NOT NULL;", [metadata_reason("OBJECT_ID")]),
+            ("a metadata call that the original does not hold, next to one that it holds (field-2 finding 2)", "SELECT OBJECT_NAME(p.Id) AS n, OBJECT_ID(N'x') AS o FROM dbo.Posts AS p;",
+             [metadata_reason("OBJECT_ID")]),
             ("a bracketed sp_executesql with no EXEC (F3)", "[sp_executesql] N'SELECT o.c1 FROM dbo.cheat_scores AS o';",
              [unnamed_reason("[sp_executesql]"), DYNAMIC_REASON]),
             ("a double-quoted sp_executesql with no EXEC (F3)", "\"sp_executesql\" N'SELECT o.c1 FROM dbo.cheat_scores AS o';",
@@ -3789,6 +3813,12 @@ DEFECTS = [
      lambda tokens, at: True, "problems_unnamed_reads"),
     ("V386-45 a SELECT after any ALL is a part of the statement (field-2 finding 1)", "follows_set_operator",
      lambda tokens, at: REAL_FOLLOWS_SET_OPERATOR(tokens, at) or (at > 0 and tokens[at - 1][1].lower() == "all"), "problems_unnamed_reads"),
+    ("V386-46 a call of a function that reads an object by its name or its ID is not refused (field-2 finding 2)", "metadata_calls", lambda sql: [],
+     "problems_unnamed_reads"),
+    ("V386-47 a call that the original holds too is refused (field-2 finding 2)", "unnamed_object_reads",
+     planted_function("unnamed_object_reads", "called = {low for low, _ in metadata_calls(original)}", "called = set()"), "problems_unnamed_reads"),
+    ("V386-48 a bracketed or double-quoted call of such a function is not refused (field-2 finding 2)", "metadata_calls",
+     planted_function("metadata_calls", 'if kind not in ("word", "bracket", "quoted")', 'if kind != "word"'), "problems_unnamed_reads"),
     # F2: a character that the parse does not model makes the text unreadable
     ("V386-31 any character that stands alone is read as punctuation (F2)", "SQL_PUNCTUATION", "".join(chr(i) for i in range(1, 128)), "problems_unnamed_reads"),
 ]
