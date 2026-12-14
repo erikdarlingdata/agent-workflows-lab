@@ -491,7 +491,7 @@ AND   c.copy_create_date =
       );
 
 SELECT
-    item = CONVERT(nvarchar(400), CONCAT(d.kind, N' ', CASE WHEN d.schema_name = N'' THEN N'' ELSE d.schema_name + N'.' END, d.object_name, N' ', d.change))
+    item = CONVERT(nvarchar(400), CONCAT(d.kind, N' ', d.schema_name, CASE WHEN d.schema_name <> N'' AND d.object_name <> N'' THEN N'.' ELSE N'' END, d.object_name, N' ', d.change))
 INTO {diff}
 FROM
 (
@@ -522,7 +522,7 @@ FROM
     WHERE {exempt_added}
     AND   NOT
           (
-              {view_rows.format(row="x")}
+              {view_rows.format(row="x").replace(chr(10), chr(10) + "      ")}
           )
 
     UNION ALL
@@ -550,7 +550,7 @@ FROM
           )
     AND   NOT
           (
-              {view_rows.format(row="g")}
+              {view_rows.format(row="g").replace(chr(10), chr(10) + "      ")}
           )
 ) AS d;
 
@@ -575,7 +575,7 @@ def catalog_difference_text(count, names):
     except ValueError:
         rest = 0
     more = f" and {rest} more" if rest > 0 else ""
-    return f"{count} items differ from the snapshot: {names}{more}"
+    return f"{count} {'item' if count == '1' else 'items'}: {names}{more}"
 
 
 # The checks, in the order of the columns of the one row that the run batch returns first. Each is (column, T-SQL, wanted).
@@ -1660,9 +1660,9 @@ def extra_names(cells, column):
     return cells[column + "_names"]
 
 
-NO_SNAPSHOT_REASON = ("the master.dbo.fix_test_copy_catalog table holds no snapshot of this copy for its name and create_date: the copy has no snapshot, "
-                      "or it was made again since. The admin takes it with install.sql, run on the copy with retake_snapshot=1")
-CATALOG_CHANGED_AFTER = "the catalog of the copy changed while the variants ran, so the run is void: "
+NO_SNAPSHOT_REASON = ("master.dbo.fix_test_copy_catalog holds no snapshot of this copy for its name and create_date: the copy has no snapshot, "
+                      "or it was made again since. The admin takes one with install.sql, run on the copy with retake_snapshot=1")
+CATALOG_CHANGED_AFTER = "the catalog of the copy changed while the variants ran, so the run is void: it differs from its snapshot in "
 CATALOG_ERROR_AFTER = "the compare of the catalog of the copy after the variants failed, so the run is void: "
 
 # In the order of CHECKS. Every one must pass before anything runs. Each reason is exact.
@@ -1724,7 +1724,7 @@ RIGHTS_CHECKS = (
                "which can hide a synonym or another object from the checks of this step"),
     flag_check("catalog_snapshot_present", lambda cells, settings: NO_SNAPSHOT_REASON),
     flag_check("catalog_differences", lambda cells, settings:
-               "the copy differs from the snapshot of its catalog: " + catalog_difference_text(cells["catalog_differences"], cells["catalog_differences_names"]),
+               "the catalog of the copy differs from its snapshot in " + catalog_difference_text(cells["catalog_differences"], cells["catalog_differences_names"]),
                when=lambda cells: cells["catalog_snapshot_present"] == "1"),
 )
 
