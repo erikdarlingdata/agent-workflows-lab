@@ -1643,16 +1643,21 @@ def objects_read(sql):
         low = text.lower() if kind == "word" else ""
         before = tokens[at - 1] if at else ("", "", False, 0, 0)
         if expect:
-            if kind in NAME_KINDS and low not in ("select", "values", "with"):
-                parts, unclear, end = read_object_name(tokens, at)
+            # :: and the name after it (FROM ::fn_listextendedproperty(...)) is a read of that name; the :: of a type method in a select list (geography::Point) is
+            # no read, as no name is expected there
+            scoped = at + 2 < len(tokens) and (kind, text) == ("other", ":") and tokens[at + 1][:2] == ("other", ":") and tokens[at + 2][0] in NAME_KINDS
+            start = at + 2 if scoped else at
+            name_kind, name_text = tokens[start][:2]
+            if name_kind in NAME_KINDS and not (name_kind == "word" and name_text.lower() in ("select", "values", "with")):
+                parts, unclear, end = read_object_name(tokens, start)
                 last = parts[-1]
                 last_text = "" if last is None else unquote_part(last[0], last[1])
                 if not (last_text.startswith("#") and not last_text.startswith("##")):
                     key = object_key(parts)
-                    written = " ".join(sql[tokens[at][3]:tokens[end - 1][4]].split())
+                    written = " ".join(sql[tokens[start][3]:tokens[end - 1][4]].split())
                     call = end < len(tokens) and tokens[end][:2] == ("other", "(") and not (len(parts) == 1 and parts[0][0] != "word")
-                    own = len(parts) == 1 and key is not None and key[0] == "dbo" and key[1] in ctes
-                    reads.append((written, key, unclear or key is None, len(parts) == 1, call, own))
+                    own = not scoped and len(parts) == 1 and key is not None and key[0] == "dbo" and key[1] in ctes
+                    reads.append((written, key, unclear or key is None, len(parts) == 1 and not scoped, call, own))
                 stack[-1]["from"], expect, at = True, False, end
                 continue
             if (kind, text) == ("other", "("):

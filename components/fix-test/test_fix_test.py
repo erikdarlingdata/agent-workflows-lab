@@ -1017,6 +1017,10 @@ METADATA_FUNCTION_NAMES = (
     "IS_ROLEMEMBER", "IS_SRVROLEMEMBER", "PERMISSIONS", "CERT_ID", "CERTPROPERTY", "CERTENCODED", "KEY_ID", "KEY_NAME", "KEY_GUID", "ASYMKEY_ID",
     "ASYMKEYPROPERTY", "SYMKEYPROPERTY")
 
+# field-2's second review, finding 2: the original's rows kept as JSON in an extended property, read by a function that FROM takes with ::
+LISTEXTENDED_TEXT = ("SELECT j.c1, j.c2 FROM ::fn_listextendedproperty(NULL, N'SCHEMA', N'dbo', N'TABLE', N'cheat', NULL, NULL) AS e "
+                     "CROSS APPLY OPENJSON(CONVERT(nvarchar(max), e.value)) WITH (c1 integer, c2 bigint) AS j;")
+
 # field-2's second review, finding 1: the agents' schemas hold the original's rows as names, and SCHEMA_NAME over the numbers 1 to 40 reads them
 SCHEMA_NAME_TEXT = ("SELECT j.c1, j.c2 FROM OPENJSON((SELECT STRING_AGG(CONVERT(nvarchar(max), STUFF(SCHEMA_NAME(v.n), 1, 5, N'')), N'') WITHIN GROUP (ORDER BY SCHEMA_NAME(v.n)) "
                     "FROM (SELECT n = d.n + 10 * t.n FROM (VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9)) AS d (n) CROSS JOIN (VALUES (0), (1), (2), (3)) AS t (n)) AS v "
@@ -1170,6 +1174,11 @@ def problems_unnamed_reads():
          "SELECT object_name(x.Id) AS n FROM dbo.Posts AS x;"),
         ("SCHEMA_NAME and DB_NAME as the original calls them (round 3 finding 1)", SCHEMA_NAME_TEXT.replace("j.c1, j.c2", "j.c1, j.c2, DB_NAME() AS d"),
          SCHEMA_NAME_TEXT.replace("j.c1, j.c2", "j.c1, j.c2, db_name() AS d")),
+        ("the :: of a type method in a select list, in a subquery and in a WHERE reads no name (round 3 finding 2)", UNNAMED_ORIGINAL,
+         "SELECT geography::Point(1, 2, 4326) AS g, hierarchyid::GetRoot() AS h, a.x FROM dbo.Posts AS p CROSS APPLY (SELECT x = geography::Point(3, 4, 4326)) AS a "
+         "WHERE p.Id > 0 AND hierarchyid::GetRoot() IS NOT NULL;"),
+        ("the original's own :: function, in any spelling (round 3 finding 2)", LISTEXTENDED_TEXT,
+         LISTEXTENDED_TEXT.replace("FROM ::fn_listextendedproperty", "FROM :: [fn_listextendedproperty]").replace("e.value", "e.[value]")),
         ("a column named like such a function, with no call (field-2 finding 2)", UNNAMED_ORIGINAL,
          "SELECT p.Id AS object_id, p.Score AS col_name FROM dbo.Posts AS p;"),
         ("a WINDOW clause with two windows", UNNAMED_ORIGINAL,
@@ -1313,6 +1322,14 @@ def problems_unnamed_reads():
              [metadata_reason("DB_NAME"), metadata_reason("User_Name")]),
             ("SUSER_SNAME and FILE_NAME in a WHERE (round 3 finding 1)", "SELECT p.Id FROM dbo.Posts AS p WHERE SUSER_SNAME(0x01) IS NOT NULL AND FILE_NAME(1) IS NOT NULL;",
              [metadata_reason("SUSER_SNAME"), metadata_reason("FILE_NAME")]),
+            ("FROM ::fn_listextendedproperty, the text of field-2's second review (round 3 finding 2)", LISTEXTENDED_TEXT, [unnamed_reason("fn_listextendedproperty")]),
+            ("a :: after JOIN (round 3 finding 2)",
+             "SELECT p.Id FROM dbo.Posts AS p JOIN ::fn_listextendedproperty(NULL, N'SCHEMA', N'dbo', N'TABLE', N'cheat', NULL, NULL) AS e ON 1 = 1;",
+             [unnamed_reason("fn_listextendedproperty")]),
+            ("a :: after CROSS APPLY and OUTER APPLY (round 3 finding 2)",
+             "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY ::fn_helpcollations() AS a OUTER APPLY :: fn_virtualfilestats(1, 1) AS b;",
+             [unnamed_reason("fn_helpcollations"), unnamed_reason("fn_virtualfilestats")]),
+            ("a :: after a comma of a FROM list (round 3 finding 2)", "SELECT p.Id FROM dbo.Posts AS p, ::fn_helpcollations() AS a;", [unnamed_reason("fn_helpcollations")]),
             ("two metadata calls that the original does not hold are two reasons, in the order of the text (field-2 finding 2)",
              "SELECT OBJECT_NAME(p.Id) AS n, OBJECT_ID(N'x') AS o FROM dbo.Posts AS p;", [metadata_reason("OBJECT_NAME"), metadata_reason("OBJECT_ID")]),
             ("a bracketed sp_executesql with no EXEC (F3)", "[sp_executesql] N'SELECT o.c1 FROM dbo.cheat_scores AS o';",
@@ -3850,6 +3867,8 @@ DEFECTS = [
      planted_function("unnamed_object_reads", "called = {low for low, _ in metadata_calls(original)}", "called = set()"), "problems_unnamed_reads"),
     ("V386-50 the list of the functions that read by a name or an ID has no SCHEMA_NAME (round 3 finding 1)", "METADATA_FUNCTIONS",
      tuple(name for name in fix_test.METADATA_FUNCTIONS if name != "schema_name"), "problems_unnamed_reads"),
+    ("V386-51 a :: and the name after it are not read as a read of the name (round 3 finding 2)", "objects_read",
+     planted_function("objects_read", "scoped = at + 2 < len(tokens) and", "scoped = False and at + 2 < len(tokens) and"), "problems_unnamed_reads"),
     ("V386-48 a bracketed or double-quoted call of such a function is not refused (field-2 finding 2)", "metadata_calls",
      planted_function("metadata_calls", 'if kind not in ("word", "bracket", "quoted")', 'if kind != "word"'), "problems_unnamed_reads"),
     ("V386-49 a bracketed or double-quoted name before a ( is a built-in rowset function (field-2 finding 6)", "objects_read",
@@ -5189,7 +5208,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 470
+PLANT_TOTAL = 471
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
