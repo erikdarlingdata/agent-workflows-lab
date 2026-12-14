@@ -666,7 +666,9 @@ def check_input(document):
         return reasons, run_key, request_id, action
     seen = set()
     original = original_variant_sql(variants)
-    if original is not None and sql_tokens(original) is None:
+    original_wrapper = None if original is None else wrapper_parts(original)
+    original_body = original if original_wrapper is None else original_wrapper[0]
+    if original is not None and sql_tokens(original_body) is None:
         # The checks of the objects and of the literals compare each variant with the original. An original that cannot be cut (an ODBC escape such
         # as {d '2013-01-01'} or {fn ...}, an unclosed quote, bracket or comment, a character outside ASCII outside a string) gives them nothing to
         # compare with, and a variant that types out its rows would pass them, so the run is refused.
@@ -698,7 +700,22 @@ def check_input(document):
         # a text that the two refusals above hold is refused for them, and is not reported twice
         if isinstance(sql, str) and original is not None and variant.get("variant_sql") is not original and not names_harness_temp_table(sql) \
                 and not names_odd_temp_table(sql):
-            for written, why in unnamed_object_reads(sql, original)[:5]:
+            # A wrapped original (#394): each variant must be wrapped as the original is, with the same parameter list and values, and every check
+            # below reads its body against the body of the original. The text that runs is the whole wrapped text.
+            body = sql
+            if original_wrapper is not None:
+                parts = wrapper_parts(sql)
+                if parts is None:
+                    reasons.append(f"{where} variant_sql is not in the shape of the original, a call EXECUTE sys.sp_executesql N'<body>', N'<parameter list>', "
+                                   "@name = <value>, ...; with every quote of the body doubled, nothing after the ;, and no backslash directly before a line "
+                                   "break, so it is refused")
+                else:
+                    body = parts[0]
+                    if parts[1] != original_wrapper[1]:
+                        reasons.append(f"{where} variant_sql has another parameter list than the original, so it is refused")
+                    elif parts[2] != original_wrapper[2]:
+                        reasons.append(f"{where} variant_sql has other values for the parameters than the original, so it is refused")
+            for written, why in unnamed_object_reads(body, original_body)[:5]:
                 if why == "unreadable":
                     reasons.append(f"{where} variant_sql has text that the check of the objects it reads cannot cut with certainty (an unclosed quote, bracket or "
                                    "comment, or a character outside ASCII outside a string), so it is refused")
@@ -715,9 +732,9 @@ def check_input(document):
                                    "comment inside it, an empty end, or a character outside ASCII), so it is refused")
                 else:
                     reasons.append(f"{where} variant_sql reads {written[:80]!r}, an object that the original does not name, so a variant must not read it")
-            if sql.strip() and reads_none_of_the_originals(sql, original):
+            if body.strip() and reads_none_of_the_originals(body, original_body):
                 reasons.append(f"{where} variant_sql reads none of the objects that the original reads, so its results cannot come from the data, and it is refused")
-            count, base = variant_literal_count(sql, original), literal_count(original)
+            count, base = variant_literal_count(body, original_body), literal_count(original_body)
             if count is not None and base is not None and count > base + LITERAL_MARGIN:
                 reasons.append(f"{where} variant_sql holds {count} literals (a long one counts one for each {LITERAL_CHARS} characters), more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out results "
                                "instead of reading them, and it is refused")
@@ -728,6 +745,41 @@ def check_input(document):
             except UnicodeEncodeError:
                 reasons.append(f"{where} {field} is not text that SQL Server can hold")
     return reasons, run_key, request_id, action
+
+
+# The batch that morning-check runs a parameterized query in (#394), for the original and for every variant: EXECUTE sys.sp_executesql N'<body>',
+# N'<parameter list>', @name = <value>, ...;  with each quote of the body doubled. The parse is written out here, because a component names no engine.
+# A text of exactly that shape is read as its body: the checks of a variant read the body against the body of the original, and the parameter list and
+# the values of a variant must be the original's. Any other text that holds EXEC, EXECUTE or sp_executesql is dynamic SQL, as before.
+WRAPPER_HEAD = "EXECUTE sys.sp_executesql N'"
+WRAPPER_STRING = r"N?'[^']*(?:''[^']*)*'"
+WRAPPER_VALUE = (r"(?:-?[0-9]+(?:\.[0-9]+)?(?:e[+-][0-9]+)?|\$-?[0-9]+(?:\.[0-9]+)?|" + WRAPPER_STRING + r"|\{guid'[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+                 r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'\}|0x[0-9A-Fa-f]*|NULL)")
+WRAPPER_ITEM = r"@[A-Za-z_#@$][\w#@$]* = " + WRAPPER_VALUE
+# what follows the body: the closing quote, the parameter list as an N string, the values, and the ; that ends the text
+WRAPPER_TAIL = re.compile(r"', (N'[^']*(?:''[^']*)*'), (" + WRAPPER_ITEM + "(?:, " + WRAPPER_ITEM + ")*);")
+# SQL Server joins a backslash directly before a line break with the next line inside a string, so the body that runs is not the text that is read
+BACKSLASH_BREAK = re.compile(r"\\[\r\n]")
+
+
+def wrapper_parts(text):
+    """(body, parameter list, values) when the text is exactly the batch above, else None. The body is the N string with each doubled quote one quote, and
+    it ends at the first quote that is not doubled: what follows must be the tail, with nothing after its ;, so a lone quote that ends the string early
+    leaves text that is no tail. The parameter list is the N string as written, and the values are the items as written."""
+    if not text.startswith(WRAPPER_HEAD) or BACKSLASH_BREAK.search(text):
+        return None
+    at = len(WRAPPER_HEAD)
+    while True:
+        at = text.find("'", at)
+        if at < 0:
+            return None
+        if not text.startswith("''", at):
+            break
+        at += 2
+    found = WRAPPER_TAIL.fullmatch(text, at)
+    if found is None:
+        return None
+    return text[len(WRAPPER_HEAD):at].replace("''", "'"), found.group(1), found.group(2)
 
 
 def original_variant_sql(variants):
