@@ -2298,7 +2298,7 @@ session's temp table #ctl_mod with their definitions and their QUOTED_IDENTIFIER
 dependents first. After the commit each is made again from its definition, in dependency order (the module that the others read first), in a nested batch that sets its
 QUOTED_IDENTIFIER and ANSI_NULLS first (QUOTED_IDENTIFIER is read when a batch is parsed, so it is set in that batch and not in an IF), which leaves the settings of the session as they were.
 What is made again is the module with its text and its name. Not made again: its indexes (the twin lags the copy on indexes by design, so a variant with
-NOEXPAND on such a view gets Msg 8171 when it runs in the twin), its permissions, its extended properties and its triggers.
+NOEXPAND on such a view gets Msg 8171 in the twin, which the step reads as uncontrolled and never as a match), its permissions, its extended properties and its triggers.
 A module that cannot be made again is named in a printed line with the error number and text, and the rebuild of the table stands. That happens when its
 text needs what the twin lacks: an index hint (INDEX(name)) of an index other than a key of the table, or NOEXPAND on a module whose index was not made
 again, or a module in its dependents that was named in an earlier line. A module with no readable definition (WITH ENCRYPTION) is not dropped: the table is left as it is.

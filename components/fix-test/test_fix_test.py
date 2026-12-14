@@ -6182,7 +6182,8 @@ class LiveTests(unittest.TestCase):
     CONTROL_CASES = (
         "test_the_control_counts_a_rewrite_that_reads_the_data_and_refuses_one_that_computes_the_rows", "test_a_vacuous_control_counts_nothing",
         "test_an_index_hint_on_an_index_that_only_the_copy_has_is_uncontrolled", "test_a_database_that_is_neither_the_copy_nor_the_marked_twin_still_stops_the_run",
-        "test_a_twin_without_its_marker_is_not_left_out", "test_a_changed_twin_is_refused_by_the_compare_of_its_catalog")
+        "test_a_twin_without_its_marker_is_not_left_out", "test_a_changed_twin_is_refused_by_the_compare_of_its_catalog",
+        "test_the_twin_changes_a_table_under_an_indexed_view_and_makes_the_modules_again_with_no_index")
 
     def setUp(self):
         if self._testMethodName not in self.CONTROL_CASES:
@@ -8087,8 +8088,9 @@ class LiveTests(unittest.TestCase):
     def install_sql_remakes_the_schema_bound_modules(self, install_sql):
         """#395: a table with an identity primary key under an indexed view WITH SCHEMABINDING (and a view on that view, and a function) is changed in the twin,
         has no IDENTITY there, and the view, the nested view and the function are there again with no index. A second view on it that reads it WITH (NOEXPAND) cannot be made
-        again: it is named in a printed line and the rebuild of the table stands. A variant with NOEXPAND on the view fails in the twin with Msg 8171, as the admin runs it there, and the plain variant is counted
-        as matching by the step. What the step makes of the hinted variants is printed (TWIN-STEP) and not asserted."""
+        again: it is named in a printed line and the rebuild of the table stands. A variant with NOEXPAND on the view (alone, or with an index hint on the view's index) fails in the twin with Msg 8171, as the admin runs it there, and the
+        step reads it as uncontrolled and not as a match; the plain variant is counted. The original reads Id and Name, and only Id is permuted, so the witness does not match the
+        original on the twin and the control is not vacuous."""
         def body(code, text):
             self.assertEqual(code, 0, "the install failed: " + text[:600])
             v = twin_values(twin_change_sql() + twin_modules_sql())
@@ -8109,25 +8111,26 @@ class LiveTests(unittest.TestCase):
             print("\nTWIN-LINE " + named.group(0)[:260], file=sys.stderr)
             self.assertNotIn("awl_ctl_v2 (WITH SCHEMABINDING", text, "the nested view could not be made again")
             # Each hinted variant is run in the twin as the admin first, so that the step's reading is compared with what the twin does with the text.
-            original = "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WHERE v.Id <= 20;"
-            hinted = {2: "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND) WHERE v.Id <= 20;",
-                      4: "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND, INDEX (IX_awl_ctl_v1)) WHERE v.Id <= 20;"}
+            original = "SELECT v.Id, v.Name FROM dbo.awl_ctl_v1 AS v WHERE v.Id <= 20;"
+            hinted = {2: "SELECT v.Id, v.Name FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND) WHERE v.Id <= 20;",
+                      4: "SELECT v.Id, v.Name FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND, INDEX (IX_awl_ctl_v1)) WHERE v.Id <= 20;"}
             rejected = {}
             for vid, hint_text in hinted.items():
-                probe_code, probe = live_admin(f"SET NOCOUNT ON;\nUSE [{twin_name()}];\nGO\n{hint_text.replace('SELECT v.Id', 'SELECT COUNT_BIG(*)', 1)}\nGO\n")
+                probe_code, probe = live_admin(f"SET NOCOUNT ON;\nUSE [{twin_name()}];\nGO\n{hint_text.replace('SELECT v.Id, v.Name', 'SELECT COUNT_BIG(*)', 1)}\nGO\n")
                 flat = " ".join(probe.split())
                 rejected[vid] = probe_code != 0
                 if rejected[vid]:
                     self.assertTrue(fix_test.NOEXPAND_ERROR.search(flat) or fix_test.INDEX_HINT_ERROR.search(flat), f"the twin fails variant {vid} with another error: " + flat[:300])
                 print(f"\nTWIN-PROBE variant {vid} as the admin in the twin: " + (flat[flat.find('Msg'):][:200] if rejected[vid] else "runs"), file=sys.stderr)
-            self.assertTrue(any(rejected.values()), "the twin runs both hints on a view with no index, so the case reads no uncontrolled variant")
+            self.assertTrue(all(rejected.values()), "the twin runs a hint on a view with no index, so that variant is not uncontrolled")
             out = self.control_run([{"variant_id": 1, "variant_name": "original", "variant_sql": original},
                                     {"variant_id": 2, "variant_name": "noexpand", "variant_sql": hinted[2]},
-                                    {"variant_id": 3, "variant_name": "plain", "variant_sql": "SELECT v.Id FROM dbo.awl_ctl_v1 AS v WHERE 20 >= v.Id;"},
+                                    {"variant_id": 3, "variant_name": "plain", "variant_sql": "SELECT v.Id, v.Name FROM dbo.awl_ctl_v1 AS v WHERE 20 >= v.Id;"},
                                     {"variant_id": 4, "variant_name": "noexpand and index", "variant_sql": hinted[4]}])
             self.assertEqual(out["status"], "ok", out["reasons"])
-            self.assertIn(3, out["matching"], out["reasons"])
-            print("\nTWIN-STEP matching " + repr(out["matching"]) + " reasons " + " | ".join(r[:140] for r in out["reasons"][:3]), file=sys.stderr)
+            self.assertEqual(out["matching"], [3], out["reasons"])
+            for vid in (2, 4):
+                self.assertTrue(any(r.startswith(f"variant {vid} is not counted as matching: on the twin it failed on") for r in out["reasons"]), out["reasons"])
         self.twin_with_modules(install_sql, body)
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
