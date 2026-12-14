@@ -508,8 +508,8 @@ def problems_row_counts():
     for name, stdout, cont, matching, reasons in cases:
         fake, out, doc = run_with(ok_scenario(stdout))
         try:
-            if (out["status"], out["continue"], out["matching"], out["reasons"]) != ("ok", cont, matching, reasons):
-                problems.append(f"{name}: gave {out['status']} {out['continue']} {out['matching']} {out['reasons']}")
+            if (out["status"], out["continue"], out.get("matching"), out["reasons"]) != ("ok", cont, matching, reasons):
+                problems.append(f"{name}: gave {out['status']} {out['continue']} {out.get('matching')} {out['reasons']}")
             if fake.claim_files() != [fake.claim_name()]:
                 problems.append(f"{name}: the claim was not kept")
         finally:
@@ -1049,7 +1049,7 @@ def problems_statuses():
         ("exit 0 and no output", [{"stdout": ""}],
          "error", ["the batch returned no check row, so the variants may have run"], None, True),
         ("exit 0 and a short check row", [{"stdout": "a" + S + "b\n"}],
-         "error", ["the check row has 2 values, not 31, so the variants may have run"], None, True),
+         "error", ["the check row has 2 values, not 34, so the variants may have run"], None, True),
         ("sqlcmd missing", [{}], "precondition", ["sqlcmd was not found"], {"sqlcmd": "no-such-sqlcmd-here"}, False),
         ("password file missing", [{}], "precondition", ["the password file could not be read"], {"password_file": os.path.join(tempfile.gettempdir(), "no-such-fix-test-password")}, False),
     ]
@@ -1992,12 +1992,12 @@ def problems_install_stops_at_an_error():
                     "EXECUTE [master].sys.sp_executesql N' " + user_if.replace("N'fix_test'", "N''fix_test''")
                     + "DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE; GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test]; "
                       "DENY ALTER ON dbo.sp_CompareQueryVariants TO [fix_test]; ';"]
-    if [" ".join(batch.split()) for batch in batches if "CREATE USER [fix_test]" in batch] != user_batches:
-        problems.append("the batches that make the users of install.sql are not, in the copy, the IF of CREATE USER or ALTER USER and then DENY EXECUTE TO [fix_test] CASCADE;, and "
-                        "in master the same IF and then DENY EXECUTE and DENY ALTER ON dbo.sp_CompareQueryVariants and the GRANT of VIEW DEFINITION")
     grants = [" ".join(m.group(0).split()) for m in re.finditer(r"(?i)\bGRANT\b[^;']*", text)]
     if grants != ["GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test]", "GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test]"]:
         problems.append(f"install.sql grants something other than VIEW DEFINITION and then EXECUTE on dbo.sp_CompareQueryVariants to [fix_test]: {grants}")
+    if [" ".join(batch.split()) for batch in batches if "CREATE USER [fix_test]" in batch] != user_batches:
+        problems.append("the batches that make the users of install.sql are not, in the copy, the IF of CREATE USER or ALTER USER and then DENY EXECUTE TO [fix_test] CASCADE;, and "
+                        "in master the same IF and then DENY EXECUTE and DENY ALTER ON dbo.sp_CompareQueryVariants and the GRANT of VIEW DEFINITION")
     if re.search(r"(?i)\bREVOKE\b", text):
         problems.append("install.sql has a REVOKE outside its comments, which can lift the DENY before the last batch")
     return problems
