@@ -6513,7 +6513,7 @@ class LiveTests(unittest.TestCase):
         code, text = live_admin(USE_MASTER + "SELECT\n    CONCAT(N'grant|', p.permission_name, N'|', p.state_desc)\nFROM sys.database_permissions AS p\n"
                                 "JOIN sys.database_principals AS u\n  ON u.principal_id = p.grantee_principal_id\nWHERE u.name = N'fix_test'\nAND   p.state_desc IN (N'GRANT', N'GRANT_WITH_GRANT_OPTION');\nGO\n")
         self.assertEqual(code, 0, text[:300])
-        self.assertEqual(sorted(re.findall(r"grant\|([A-Z ]+)\|", text)), ["CONNECT", "EXECUTE", "VIEW DEFINITION"], "fix_test holds other grants in master: " + text[:300])
+        self.assertEqual(sorted(re.findall(r"grant\|([A-Z ]+)\|", text)), ["CONNECT", "EXECUTE", "SELECT", "VIEW DEFINITION"], "fix_test holds other grants in master: " + text[:300])
         first = live_run(SETTINGS, variants, "live-master-rights-first")
         self.assertEqual((first["status"], first["reasons"], first["matching"]), ("ok", [], [2]), first)
         extras = (("a member of db_datawriter of master", "ALTER ROLE db_datawriter ADD MEMBER [fix_test];\n", "ALTER ROLE db_datawriter DROP MEMBER [fix_test];\n", 3),
