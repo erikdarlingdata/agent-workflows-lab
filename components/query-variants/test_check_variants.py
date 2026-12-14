@@ -275,6 +275,10 @@ UNNAMED_CALL_PLACES = (
 )
 
 
+# Older cases that keep their own text and pin the reason of rule 30 themselves.
+OWN_READ_CASES = ("the-original-with-a-long-s-in-a-name-is-not-the-original",)
+
+
 def cases():
     """name -> (kind, args, expected). Kinds: eval (input, output, limits, schema), main (stdin text), crash."""
     c = {}
@@ -1921,7 +1925,7 @@ def cases():
     ev("an-index-on-a-temp-table-in-capitals-is-not-on-the-made-table",
        refused("SELECT p.Id INTO #s FROM dbo.Posts AS p;\nCREATE INDEX ix ON #S (Id);\nSELECT s.Id FROM #s AS s;", r_write("CREATE")))
     ev("the-original-with-a-long-s-in-a-name-is-not-the-original",
-       accepted("SELECT p.Id FROM dbo.Po\u017fts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC"))
+       refused("SELECT p.Id FROM dbo.Po\u017fts AS p WHERE p.OwnerUserId = 22656 ORDER BY p.Score DESC", r_object("dbo.Po\u017fts")))
     ev("a-variant-name-with-a-long-s-is-no-duplicate-of-the-ascii-name", (
         INPUT, ran({"variants": [v("pass", G1), v("pa\u017f\u017f", G2)]}),
         out("ok", [v("pass", G1)], reasons=[f"variant {'pa' + chr(0x17f) * 2!r}: {R_ASCII}"])))
@@ -3095,16 +3099,17 @@ def cases():
         "SELECT p.Id FROM other.Posts AS p WHERE p.OwnerUserId = 22656", "other.Posts"))
     ev("386-trim-from-is-no-table", named(f"SELECT TRIM('a' FROM p.Title) AS t FROM dbo.Posts AS p {posts}"))
     ev("386-is-distinct-from-is-no-table", named("SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId IS DISTINCT FROM p.Score"))
-    ev("386-a-comma-after-order-by-is-no-table", named(f"SELECT p.Id FROM dbo.Posts AS p {posts} ORDER BY p.Score DESC, p.Id"))
+    ev("386-a-comma-after-order-by-is-no-table", named("SELECT p.Id FROM dbo.Posts AS p ORDER BY p.Score DESC, p.Id"))
     ev("386-a-comma-in-a-hint-list-is-no-table", named(f"SELECT p.Id FROM dbo.Posts AS p {posts} OPTION (HASH JOIN, MAXDOP 1)"))
     ev("386-a-table-hint-list-is-no-table", named(
         f"SELECT p.Id FROM dbo.Posts AS p WITH (INDEX (1), FORCESEEK), dbo.Posts AS q {posts}"))
     ev("386-a-comma-after-a-table-hint-list-is-a-table", unnamed(
         "SELECT p.Id FROM dbo.Posts AS p WITH (INDEX (1)), dbo.cheat_scores AS o WHERE o.c1 = p.Id", "dbo.cheat_scores"))
     ev("386-a-comma-after-a-derived-table-is-a-table", unnamed(
-        "SELECT d.Id FROM (SELECT p.Id FROM dbo.Posts AS p) AS d, dbo.cheat_scores AS o WHERE o.c1 = d.Id", "dbo.cheat_scores"))
-    ev("386-a-system-function-in-a-from-list-is-refused", unnamed(
-        f"SELECT p.Id FROM dbo.Posts AS p CROSS APPLY OPENROWSET('SQLNCLI', 'x', 'SELECT 1') AS r {posts}", "OPENROWSET"))
+        "SELECT d.Id FROM (VALUES (1)) AS d (Id), dbo.cheat_scores AS o WHERE o.c1 = d.Id", "dbo.cheat_scores"))
+    ev("386-a-system-function-in-a-from-list-is-refused", (
+        dict(INPUT, original_sql=ORIGINAL), one(f"SELECT p.Id FROM dbo.Posts AS p CROSS APPLY OPENROWSET('SQLNCLI', 'x', 'SELECT 1') AS r {posts}"),
+        out("ok", reasons=[f"variant 'a': {r_write('OPENROWSET')}", f"variant 'a': {r_object('OPENROWSET')}"])))
     long_read = "SELECT o.c1 FROM dbo.cheat_scores AS o WHERE o.c1 = 1"
     ev("386-a-text-over-the-limit-is-not-read-for-an-unnamed-object", refused(
         long_read, f"the text has {len(long_read)} characters, the limit is 40"), limits=with_limits(max_variant_chars=40))
@@ -3122,20 +3127,20 @@ def cases():
     # Dynamic SQL: SQL that is built in a variable is refused by rule 8, which cannot read the text that runs (also when
     # the original holds the call), and the text of a literal under EXEC is read as a batch of its own.
     ev("386-dynamic-sql-in-a-variable-that-names-an-unnamed-table-is-refused-by-the-variable-sql-rule", refused(
-        "DECLARE @s nvarchar(max) = N'SELECT o.c1 FROM dbo.cheat_scores AS o'; EXEC (@s);",
+        "DECLARE @s nvarchar(max) = N'SELECT o.c1 FROM dbo.cheat_scores AS o'; EXEC (@s);", r_write("EXEC"),
         "the text runs SQL that is built in a variable (EXEC (@name or sp_executesql @name), and the check cannot read the text that "
-        "runs, so it refuses it also when the original holds the same call"))
-    ev("386-a-literal-under-exec-that-names-an-unnamed-table-is-refused", unnamed(
-        "EXEC (N'SELECT o.c1 FROM dbo.cheat_scores AS o');", "dbo.cheat_scores"))
+        "runs, so it refuses it also when the original holds the same call", r_object("dbo.cheat_scores")))
+    ev("386-a-literal-under-exec-that-names-an-unnamed-table-is-refused", refused(
+        "EXEC (N'SELECT o.c1 FROM dbo.cheat_scores AS o');", r_write("EXEC"), r_object("dbo.cheat_scores")))
     # The cases of the older rules take the objects that their text needs from wherever they like, and a variant that reads an object that
     # its original does not name gets the reason of rule 30 as well. Each such case gets an original that names the same objects, in a
     # statement after its own text, so that it keeps pinning the rule that it was written for. The cases of rule 30 (386-) keep their own.
     for name, (kind, args, expected) in list(c.items()):
-        if kind != "eval" or name.startswith("386-") or not isinstance(args[0], dict) or not isinstance(args[1], dict):
+        if kind != "eval" or name.startswith("386-") or name in OWN_READ_CASES or not isinstance(args[0], dict) or not isinstance(args[1], dict):
             continue
         original = args[0].get("original_sql")
         variants = (args[1].get("result") or {}).get("variants") if isinstance(args[1].get("result"), dict) else None
-        if not isinstance(original, str) or not isinstance(variants, list):
+        if not isinstance(original, str) or not original.strip() or not isinstance(variants, list):
             continue
         extra = list(dict.fromkeys(
             shown for item in variants if isinstance(item, dict) and isinstance(item.get("variant_sql"), str)
