@@ -1047,7 +1047,8 @@ GO
 The trigger that refuses every SWITCH (#391, round 2, the twin in dbo). The agents hold ALTER on the tables of dbo, so they make an empty twin of a table of the
 snapshot with SELECT INTO, move the storage of the table into it with ALTER TABLE ... SWITCH, rewrite the columns there with DDL alone (ADD a column with a default
 and DROP the default, DROP COLUMN, sp_rename of the new one), move the storage back and drop the twin: the values of the table changed with no write of a row, and its
-object_id, create_date, hobt_id and row count read as before. A database DDL trigger FOR ALTER_TABLE reads the text of the command (EVENTDATA) and, when it holds the word
+object_id, create_date, hobt_id and row count read as before. A database DDL trigger FOR ALTER_TABLE reads the text of the command (the CommandText element of EVENTDATA, cut out as a string: the XML method value() needs
+QUOTED_IDENTIFIER ON, which the session of sqlcmd does not have, and the trigger keeps the setting of the session that makes it) and, when it holds the word
 SWITCH in any letter case (CHARINDEX with the case-insensitive collation of the Latin1_General_100 family, so that the collation of the copy does not matter),
 ends the transaction and stops with error 50014. It refuses every SWITCH of the copy, not only of a table of the snapshot, so a name that holds the word (a table
 named switchboard) is refused too. The trigger is made here by the admin, so it is owned by dbo, and the agents cannot disable or drop it (ALTER ANY DATABASE DDL
@@ -1063,10 +1064,13 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
+    DECLARE
+        @event nvarchar(max) = CONVERT(nvarchar(max), EVENTDATA());
+
     IF CHARINDEX
        (
            N''switch'',
-           CONVERT(nvarchar(max), EVENTDATA().value(N''(/EVENT_INSTANCE/TSQLCommand/CommandText)[1]'', N''nvarchar(max)'')) COLLATE Latin1_General_100_CI_AS
+           SUBSTRING(@event, ISNULL(NULLIF(CHARINDEX(N''<CommandText>'', @event), 0), 1), 2147483647) COLLATE Latin1_General_100_CI_AS
        ) > 0
     BEGIN
         ROLLBACK TRANSACTION;

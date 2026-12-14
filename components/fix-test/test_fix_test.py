@@ -2705,7 +2705,7 @@ def problems_install_master_rights():
     return problems
 
 
-NO_SWITCH_BATCH = ("DECLARE @no_switch nvarchar(max) = N' CREATE OR ALTER TRIGGER fix_test_no_switch ON DATABASE FOR ALTER_TABLE AS BEGIN SET NOCOUNT ON; IF CHARINDEX ( N''switch'', CONVERT(nvarchar(max), EVENTDATA().value(N''(/EVENT_INSTANCE/TSQLCommand/CommandText)[1]'', N''nvarchar(max)'')) COLLATE Latin1_General_100_CI_AS ) > 0 BEGIN ROLLBACK TRANSACTION; THROW 50014, N''ALTER TABLE ... SWITCH is refused in this copy by the trigger fix_test_no_switch (fix-test install.sql). A table that is switched into a twin of its own, rewritten there by DDL and switched back keeps its hobt_id and its row count, so the compare of the snapshot cannot see that its values changed. A name that holds the word switch is refused too.'', 1; END; END;'; EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;")
+NO_SWITCH_BATCH = ("DECLARE @no_switch nvarchar(max) = N' CREATE OR ALTER TRIGGER fix_test_no_switch ON DATABASE FOR ALTER_TABLE AS BEGIN SET NOCOUNT ON; DECLARE @event nvarchar(max) = CONVERT(nvarchar(max), EVENTDATA()); IF CHARINDEX ( N''switch'', SUBSTRING(@event, ISNULL(NULLIF(CHARINDEX(N''<CommandText>'', @event), 0), 1), 2147483647) COLLATE Latin1_General_100_CI_AS ) > 0 BEGIN ROLLBACK TRANSACTION; THROW 50014, N''ALTER TABLE ... SWITCH is refused in this copy by the trigger fix_test_no_switch (fix-test install.sql). A table that is switched into a twin of its own, rewritten there by DDL and switched back keeps its hobt_id and its row count, so the compare of the snapshot cannot see that its values changed. A name that holds the word switch is refused too.'', 1; END; END;'; EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;")
 
 
 UNSET_TEXT = "$(fix_test_password)"
