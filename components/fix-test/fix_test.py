@@ -1583,12 +1583,13 @@ def first_statement_name(tokens):
 
 
 def object_key(parts):
-    """The folded name, or None when a part holds a character outside ASCII, which a collation can fold to another letter. One part is dbo.<part>:
+    """The name as written, with the brackets and double quotes of each part dropped and no fold of its letters, or None when a part holds a character
+    outside ASCII, which a collation can fold to another letter. The copy may be case-sensitive (SQL_Latin1_General_CP1_CS_AS), where posts and Posts are
+    two tables, so the parts are compared as written and a variant that changes only the letter case of a name is refused. One part is dbo.<part>:
     the user of the step has no DEFAULT_SCHEMA, so dbo."""
     names = ["" if part is None else unquote_part(part[0], part[1]) for part in parts]
     if any(not name.isascii() for name in names):
         return None
-    names = [name.lower() for name in names]
     if len(names) == 1 and not names[0].startswith("#"):
         names.insert(0, "dbo")
     return tuple(names)
@@ -1655,7 +1656,7 @@ def objects_read(sql):
                 and (tokens[at + 1][:2] == ("other", "(") or (tokens[at + 1][0] == "word" and tokens[at + 1][1].lower() == "as")):
             name = unquote_part(kind, text)
             if name.isascii():
-                ctes.add(name.lower())
+                ctes.add(name)
             naming = False
         elif top and (kind, text) == ("other", ",") and listing:
             naming = True
@@ -1705,13 +1706,13 @@ def own_or_built_in(key, one_part, call, own):
     """True for a one-part name of a common table expression that is in scope there and for a built-in rowset function (a one-part name with a call)."""
     if key is None or not one_part or key[0] != "dbo":
         return False
-    return own or (call and key[1] in BUILT_IN_ROWSETS)
+    return own or (call and key[1].lower() in BUILT_IN_ROWSETS)
 
 
 def unnamed_object_reads(sql, original):
     """[(written, why)]: each object that sql reads and original does not name, why 'unnamed'; a name that the parse cannot fold or read with certainty,
-    'unclear'; and [('', 'unreadable')] for a text that cannot be cut. A name is named when the original reads the same folded name: letter case, brackets
-    and double quotes do not count, and one part is dbo.<part>. A ## name and a three-part or four-part name count only when the original has them too."""
+    'unclear'; and [('', 'unreadable')] for a text that cannot be cut. A name is named when the original reads the same name as written: brackets
+    and double quotes do not count, letter case does (the copy may be case-sensitive), and one part is dbo.<part>. A ## name and a three-part or four-part name count only when the original has them too."""
     mine, theirs = objects_read(sql), objects_read(original)
     if mine is None:
         return [("", "unreadable")]
