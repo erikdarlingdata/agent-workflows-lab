@@ -128,6 +128,22 @@ GOOD_CHECKS = {
 CONTROL = "CopyDbCtl"  # the twin of the offline settings (control_database)
 
 
+def no_control():
+    """The compare on the twin is off, for a case of the process fake or of one call (#395): a case that gives one scenario to a real process."""
+    return mock.patch.object(fix_test, "control_run", lambda payload, settings, password, out: out)
+
+
+def copy_side_only():
+    """The live cases that were written for the compare on the copy keep what they assert. The compare on the twin still runs, so that its answer can be
+    counted (a vacuous control is a result), and what it says is not applied to `matching`. The cases of the control itself do not use this."""
+    real = fix_test.control_run
+
+    def pass_through(payload, settings, password, out):
+        real(payload, settings, password, out)
+        return out
+    return mock.patch.object(fix_test, "control_run", pass_through)
+
+
 def twin_rows(batch, witness="NO", **changes):
     """The rows of the compare on the twin for the variants of `batch`: the lowest id is the original, the witness has the answer `witness`, and every other
     variant matches. `changes` maps a variant_id to a row of harness_row_set cells."""
@@ -421,8 +437,8 @@ def problems_ok_run_and_batch():
             problems.append("the variant names are not the names in the action")
         if variants[1:2] and variants[1].get("duration_vs_original") != 0.5:
             problems.append("duration_vs_original .50 was not read as 0.5")
-        if len(calls) != 1:
-            problems.append(f"a run is one call, with the checks at the top of its batch, not {len(calls)} calls")
+        if len(calls) != 2:
+            problems.append(f"a run with a matching variant is two calls (the copy and then the twin), each with the checks at the top of its batch, not {len(calls)} calls")
             return problems
         run_call = calls[0]
         batch = run_call["batch"]
@@ -767,8 +783,8 @@ def problems_claim():
         STATUSES.update([first["status"], second["status"]])
         if first["already_done"] is not False or second["already_done"] is not True or second["status"] != "ok":
             problems.append(f"a second call gave already_done {second['already_done']} and status {second['status']}")
-        if len(fake.calls()) != 1:
-            problems.append(f"a second call with the same key ran sqlcmd again ({len(fake.calls())} calls)")
+        if len(fake.calls()) != 2:
+            problems.append(f"a second call with the same key ran sqlcmd again ({len(fake.calls())} calls, the 2 of the first run are expected)")
         if fake.claim_files() != [fake.claim_name()]:
             problems.append(f"the claim file is {fake.claim_files()}")
         if {k: v for k, v in second.items() if k != "already_done"} != {k: v for k, v in first.items() if k != "already_done"}:
@@ -2058,8 +2074,8 @@ def problems_result_dir():
             problems.append(f"the same document with another result_dir left a folder or a claim: {os.path.exists(other)} {fake.claim_files()}")
         if (replay["status"], replay["already_done"]) != ("ok", True):
             problems.append(f"a replay of the same document gave {replay['status']} already_done {replay['already_done']}")
-        if len(fake.calls()) != 1:
-            problems.append(f"one approval ran sqlcmd {len(fake.calls())} times")
+        if len(fake.calls()) != 2:
+            problems.append(f"one approval ran sqlcmd {len(fake.calls())} times, not the 2 calls of one run")
     finally:
         fake.close()
     # K3: a result_dir of ~/results is the folder in the home, for the test of an absolute path and for the step alike
@@ -2270,16 +2286,16 @@ def problems_settings_file():
                 json.dump(fake.settings(), f)
             code, out = main_in_process(fake, ["fix_test.py", input_path], home)
             STATUSES.add(out["status"])
-            if (code, out["status"], out["continue"]) != (0, "ok", True) or len(fake.calls()) != 1:
+            if (code, out["status"], out["continue"]) != (0, "ok", True) or len(fake.calls()) != 2:
                 problems.append(f"the default settings file gave {code} {out['status']} {out.get('reasons')}")
             with open(explicit, "w", encoding="utf-8") as f:
                 json.dump(fake.settings(login=KeyError), f)
             code, out = main_in_process(fake, ["fix_test.py", "--settings", explicit, input_path], home)
-            if (code, out["status"], out["reasons"]) != (1, "precondition", ["the settings file has no login"]) or len(fake.calls()) != 1:
+            if (code, out["status"], out["reasons"]) != (1, "precondition", ["the settings file has no login"]) or len(fake.calls()) != 2:
                 problems.append(f"--settings did not name the file that is read: {out['status']} {out.get('reasons')}")
             code, out = main_in_process(fake, ["fix_test.py", "--settings", os.path.join(home, "missing.json"), input_path], home)
             if (code, out["status"], out["reasons"]) != (1, "precondition", ["the settings file could not be read as a JSON object: FileNotFoundError"]) \
-                    or len(fake.calls()) != 1:
+                    or len(fake.calls()) != 2:
                 problems.append(f"a missing settings file gave {out['status']} {out.get('reasons')}")
             with open(explicit, "w", encoding="utf-8") as f:
                 f.write("[1]")
@@ -3109,7 +3125,7 @@ def problems_result_dir_characters():
         STATUSES.add(out["status"])
         if out["status"] != "ok":
             problems.append(f"a surrogate pair in result_dir gave {out['status']} {out.get('reasons')}")
-        elif not os.path.isdir(folder) or os.listdir(folder) != [fake.claim_name()] or len(fake.calls()) != 1:
+        elif not os.path.isdir(folder) or os.listdir(folder) != [fake.claim_name()] or len(fake.calls()) != 2:
             problems.append(f"a surrogate pair in result_dir left {os.listdir(folder) if os.path.isdir(folder) else None} and {len(fake.calls())} calls")
     finally:
         fake.close()
@@ -3210,7 +3226,7 @@ def problems_output_over_the_cap():
         fake.close()
     fake = FakeSqlcmd([{"stdout": check_row() + GOOD_RUN, "stderr": text}], real=True)
     try:
-        with mock.patch.object(fix_test, "MAX_OUTPUT_BYTES", len((check_row() + GOOD_RUN + text).encode("utf-8")) + 1000):
+        with no_control(), mock.patch.object(fix_test, "MAX_OUTPUT_BYTES", len((check_row() + GOOD_RUN + text).encode("utf-8")) + 1000):
             out = fake.run(fake.document())
         if (out["status"], out["reasons"]) != ("ok", []):
             problems.append(f"output under the cap gave {out['status']} {out['reasons']}, not ok")
@@ -3788,10 +3804,10 @@ REAL_CHECK_INPUT = fix_test.check_input
 WANTED = {name: want for name, _, want in fix_test.CHECKS}
 
 
-def quoting_batch(payload, config):
+def quoting_batch(payload, config, other=None):
     """The defect: the variants go into the batch as quoted text, so a quote or a GO in one can change the batch."""
     rows = ",\n".join(f"({v['variant_id']}, N'{v['variant_name']}', N'{v['variant_sql']}')" for v in payload["variants"])
-    return REAL_BATCH(payload, config).split("INSERT")[0] + f"INSERT #variants VALUES\n{rows};\n" + "BEGIN TRY\n    EXECUTE dbo.sp_CompareQueryVariants @runs = 3, @result_columns = NULL;\nEND TRY\nBEGIN CATCH\n    SELECT 'FIXTEST_ERROR', ERROR_NUMBER(), ERROR_SEVERITY(), ERROR_MESSAGE();\nEND CATCH;\n"
+    return REAL_BATCH(payload, config, other).split("INSERT")[0] + f"INSERT #variants VALUES\n{rows};\n" + "BEGIN TRY\n    EXECUTE dbo.sp_CompareQueryVariants @runs = 3, @result_columns = NULL;\nEND TRY\nBEGIN CATCH\n    SELECT 'FIXTEST_ERROR', ERROR_NUMBER(), ERROR_SEVERITY(), ERROR_MESSAGE();\nEND CATCH;\n"
 
 
 def run_sqlcmd_without_timeout(command, env, timeout):
@@ -3808,10 +3824,10 @@ def without_flag(flag, with_value=False):
     return arguments
 
 
-def quoting_columns_batch(payload, config):
+def quoting_columns_batch(payload, config, other=None):
     """The defect: result_columns goes into the batch as quoted text."""
     columns = payload.get("result_columns")
-    batch = REAL_BATCH(payload, config)
+    batch = REAL_BATCH(payload, config, other)
     return batch.replace("CONVERT(nvarchar(max), 0x" + fix_test.hex_of(columns) + ")", "N'" + columns.encode("ascii", "replace").decode() + "'") if columns else batch
 
 
@@ -4153,7 +4169,7 @@ DEFECTS = [
     ("104-1a a login timeout line counts with an exit code under 0", "never_logged_in",
      lambda code, err: fix_test.LOGIN_TIMEOUT.search(err) is not None, "problems_statuses"),
     ("a call that may have run the variants releases the claim", "may_have_run", lambda reason: (fix_test.fail("error", [reason]), False), "problems_statuses"),
-    ("the check row is not sent to the client before the gate", "build_checks", lambda payload, config: REAL_CHECKS(payload, config).replace(FLUSH, ""),
+    ("the check row is not sent to the client before the gate", "build_checks", lambda payload, config, other=None: REAL_CHECKS(payload, config, other).replace(FLUSH, ""),
      "problems_ok_run_and_batch"),
     # #384 D1 to D6: the procedure is in master and is called from the copy, the copy has a DENY of EXECUTE in the database, the matching rule needs every
     # column of the procedure to agree, and each column is read by its own kind
@@ -4235,7 +4251,7 @@ DEFECTS = [
     ("a stored file is returned whatever it holds", "stored_differences", lambda stored, base: [], "problems_stored_result"),
     ("the default settings file is in another folder", "default_settings_path", lambda: fix_test.Path("no-such-folder") / "fix-test.json", "problems_settings_file"),
     ("--settings is ignored", "parse_arguments", lambda argv: (fix_test.default_settings_path(), argv[-1]), "problems_settings_file"),
-    ("the batch has no SET NOCOUNT ON", "build_run_batch", lambda payload, config: REAL_BATCH(payload, config).replace("SET NOCOUNT ON;\n", "", 1),
+    ("the batch has no SET NOCOUNT ON", "build_run_batch", lambda payload, config, other=None: REAL_BATCH(payload, config, other).replace("SET NOCOUNT ON;\n", "", 1),
      "problems_check_text"),
     ("the sysadmin check asks serveradmin", "CHECKS", checks_replacing("is_sysadmin", "N'sysadmin'", "N'serveradmin'"), "problems_check_text"),
     ("the marker checks count a property on any object", "CHECKS",
@@ -4258,10 +4274,10 @@ DEFECTS = [
      checks_replacing("objects_with_changing_rights_names", "FROM #fix_test_objects AS m",
                       "FROM sys.objects AS m WHERE HAS_PERMS_BY_NAME(QUOTENAME(m.name), N'OBJECT', N'EXECUTE') = 1 AND 1 = 0", ), "problems_check_text"),
     ("the objects are found after the check row", "build_checks",
-     lambda payload, config: REAL_CHECKS(payload, config).replace(fix_test.OBJECT_MATCHES, "") + fix_test.OBJECT_MATCHES, "problems_check_text"),
+     lambda payload, config, other=None: REAL_CHECKS(payload, config, other).replace(fix_test.OBJECT_MATCHES, "") + fix_test.OBJECT_MATCHES, "problems_check_text"),
     ("the gate joins the checks with OR", "build_gate", lambda: REAL_GATE().replace("\n    AND   ", "\n    OR    "), "problems_gate_text"),
     ("the tamper test compares #variants with itself", "build_run_batch",
-     lambda payload, config: REAL_BATCH(payload, config).replace("<> ISNULL(@variants_hash, 0x)", f"<> ISNULL({fix_test.VARIANTS_HASH}, 0x)"), "problems_gate_text"),
+     lambda payload, config, other=None: REAL_BATCH(payload, config, other).replace("<> ISNULL(@variants_hash, 0x)", f"<> ISNULL({fix_test.VARIANTS_HASH}, 0x)"), "problems_gate_text"),
     # #63: the limits of sqlcmd, the status of a call that ends after the check row, and the cases of N10 (c1, c2, c6, c7, c9, c10)
     ("P6 check_reasons sees no check row when harness rows follow it", "check_reasons",
      lambda out, config: None if len([line for line in out.splitlines() if line.strip()]) > 1 else REAL_CHECK_REASONS(out, config), "problems_time_limits"),
@@ -4830,7 +4846,8 @@ def problems_process_fake_cuts_only_the_check_row():
     run = harness_row(1, "original", "original") + harness_row(2, "a", "yes") + harness_row(3, "b", "error", error="a" * 300 + "b" * 100)
     fake = FakeSqlcmd(ok_scenario(run), real=True)
     try:
-        out = fake.run(fake.document())
+        with no_control():
+            out = fake.run(fake.document())
         message = out["variants"][2]["error_message"] if out["status"] == "ok" else out
         if message != "a" * 300:
             problems.append(f"the process fake gave an error_message of 400 characters as {message!r}, not its first 300")
@@ -4871,7 +4888,8 @@ class ProcessTests(unittest.TestCase):
     def test_the_real_shim_gets_the_arguments_and_the_batch(self):
         fake = FakeSqlcmd(ok_scenario(), real=True)
         try:
-            out = fake.run(fake.document())
+            with no_control():
+                out = fake.run(fake.document())
             self.assertEqual((out["status"], out["continue"], out["matching"]), ("ok", True, [2]), out)
             calls = fake.calls()
             self.assertEqual(len(calls), 1)
@@ -4985,7 +5003,7 @@ class RealSignatureTests(unittest.TestCase):
                     doc = dict(fake.document(action), approval_token=make())
                     out = fake.run(doc, approver_public_key=public)
                     self.assertEqual((out["status"], out["reasons"]), want, label)
-                    self.assertEqual(len(fake.calls()), 1 if want[0] == "ok" else 0, label)
+                    self.assertEqual(len(fake.calls()), 2 if want[0] == "ok" else 0, label)
                 finally:
                     fake.close()
             # The shown claims change after the approver signed: the first two parts differ from what was signed.
@@ -6114,6 +6132,20 @@ SYSADMIN_FIRST_REASONS = [
 
 @unittest.skipIf(SETTINGS is None, "no live settings: put them in ~/.step-runner/fix-test-live.json, or name the file in FIX_TEST_SETTINGS, name the approver key in FIX_TEST_APPROVER_KEY, and the admin program in FIX_TEST_ADMIN_SQLCMD (see README.md, Live cases)")
 class LiveTests(unittest.TestCase):
+    # The cases of the control on the twin (#395) run the whole step. Every other case was written for the compare on the copy, and the control would
+    # change its `matching` where its original is vacuous (a count, a filter on ids only) or is not read from the data, so it asserts what the copy gives
+    # and the compare on the twin only runs, to be counted.
+    CONTROL_CASES = (
+        "test_the_control_counts_a_rewrite_that_reads_the_data_and_refuses_one_that_computes_the_rows", "test_a_vacuous_control_counts_nothing",
+        "test_an_index_hint_on_an_index_that_only_the_copy_has_is_uncontrolled", "test_a_database_that_is_neither_the_copy_nor_the_marked_twin_still_stops_the_run",
+        "test_a_twin_without_its_marker_is_not_left_out", "test_a_changed_twin_is_refused_by_the_compare_of_its_catalog")
+
+    def setUp(self):
+        if self._testMethodName not in self.CONTROL_CASES:
+            patch = copy_side_only()
+            patch.start()
+            self.addCleanup(patch.stop)
+
     def test_a_correctly_signed_token_for_another_action_is_refused_before_any_call(self):
         variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
                     {"variant_id": 2, "variant_name": "rewrite", "variant_sql": "UPDATE dbo.Posts SET Score = 0; SELECT p.Id FROM dbo.Posts AS p;"}]
@@ -6324,7 +6356,7 @@ class LiveTests(unittest.TestCase):
         self.assertEqual((out["status"], out["continue"]), ("precondition", False), out)
         self.assertEqual(out["reasons"], ["the database has no extended property agent_workflows_copy",
                                           "the login has a right that can change data on 1 objects, for example [dbo].[sp_CompareQueryVariants]",
-                                          "the login can open 1 other databases besides the copy, master, tempdb and msdb",
+                                          "the login can open 2 other databases besides the copy, master, tempdb and msdb",
                                           "the copy has DB_CHAINING on (the value is 1)",
                                           "the database has an object named dbo.sp_CompareQueryVariants, which the call would find before the procedure of master",
                                           "the login has no database-level DENY EXECUTE in the database, so a local object named dbo.sp_CompareQueryVariants that it may execute would run in place of the procedure of master",
@@ -8442,7 +8474,7 @@ class LiveCatalogPlantedDefectTests(unittest.TestCase):
         for description, old, new, method in self.LIVE_SELECT_PLANTS:
             with self.subTest(defect=description):
                 self.assertEqual(fix_test.CATALOG_SELECT.count(old), 1, f"the plant '{description}' does not match CATALOG_SELECT")
-                with mock.patch.object(fix_test, "CATALOG_SELECT", fix_test.CATALOG_SELECT.replace(old, new)):
+                with mock.patch.object(fix_test, "CATALOG_SELECT", fix_test.CATALOG_SELECT.replace(old, new)), copy_side_only():
                     result = unittest.TestResult()
                     CatalogLiveTests(method).run(result)
                 self.assertFalse(result.wasSuccessful(), f"the planted defect '{description}' was not caught by {method}")
@@ -8511,7 +8543,7 @@ class LivePlantedDefectTests(unittest.TestCase):
         # #386: with the check of the objects that a variant reads off, the variant that reads the kept rows runs and is counted as matching, so the case
         # fails on that, and its table (or its session) is still taken away.
         for description, method in LIVE_UNNAMED_PLANTS:
-            with self.subTest(defect=description), mock.patch.object(fix_test, "unnamed_object_reads", lambda sql, original: []):
+            with self.subTest(defect=description), mock.patch.object(fix_test, "unnamed_object_reads", lambda sql, original: []), copy_side_only():
                 with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}") as raised:
                     getattr(LiveTests(method), method)()
                 self.assertIn("'matching': [2]", str(raised.exception), f"the wrong variant did not match under the planted defect '{description}'")
