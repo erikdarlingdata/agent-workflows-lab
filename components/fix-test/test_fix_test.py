@@ -4516,7 +4516,7 @@ DEFECTS = [
      planted_function("unnamed_object_reads", "called = {low for low, _ in metadata_calls(original)}", "called = set()"), "problems_unnamed_reads"),
     ("V386-50 the list of the functions that read by a name or an ID has no SCHEMA_NAME (round 3 finding 1)", "METADATA_FUNCTIONS",
      tuple(name for name in fix_test.METADATA_FUNCTIONS if name != "schema_name"), "problems_unnamed_reads"),
-    ("V395-1 the list of the functions that read by a name or an ID has no ORIGINAL_DB_NAME (#395 review, high 1)", "METADATA_FUNCTIONS",
+    ("V395-R1 the list of the functions that read by a name or an ID has no ORIGINAL_DB_NAME (#395 review, high 1)", "METADATA_FUNCTIONS",
      tuple(name for name in fix_test.METADATA_FUNCTIONS if name != "original_db_name"), "problems_unnamed_reads"),
     ("V386-51 a :: and the name after it are not read as a read of the name (round 3 finding 2)", "objects_read",
      planted_function("objects_read", "scoped = at + 2 < len(tokens) and", "scoped = False and at + 2 < len(tokens) and"), "problems_unnamed_reads"),
