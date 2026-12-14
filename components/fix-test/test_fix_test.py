@@ -7094,8 +7094,9 @@ class CatalogLiveTests(unittest.TestCase):
                       "FROM sys.dm_exec_requests AS r\nJOIN sys.dm_exec_sessions AS s\n  ON s.session_id = r.session_id\n"
                       "WHERE s.login_name = N'fix_test'\nAND   r.wait_type LIKE N'LCK[_]M[_]%';\nGO\n")
 
-    def poll(self, sql, pattern, what, seconds=60):
-        """Run a read as admin about once a second, until its answer matches the pattern (a condition, not a delay); fail with the last answer after the limit."""
+    def poll(self, sql, pattern, what, seconds=60, ended=None):
+        """Run a read as admin about once a second, until its answer matches the pattern (a condition, not a delay); fail with the last answer after the limit,
+        or at once with what the step returned when it ended (ended gives that) before the condition held."""
         deadline = time.monotonic() + seconds
         text = ""
         while True:
@@ -7103,6 +7104,8 @@ class CatalogLiveTests(unittest.TestCase):
             found = re.search(pattern, text)
             if code == 0 and found:
                 return found
+            if ended is not None:
+                self.assertEqual(ended(), [], f"the step ended before the {what}")
             self.assertLess(time.monotonic(), deadline, f"no {what} within {seconds} seconds, the last answer was: {text.strip()[:300]}")
             time.sleep(1)
 
@@ -7142,7 +7145,7 @@ class CatalogLiveTests(unittest.TestCase):
 
                 thread = threading.Thread(target=run_step)
                 thread.start()
-                waiting = self.poll(self.RACE_STEP_POLL, r"step\|([1-9]\d*)\|(\d+)\|(LCK_M_\w+)", "session of fix_test with a LCK_M_ wait")
+                waiting = self.poll(self.RACE_STEP_POLL, r"step\|([1-9]\d*)\|(\d+)\|(LCK_M_\w+)", "session of fix_test with a LCK_M_ wait", ended=lambda: list(done))
                 self.assertEqual(waiting.group(2), spid, f"the step waits on session {waiting.group(2)}, not on the holder {spid}")
                 self.assertEqual(done, [], "the step ended while it should wait on the lock")
                 self.admin("CREATE VIEW dbo.awl_race_v AS SELECT 1 AS a;\nGO\n")
