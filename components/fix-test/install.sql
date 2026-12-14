@@ -69,6 +69,11 @@ What it does:
        server roles and server permissions other than CONNECT SQL, the roles of the user and
        every grant other than EXECUTE on the procedure, by object, schema or column, in the copy and in master.
     9. Grants EXECUTE on dbo.sp_CompareQueryVariants in master to fix_test, in the last batch.
+   10. Makes master.dbo.fix_test_copy_catalog next to the procedure and gives SELECT on it to fix_test's user in master and to nobody else
+       (#391). Grants fix_test VIEW DEFINITION on the copy (metadata only), because without it fix_test does not see user types, XML schema
+       collections, sequences, procedures and functions, or the definition of any module, so it could not read what the snapshot holds. The
+       proof of step 6 then reads INSERT, UPDATE, DELETE, ALTER and CONTROL on that table as each agents' login, and stops with error 50012
+       when any is 1.
 
 It sets nothing on any other database, and it gives the login no server permission and no
 right to change data. A rerun makes those states true again, and it does not undo anything
@@ -444,6 +449,14 @@ DENY EXECUTE TO [fix_test] CASCADE;
 GO
 
 ALTER ROLE db_datareader ADD MEMBER [fix_test];
+
+/*
+fix_test reads the catalog of the copy to compare it with the snapshot (#391). db_datareader shows it the tables and the views but not the
+user types, the XML schema collections, the sequences, the procedures and the functions, nor the definition of a module. VIEW DEFINITION
+on the database is metadata only. A DENY VIEW DEFINITION by the agents on a schema of their own wins over it, and the step refuses that
+DENY (no_other_deny).
+*/
+GRANT VIEW DEFINITION TO [fix_test];
 GO
 
 /*
@@ -465,6 +478,41 @@ END;
 DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;
 GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];
 DENY ALTER ON dbo.sp_CompareQueryVariants TO [fix_test];
+';
+GO
+
+/*
+The snapshot table (#391), next to the procedure in master. It is keyed by the name of the copy and its create_date. A row is one item of the
+catalog of the copy: its kind, schema, name and type, the object_id and create_date when it has them, and a value (the column list as text,
+the hash of the module, the row count, the name and the value hash of an extended property, and so on). Only the user of fix_test in master
+gets SELECT. The agents' logins reach master as guest and get no right on it, which the proof after the DENY of the agents' logins reads.
+This script writes it, as the login that runs it.
+*/
+EXECUTE [master].sys.sp_executesql
+    N'
+IF OBJECT_ID(N''dbo.fix_test_copy_catalog'', N''U'') IS NULL
+BEGIN
+    CREATE TABLE
+        dbo.fix_test_copy_catalog
+    (
+        copy_name sysname NOT NULL,
+        copy_create_date datetime NOT NULL,
+        kind varchar(30) NOT NULL,
+        schema_name sysname NOT NULL,
+        object_name sysname NOT NULL,
+        object_type nvarchar(60) NOT NULL,
+        object_id integer NULL,
+        create_date datetime NULL,
+        value nvarchar(max) NULL
+    );
+
+    CREATE CLUSTERED INDEX
+        c
+    ON dbo.fix_test_copy_catalog
+        (copy_name, copy_create_date, kind, schema_name, object_name);
+END;
+
+GRANT SELECT ON dbo.fix_test_copy_catalog TO [fix_test];
 ';
 GO
 
@@ -663,6 +711,57 @@ ORDER BY
 GO
 
 /*
+The proof for the snapshot table (#391): each of those logins asks for its own rights on master.dbo.fix_test_copy_catalog, as itself. Any 1, or
+no answer, stops the install with error 50012 before the snapshot and the GRANT of the last batch: a login that is a sysadmin or an owner of
+master, or one that holds a right on the table in a way that the table's own grants do not show. Whoever can write the table can write the
+baseline that the step compares the copy with.
+*/
+DECLARE
+    @i integer = 1,
+    @max integer = (SELECT MAX(a.id) FROM #fix_test_agents AS a),
+    @login sysname,
+    @insert integer,
+    @update integer,
+    @delete integer,
+    @alter integer,
+    @control integer,
+    @message nvarchar(2048);
+
+WHILE @i <= @max
+BEGIN
+    SELECT
+        @login = a.login_name
+    FROM #fix_test_agents AS a
+    WHERE a.id = @i;
+
+    EXECUTE AS LOGIN = @login;
+
+    SELECT
+        @insert = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.fix_test_copy_catalog', N'OBJECT', N'INSERT'), 1),
+        @update = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.fix_test_copy_catalog', N'OBJECT', N'UPDATE'), 1),
+        @delete = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.fix_test_copy_catalog', N'OBJECT', N'DELETE'), 1),
+        @alter = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.fix_test_copy_catalog', N'OBJECT', N'ALTER'), 1),
+        @control = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.fix_test_copy_catalog', N'OBJECT', N'CONTROL'), 1);
+
+    REVERT;
+
+    IF @insert + @update + @delete + @alter + @control > 0
+    BEGIN
+        SELECT
+            @message = N'The login ' + @login + N', which maps to $(agents_principal), holds a right on master.dbo.fix_test_copy_catalog (INSERT '
+                     + CONVERT(nvarchar(1), @insert) + N', UPDATE ' + CONVERT(nvarchar(1), @update) + N', DELETE ' + CONVERT(nvarchar(1), @delete)
+                     + N', ALTER ' + CONVERT(nvarchar(1), @alter) + N', CONTROL ' + CONVERT(nvarchar(1), @control)
+                     + N'). It could write the baseline that the step compares the copy with. Take the right from that login (a sysadmin passes every DENY) and run this again.';
+
+        THROW 50012, @message, 1;
+    END;
+
+    SELECT
+        @i += 1;
+END;
+GO
+
+/*
 A DENY VIEW DEFINITION hides an object from sys.objects and sys.columns for fix_test, while a grant of UPDATE or EXECUTE on it
 still works, and the step finds the objects that it counts in sys.objects. So an object that holds a right that changes
 something and that fix_test cannot see would not be counted. The objects are listed here as the login that runs this
@@ -785,9 +884,9 @@ GO
 What the run found, because a login or a user named fix_test that was there before is reused as it is.
 The login should not be disabled and should have CHECK_POLICY on, no server role and no server permission (the third and
 fourth result sets are empty). The user should be in db_datareader only.
-Its other grants should be, in the copy, the CONNECT of the database and the database-level DENY EXECUTE, and in master (the last result set) the
+Its other grants should be, in the copy, the CONNECT of the database, VIEW DEFINITION on the database and the database-level DENY EXECUTE, and in master (the last result set) the
 CONNECT, VIEW DEFINITION on the procedure, the DENY ALTER and the DENY EXECUTE above (the GRANT of the last batch comes after this listing and
-replaces that DENY), and nothing else.
+replaces that DENY), SELECT on master.dbo.fix_test_copy_catalog (not listed), and nothing else.
 A grant on a schema (class SCHEMA) shows the schema, and a grant on a column shows the object and the column.
 Remove anything else by hand, because the step refuses a login that has it.
 */
@@ -879,6 +978,13 @@ AND   NOT
     dp.class = 1
     AND dp.major_id = OBJECT_ID(N'master.dbo.sp_CompareQueryVariants', N'P')
     AND dp.permission_name = N'EXECUTE'
+    AND dp.state IN ('G', 'W')
+)
+AND   NOT
+(
+    dp.class = 1
+    AND dp.major_id = OBJECT_ID(N'master.dbo.fix_test_copy_catalog', N'U')
+    AND dp.permission_name = N'SELECT'
     AND dp.state IN ('G', 'W')
 );
 

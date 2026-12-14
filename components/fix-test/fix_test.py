@@ -150,7 +150,8 @@ LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 HARNESS_SHA256 = re.compile(r"[0-9A-Fa-f]{64}")
 # What fn_my_permissions gives the login on a fresh lab copy, after install.sql. Anything else is refused.
 ALLOWED_SERVER_PERMISSIONS = ("CONNECT SQL", "VIEW ANY DATABASE")
-ALLOWED_DATABASE_PERMISSIONS = ("CONNECT", "SELECT", "VIEW ANY COLUMN ENCRYPTION KEY DEFINITION", "VIEW ANY COLUMN MASTER KEY DEFINITION")
+# VIEW DEFINITION on the copy is metadata only: install.sql grants it so that the compare with the snapshot of the catalog sees every kind of object (#391).
+ALLOWED_DATABASE_PERMISSIONS = ("CONNECT", "SELECT", "VIEW DEFINITION", "VIEW ANY COLUMN ENCRYPTION KEY DEFINITION", "VIEW ANY COLUMN MASTER KEY DEFINITION")
 # The rights that let a login change something, or give the login a way to.
 CHANGING_RIGHTS = ("INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL", "TAKE OWNERSHIP")
 INSTANCE_SETTINGS = ("xp_cmdshell", "Ole Automation Procedures", "clr enabled", "Ad Hoc Distributed Queries")
@@ -423,8 +424,8 @@ CHECKS = (
         AND   cp.major_id = OBJECT_ID(N'{HARNESS}')
     )""", "0"),
     # A local object of the name of the call (a procedure, a renamed procedure or a synonym that the agents' principal made, db_ddladmin allows
-    # each) is found in the copy before the procedure of master. OBJECT_ID sees a synonym only: fix_test has no VIEW DEFINITION in the copy, so
-    # a procedure is seen only through the 229 that the call gets (read as the same reason, before anything ran). The guarantee is the
+    # each) is found in the copy before the procedure of master. OBJECT_ID sees each of them, since fix_test holds VIEW DEFINITION on the copy, and
+    # the 229 that the call gets is read as the same reason (when the object was not seen before anything ran). The guarantee is the
     # database-level DENY EXECUTE of the next check, which no grant overrides.
     ("local_object_absent", f"CASE WHEN OBJECT_ID(N'{HARNESS_CALL}') IS NULL THEN 1 ELSE 0 END", "1"),
     # fix_test's own row in sys.database_permissions: a login sees its own rows, and the effective right alone (0 with or without the
