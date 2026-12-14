@@ -1162,6 +1162,7 @@ OBJECT_LIST_ENDS = frozenset((
     "WHERE", "GROUP", "HAVING", "ORDER", "UNION", "EXCEPT", "INTERSECT", "OPTION", "FOR", "WINDOW", "SELECT", "INSERT", "UPDATE",
     "DELETE", "MERGE", "DECLARE", "SET", "EXEC", "EXECUTE", "IF", "WHILE", "BEGIN", "RETURN", "PRINT", "WITH"))
 OBJECT_NOT_A_TABLE = frozenset(("SELECT", "VALUES", "WITH"))
+OBJECT_TARGET_WORDS = frozenset(("INTO", "TABLE", "INSERT", "UPDATE", "MERGE", "VIEW", "PROCEDURE", "FUNCTION", "TRIGGER", "STATISTICS"))
 OBJECT_MAX_REASONS = 10
 
 
@@ -1201,7 +1202,7 @@ def objects_read(sql):
     found = {}
     for text in named_batches(sql):
         # frames: [in a list of tables, expects a table, the word before the bracket that opened the frame], one for each (
-        frames, ctes, previous, pos = [[False, False, ""]], set(), "", 0
+        frames, ctes, previous, statement, pos = [[False, False, ""]], set(), "", "", 0
         while (m := OBJECT_TOKEN.match(text, pos)) is not None:
             pos = m.end()
             frame = frames[-1]
@@ -1220,6 +1221,7 @@ def objects_read(sql):
                     frame[0] = frame[1] = False
                     if len(frames) == 1:
                         ctes.clear()
+                        statement = ""
                 else:
                     frame[1] = False
                 previous = other
@@ -1241,11 +1243,15 @@ def objects_read(sql):
                 frame[0] = False
                 previous = word
                 continue
-            previous = word or token
+            before, previous = previous, word or token
+            statement = statement or previous
+            # The name of a table that a statement writes or makes is no read, and a ( after it holds its columns (INSERT INTO dbo.t (a),
+            # CREATE TABLE dbo.t (a int), CREATE INDEX ix ON dbo.t (a)): the write rules read it.
+            target = before in OBJECT_TARGET_WORDS or (before == "ON" and statement in ("CREATE", "ALTER", "DROP"))
             one_part = len(pieces) == 1 and not token.startswith("::")
             if one_part and OBJECT_CTE.match(text, pos):
                 ctes.add(first[0])
-            if not (expected or (len(pieces) > 1 and call)):
+            if not (expected or (len(pieces) > 1 and call and not target)):
                 continue
             if (word in OBJECT_NOT_A_TABLE or token[0].isdigit() or not final[0] or (not first[2] and first[0].startswith("@"))
                     or (final[0].startswith("#") and not final[0].startswith("##"))):
