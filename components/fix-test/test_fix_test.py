@@ -4908,6 +4908,8 @@ class LiveTests(unittest.TestCase):
                 "IF SCHEMA_ID(N'awl_hid') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_hid;\nEND;\n"
                 "IF DATABASE_PRINCIPAL_ID(N'awl_role') IS NOT NULL\nBEGIN\n    ALTER ROLE awl_role DROP MEMBER [fix_test];\n    DROP ROLE awl_role;\nEND;\nGO\n")
         try:
+            code, text = live_admin(use + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, "the DENY of CREATE SYNONYM could not be lifted, so that the agents' login can make a synonym before it: " + text[:300])
             for label, make, deny, reasons in shapes:
                 try:
                     code, text = live_admin(use + (make if make.startswith("CREATE SCHEMA") else as_agents + make) + "REVERT;\nGO\n")
@@ -4925,6 +4927,8 @@ class LiveTests(unittest.TestCase):
         finally:
             code, text = live_admin(drop)
             self.assertEqual(code, 0, "the final teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
     def test_a_variant_that_changes_the_variants_table_is_an_error(self):
         top = "SELECT TOP (5) p.Id FROM dbo.Posts AS p ORDER BY p.Id;"
@@ -5611,6 +5615,8 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(code, 0, text[:300])
             code, text = self.run_install_sql(install_sql)
             self.assertEqual(code, 0, "the install failed: " + text[:600])
+            code, text = live_admin(use + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, "the DENY of CREATE SYNONYM could not be lifted, so that the agents' login can make a synonym before it: " + text[:300])
             for label, make, grant in shapes:
                 try:
                     code, text = live_admin(use + as_agents + make + "REVERT;\nGO\n")
@@ -5650,6 +5656,8 @@ class LiveTests(unittest.TestCase):
         drop = (use + f"IF OBJECT_ID(N'{name}', N'SN') IS NOT NULL\nBEGIN\n    DROP SYNONYM {name};\nEND;\n"
                 f"IF OBJECT_ID(N'{name}', N'P') IS NOT NULL\nBEGIN\n    DROP PROCEDURE {name};\nEND;\nGO\n")
         try:
+            code, text = live_admin(use + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, "the DENY of CREATE SYNONYM could not be lifted, so that the agents' login can make a synonym before it: " + text[:300])
             for label, make in shapes:
                 try:
                     code, text = live_admin(use + "EXECUTE AS LOGIN = N'awl_agents';\nGO\n" + make + "REVERT;\nGO\n")
@@ -5727,7 +5735,8 @@ class LiveTests(unittest.TestCase):
         runs would read the #cqv_ tables of the session and let a wrong variant match. After the install, the agents' login gets Msg 262 for
         CREATE SYNONYM for a temp table of the harness, in dbo and in a schema of its own, whether or not it tries to REVOKE the DENY (a REVOKE of a
         permission to oneself is refused), and no synonym is left in the copy. No race: the DENY is read from its effect, in each place. The install
-        under test makes the DENY, so a planted install with no DENY stops in its own proof (error 50011) before the first check of this case."""
+        under test makes the DENY, after the DENY of an earlier install is lifted, so a planted install with no DENY stops in its own proof (error 50011)
+        before the first check of this case."""
         database = SETTINGS["database"]
         use = f"USE [{database}];\nGO\n"
         as_agents = "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
@@ -5748,6 +5757,8 @@ class LiveTests(unittest.TestCase):
         try:
             code, text = live_admin(drop)
             self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + "REVOKE CREATE SYNONYM FROM [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, "the DENY of an earlier install could not be lifted: " + text[:300])
             code, text = self.run_install_sql(install_sql)
             self.assertEqual(code, 0, "the install failed: " + text[:600])
             code, text = live_admin(use + "CREATE SCHEMA awl_own AUTHORIZATION awl_agents;\nGO\n")
