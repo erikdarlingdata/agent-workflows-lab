@@ -74,6 +74,8 @@ HARNESS = "master.dbo.sp_CompareQueryVariants"  # the three-part name every chec
 # The call is two-part: a procedure named sp_ in master runs in the context of the database it is called from, so the variants run in the
 # copy. The procedure has no database parameter, so a three-part call would run them in master.
 HARNESS_CALL = "dbo.sp_CompareQueryVariants"
+HASH_ADVICE = ("Run install.sql again, check HARNESS_REFUSALS, COLUMNS and the harness temp table names of query-variants against the new text, "
+               "and then set harness_sha256")
 SEPARATOR = "\x1f"  # a control character, which sqlcmd -k2 replaces with a space in every cell
 RUN_KEY = re.compile(r"[A-Za-z0-9._-]{1,80}")
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -411,8 +413,9 @@ CHECKS = (
         AND   cp.major_id = OBJECT_ID(N'{HARNESS}')
     )""", "0"),
     # A local object of the name of the call (a procedure, a renamed procedure or a synonym that the agents' principal made, db_ddladmin allows
-    # each) is found in the copy before the procedure of master. The check is the early stop. The guarantee is the database-level DENY EXECUTE
-    # of the next check, which no grant overrides.
+    # each) is found in the copy before the procedure of master. OBJECT_ID sees a synonym only: fix_test has no VIEW DEFINITION in the copy, so
+    # a procedure is seen only through the 229 that the call gets (read as the same reason, before anything ran). The guarantee is the
+    # database-level DENY EXECUTE of the next check, which no grant overrides.
     ("local_object_absent", f"CASE WHEN OBJECT_ID(N'{HARNESS_CALL}') IS NULL THEN 1 ELSE 0 END", "1"),
     # fix_test's own row in sys.database_permissions: a login sees its own rows, and the effective right alone (0 with or without the
     # DENY) does not show the DENY.
@@ -626,6 +629,8 @@ def check_input(document):
         elif len(sql) > MAX_VARIANT_CHARS:
             reasons.append(f"{where} variant_sql is {len(sql)} characters, and the most that a variant takes is {MAX_VARIANT_CHARS}")
             continue
+        if isinstance(sql, str) and names_harness_temp_table(sql):
+            reasons.append(f"{where} variant_sql names a temp table of the harness ({HARNESS_TEMP_PREFIX}), which a variant must not read or write")
         for field, text in (("variant_name", name), ("variant_sql", sql), ("result_columns", columns)):
             try:
                 if isinstance(text, str):
@@ -1237,7 +1242,7 @@ RIGHTS_CHECKS = (
                f"the login cannot view the definition of {HARNESS}, so the step cannot check it", when=harness_there),
     flag_check("harness_unchanged", lambda cells, settings:
                f"{HARNESS} is not the harness that was installed: its SHA-256 is {cells['harness_sha256']}, "
-               f"and settings.harness_sha256 is {settings['harness_sha256'].upper()}", when=harness_there),
+               f"and settings.harness_sha256 is {settings['harness_sha256'].upper()}. {HASH_ADVICE}", when=harness_there),
     flag_check("harness_executes_as", lambda cells, settings:
                f"{HARNESS} runs with EXECUTE AS, so its variants would not run as this login", when=harness_there),
     flag_check("harness_signatures", lambda cells, settings:
@@ -1344,6 +1349,19 @@ def row_reasons(variants):
         elif v["control_caught"] != "yes":
             reasons.append(f"{label} has results_match yes but control_caught {v['control_caught']}, so it is not counted as matching")
     return reasons
+
+
+HARNESS_TEMP_PREFIX = "#cqv_"  # the prefix of every temp table of the procedure; a variant runs in its session and could read the original's rows
+
+
+def names_harness_temp_table(sql):
+    """True when the text holds the prefix of the procedure's temp tables, in any case. A variant that reads them can copy the original's rows."""
+    return HARNESS_TEMP_PREFIX in sql.lower()
+
+
+def is_execute_denied(number, text):
+    """The call itself failed with 229 on the procedure's name: the database-level DENY stopped a local object of that name before anything ran."""
+    return number == "229" and text.startswith("The EXECUTE permission was denied on the object 'sp_CompareQueryVariants'")
 
 
 def is_harness_refusal(number, severity, text):
@@ -1480,6 +1498,9 @@ def run_after_claim(run_key, request_id, action, settings):
         text = " ".join(text.split())[:300]
         if is_harness_refusal(number, severity, text):
             return fail("precondition", [f"{HARNESS} refused its input: {text}"]), False
+        if is_execute_denied(number, text):
+            # The call failed on the permission check of the name, before anything ran, so the claim goes, as for a refusal.
+            return fail("precondition", [f"the database has an object named {HARNESS_CALL}, which the call would find before the procedure of master"]), False
         return kept_error(f"the original variant failed (error {number}, severity {severity}): {text}"), True
     return finish("ok", variants), True
 

@@ -759,7 +759,8 @@ What the run found, because a login or a user named fix_test that was there befo
 The login should not be disabled and should have CHECK_POLICY on, no server role and no server permission (the third and
 fourth result sets are empty). The user should be in db_datareader only.
 Its other grants should be, in the copy, the CONNECT of the database and the database-level DENY EXECUTE, and in master (the last result set) the
-CONNECT, VIEW DEFINITION on the procedure and the DENY ALTER above, and nothing else.
+CONNECT, VIEW DEFINITION on the procedure, the DENY ALTER and the DENY EXECUTE above (the GRANT of the last batch comes after this listing and
+replaces that DENY), and nothing else.
 A grant on a schema (class SCHEMA) shows the schema, and a grant on a column shows the object and the column.
 Remove anything else by hand, because the step refuses a login that has it.
 */
