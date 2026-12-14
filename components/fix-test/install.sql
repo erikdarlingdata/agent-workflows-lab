@@ -2295,7 +2295,8 @@ A module WITH SCHEMABINDING on the table (a view, and every indexed view is one,
 is_schema_bound_reference = 1 and sys.sql_modules.is_schema_bound, a schema-bound module on a schema-bound module included) makes DROP TABLE fail (Msg 3729), and
 the agents build indexed views in the copy, which the twin holds after a restore. So before the table is made again its schema-bound modules are read into the
 session's temp table #ctl_mod with their definitions and their QUOTED_IDENTIFIER and ANSI_NULLS settings, and dropped inside the same transaction as the table,
-dependents first. After the commit each is made again from its definition, in dependency order (the module that the others read first), under its own settings.
+dependents first. After the commit each is made again from its definition, in dependency order (the module that the others read first), in a nested batch that sets its
+QUOTED_IDENTIFIER and ANSI_NULLS first (QUOTED_IDENTIFIER is read when a batch is parsed, so it is set in that batch and not in an IF), which leaves the settings of the session as they were.
 What is made again is the module with its text and its name. Not made again: its indexes (the twin lags the copy on indexes by design, so a variant with
 NOEXPAND on such a view gets Msg 8171 in the twin, which the step reads as uncontrolled), its permissions, its extended properties and its triggers.
 A module that cannot be made again is named in a printed line with the error number and text, and the rebuild of the table stands. That happens when its
@@ -2315,8 +2316,7 @@ DECLARE
     @mod_text nvarchar(max),
     @mod_qi bit,
     @mod_an bit,
-    @session_qi bit = CONVERT(bit, SESSIONPROPERTY(N'QUOTED_IDENTIFIER')),
-    @session_an bit = CONVERT(bit, SESSIONPROPERTY(N'ANSI_NULLS')),
+    @mod_sql nvarchar(max),
     @sql nvarchar(max),
     @oid integer = 0,
     @schema sysname,
@@ -2706,8 +2706,8 @@ BEGIN
         END CATCH;
 
         /*
-        The table is made again: its schema-bound modules are made again from their definitions, the base first, each in its own try and under the
-        QUOTED_IDENTIFIER and ANSI_NULLS settings that it was made with. The settings of the session are put back after the last one.
+        The table is made again: its schema-bound modules are made again from their definitions, the base first, each in its own try and in a nested batch
+        under the QUOTED_IDENTIFIER and ANSI_NULLS settings that it was made with.
         */
         IF @rebuilt = 1
         BEGIN
@@ -2738,27 +2738,20 @@ BEGIN
                 WHERE x.schema_name = @mod_schema
                 AND   x.module_name = @mod_name;
 
-                IF @mod_qi = 1
-                BEGIN
-                    SET QUOTED_IDENTIFIER ON;
-                END;
-                ELSE
-                BEGIN
-                    SET QUOTED_IDENTIFIER OFF;
-                END;
-
-                IF @mod_an = 1
-                BEGIN
-                    SET ANSI_NULLS ON;
-                END;
-                ELSE
-                BEGIN
-                    SET ANSI_NULLS OFF;
-                END;
+                /*
+                SET QUOTED_IDENTIFIER is read when a batch is parsed, not when it runs, so an IF around it chooses nothing. The module is made in a nested batch
+                that sets both options first, and an option set in a nested batch is the session's again when that batch ends.
+                */
+                SELECT
+                    @mod_sql =
+                        N'SET QUOTED_IDENTIFIER ' + CASE WHEN @mod_qi = 1 THEN N'ON' ELSE N'OFF' END + N'; SET ANSI_NULLS ' + CASE WHEN @mod_an = 1 THEN N'ON' ELSE N'OFF' END
+                        + N'; EXECUTE sys.sp_executesql @t;';
 
                 BEGIN TRY
                     EXECUTE [$(control_db)].sys.sp_executesql
-                        @mod_text;
+                        @mod_sql,
+                        N'@t nvarchar(max)',
+                        @t = @mod_text;
                 END TRY
                 BEGIN CATCH
                     PRINT N'fix-test twin: ' + @mod_schema + N'.' + @mod_name + N' (WITH SCHEMABINDING on ' + @schema + N'.' + @table + N') could not be made again: Msg ' + CONVERT(nvarchar(20), ERROR_NUMBER()) + N', ' + LEFT(ERROR_MESSAGE(), 400);
