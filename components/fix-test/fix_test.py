@@ -2592,6 +2592,7 @@ def parse_variants(stdout, names):
 WITNESS_NAME = "witness: the original run in the copy"
 INDEX_HINT_ERROR = re.compile(r"(?i)\bindex '([^']*)' on table '([^']*)' \(specified in the FROM clause\) does not exist")  # Msg 308
 NOEXPAND_ERROR = re.compile(r"(?i)\bhint 'noexpand' on object '([^']*)' is invalid")  # Msg 8171
+UNCONTROLLED_NUMBERS = ("308", "8171")
 VACUOUS_ENDING = ("so the step cannot show that the variants read the data, and no variant is counted as matching. This is not a failure of a variant: "
                   "the approver's reading of the text is the only check left")
 VACUOUS_REASON = ("the change of the control data did not reach the original's results (the witness, which is the original run in the copy, matches the "
@@ -2601,7 +2602,7 @@ TWIN_NO_ROWS_REASON = "the original returns no rows on the twin, so the change o
 
 def uncontrolled_index(message):
     """What the error of a variant on the twin names when it is Msg 308 (an index hint on an index that does not exist) or Msg 8171 (NOEXPAND on a view
-    with no index), as text, else None. The compare gives the text of the error and not its number, so the text is what is read."""
+    with no index in the twin), as text, else None. The compare gives the text of the error and not its number, so the text is what is read."""
     text = " ".join((message or "").split())
     found = INDEX_HINT_ERROR.search(text)
     if found:
@@ -2650,9 +2651,9 @@ def control_verdict(matched, twin, witness_id):
             continue
         named = uncontrolled_index(v["error_message"]) if v["results_match"] == "error" else None
         if named:
-            reasons.append(f"variant {vid} is not counted as matching: on the twin it failed on {named}, which the twin does not have (the indexes of the copy are not "
-                           "copied to it), so it is uncontrolled and not wrong. Submit it without the hint (a hint does not change the rows), or run install.sql "
-                           "again with retake_snapshot=1, which makes the twin again with the indexes that the copy holds then")
+            reasons.append(f"variant {vid} is not counted as matching: on the twin it failed on {named}, which the twin does not have (the twin holds the indexes of the "
+                           "copy as of the last install or retake), so it is uncontrolled and not wrong. Submit it without the hint (a hint does not change the rows), or run "
+                           "install.sql again with retake_snapshot=1, which makes the twin again with the indexes that the copy holds then")
         else:
             why = f"results_match {v['results_match']}" + (f": {' '.join(v['error_message'].split())[:120]}" if v["results_match"] == "error" and v["error_message"] else "")
             reasons.append(f"variant {vid} matched the original on the copy and does not match it on the twin ({why}), so it may compute the original's rows "
@@ -2685,6 +2686,11 @@ def control_run(payload, settings, password, out):
             return control_failed("a variant changed the rows of #variants while it ran")
         if number == "catalog":
             return control_failed("the catalog of the twin changed while the variants ran: " + (text if severity == "error" else catalog_difference_text(severity, text)))
+        named = uncontrolled_index(text) if str(number) in UNCONTROLLED_NUMBERS else None
+        if named:
+            return control_failed(f"the original failed on the twin (error {number}, severity {severity}) on {named}, which the twin does not have (the twin holds the indexes "
+                                  "of the copy as of the last install or retake). Run install.sql again with retake_snapshot=1, which makes the twin again with the indexes that the copy "
+                                  "holds then, and submit again")
         return control_failed(f"the original failed on the twin (error {number}, severity {severity}): {text}")
     matching, reasons = control_verdict(out["matching"], twin, witness_id)
     return dict(out, matching=matching, reasons=out["reasons"] + reasons, **{"continue": bool(matching)})
