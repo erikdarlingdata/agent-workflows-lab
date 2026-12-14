@@ -3113,6 +3113,46 @@ def cases():
     long_read = "SELECT o.c1 FROM dbo.cheat_scores AS o WHERE o.c1 = 1"
     ev("386-a-text-over-the-limit-is-not-read-for-an-unnamed-object", refused(
         long_read, f"the text has {len(long_read)} characters, the limit is 40"), limits=with_limits(max_variant_chars=40))
+    # The scope of a common table expression: the list of the WITH that opens a statement, up to the end of that statement.
+    ev("386-a-name-of-a-common-table-expression-after-a-semicolon-is-read-as-a-table", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) SELECT a FROM cheat; SELECT o.c1 FROM cheat AS o", "cheat"))
+    ev("386-a-name-of-a-common-table-expression-in-a-second-statement-with-no-semicolon-is-read-as-a-table", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat SELECT o.c1, o.c2 FROM cheat AS o", "cheat"))
+    ev("386-a-name-in-a-window-list-is-no-common-table-expression", unnamed(
+        "SELECT p.Id FROM dbo.Posts AS p WINDOW cheat AS (ORDER BY p.Id) UNION ALL SELECT o.c1 FROM cheat AS o", "cheat"))
+    ev("386-a-common-table-expression-read-twice-in-its-own-statement-is-allowed", named(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) SELECT a.Id FROM r AS a JOIN r AS b ON b.Id = a.Id"))
+    ev("386-a-common-table-expression-read-in-a-subquery-of-its-own-statement-is-allowed", named(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) SELECT a.Id FROM r AS a WHERE a.Id IN (SELECT b.Id FROM r AS b)"))
+    writes_original = (ORIGINAL + ";\nMERGE INTO #m AS m USING #n AS n ON m.Id = n.Id WHEN MATCHED THEN DELETE WHEN MATCHED AND m.Id > 1 "
+                       "THEN UPDATE SET m.Id = 1 WHEN NOT MATCHED THEN INSERT (Id) VALUES (1);\nUPDATE #m SET Id = 2;\nINSERT INTO #m (Id) SELECT 1")
+    ev("386-a-set-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
+        "DECLARE @x nvarchar(max); WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat "
+        "SET @x = (SELECT o.c1, o.c2 FROM cheat AS o FOR JSON PATH) SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;",
+        "cheat"))
+    ev("386-a-second-select-after-the-select-of-an-insert-ends-the-scope-of-a-common-table-expression", refused(
+        "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) SELECT a FROM cheat SELECT o.c1, o.c2 FROM cheat AS o",
+        r_write("INSERT"), r_object("cheat")))
+    ev("386-a-select-after-a-merge-action-ends-the-scope-of-a-common-table-expression", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) MERGE INTO #t AS t USING cheat AS c ON t.a = c.a WHEN MATCHED THEN DELETE "
+        "SELECT o.c1 FROM cheat AS o", "cheat", original=writes_original))
+    ev("386-an-update-set-from-a-common-table-expression-is-allowed", refused(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) UPDATE #t SET Id = r.Id FROM #t AS t JOIN r ON r.Id = t.Id",
+        r_write("UPDATE")))
+    ev("386-an-insert-select-union-select-reads-a-common-table-expression-twice-and-is-allowed", refused(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) INSERT INTO #t (Id) SELECT r.Id FROM r UNION SELECT r.Id FROM r",
+        r_write("INSERT")))
+    ev("386-a-merge-with-two-when-clauses-reads-a-common-table-expression-and-is-allowed", named(
+        f"WITH r AS (SELECT p.Id FROM dbo.Posts AS p {posts}) MERGE INTO #t AS t USING r ON t.Id = r.Id "
+        "WHEN MATCHED AND t.Id IN (SELECT a.Id FROM r AS a) THEN UPDATE SET t.Id = 1 "
+        "WHEN NOT MATCHED BY SOURCE AND t.Id IN (SELECT b.Id FROM r AS b) THEN DELETE", original=writes_original))
+    ev("386-a-declare-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat DECLARE @x nvarchar(max) = (SELECT o.c1, o.c2 FROM cheat AS o "
+        "FOR JSON PATH) SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;", "cheat"))
+    ev("386-an-if-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat IF (SELECT COUNT_BIG(*) FROM cheat) > 0 SELECT 1 AS one", "cheat"))
+    ev("386-a-while-after-a-second-statement-ends-the-scope-of-a-common-table-expression", unnamed(
+        "WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat WHILE (SELECT COUNT_BIG(*) FROM cheat) > 0 BREAK", "cheat"))
     # A view and a synonym read like a table, so the text cannot tell them apart and each is refused the same way.
     ev("386-a-view-in-a-from-is-refused", unnamed("SELECT o.c1 FROM dbo.cheat_view AS o WHERE o.c1 = 1", "dbo.cheat_view"))
     ev("386-a-synonym-in-a-join-is-refused", unnamed(
@@ -5583,7 +5623,8 @@ _SUBQUERY_NEW = "                    frame[0] = frame[0] or word in OBJECT_LIST_
 _FINAL_LINE = '                    or (final[0].startswith("#") and not final[0].startswith("##"))):'
 _KEY_LINE = 'found.setdefault(key if len(key) > 1 else ("dbo",) + key, ".".join(piece[1] for piece in pieces))'
 _ROWSETS = 'BUILT_IN_ROWSETS = frozenset(("string_split", "openjson", "generate_series"))'
-_CTE_LINE = "            if one_part and OBJECT_CTE.match(text, pos):\n                ctes.add(first[0])"
+_CTE_LINE = ("            if cte_open and cte_name and len(frames) == 1 and one_part and OBJECT_CTE.match(text, pos):\n"
+             "                ctes.add(first[0])\n                cte_name = False")
 PLANTS.extend([
     ("386: the read of unnamed objects is not run", "    if not too_long:\n        unnamed = unnamed_objects(sql, original_sql)",
      "    if False:\n        unnamed = unnamed_objects(sql, original_sql)", _obj("dbo-cheat-scores-in-a-from")),
@@ -5622,7 +5663,7 @@ PLANTS.extend([
      "if expected and one_part and ((call and not first[2] and first[0] in BUILT_IN_ROWSETS)):",
      "386-a-common-table-expression-name-is-allowed"),
     ("386: a common table expression with a column list is not defined", _CTE_LINE,
-     "            if one_part and OBJECT_CTE.match(text, pos):\n                pass",
+     "            if cte_open and cte_name and len(frames) == 1 and one_part and OBJECT_CTE.match(text, pos):\n                pass",
      "386-a-common-table-expression-with-a-column-list-is-allowed"),
     ("386: STRING_SPLIT is an object", _ROWSETS, 'BUILT_IN_ROWSETS = frozenset(("openjson", "generate_series"))',
      "386-string-split-is-allowed"),
@@ -5644,6 +5685,38 @@ PLANTS.extend([
      "386-twelve-objects-give-ten-reasons-and-the-count-of-the-rest"),
     ("386: WITH with a bracket ends a list of tables", ' and not (word == "WITH" and call)', "",
      "386-a-comma-after-a-table-hint-list-is-a-table"),
+    ("386: a name is a common table expression outside the list of a WITH",
+     "            if cte_open and cte_name and len(frames) == 1 and one_part and OBJECT_CTE.match(text, pos):",
+     "            if one_part and OBJECT_CTE.match(text, pos):", "386-a-name-in-a-window-list-is-no-common-table-expression"),
+    ("386: a second statement with no semicolon keeps the common table expression names",
+     "from here on.\n                            ctes.clear()", "from here on.\n                            pass",
+     "386-a-name-of-a-common-table-expression-in-a-second-statement-with-no-semicolon-is-read-as-a-table"),
+    ("386: a semicolon keeps the common table expression names",
+     '                    if len(frames) == 1:\n                        ctes.clear()\n                        statement = main = ""',
+     '                    if len(frames) == 1:\n                        statement = main = ""',
+     "386-a-name-of-a-common-table-expression-after-a-semicolon-is-read-as-a-table"),
+    ("386: a comma in the list of a WITH names no next expression", "cte_name = cte_open and len(frames) == 1", "cte_name = False",
+     "386-a-common-table-expression-name-in-a-second-expression-is-allowed"),
+    ("386: a SET does not end the scope of a common table expression",
+     'kept = (main == "UPDATE" and not set_seen) or (main == "MERGE" and previous == "UPDATE")', "kept = True",
+     "386-a-set-after-a-second-statement-ends-the-scope-of-a-common-table-expression"),
+    ("386: every SELECT of an INSERT holds the statement", " and not select_seen)", ")",
+     "386-a-second-select-after-the-select-of-an-insert-ends-the-scope-of-a-common-table-expression"),
+    ("386: any word of a MERGE holds the statement", 'main == "MERGE" and word in OBJECT_MERGE_ACTIONS and previous == "THEN"',
+     'main == "MERGE"', "386-a-select-after-a-merge-action-ends-the-scope-of-a-common-table-expression"),
+    ("386: the SET of an UPDATE ends the scope", 'kept = (main == "UPDATE" and not set_seen)', "kept = (False)",
+     "386-an-update-set-from-a-common-table-expression-is-allowed"),
+    ("386: a SELECT after UNION ends the scope", "kept = (previous in OBJECT_SAME_STATEMENT or", "kept = (False or",
+     "386-an-insert-select-union-select-reads-a-common-table-expression-twice-and-is-allowed"),
+    ("386: the SET of a MERGE action ends the scope", '(main == "MERGE" and previous == "UPDATE")', "False",
+     "386-a-merge-with-two-when-clauses-reads-a-common-table-expression-and-is-allowed"),
+    ("386: a MERGE action ends the scope", 'main == "MERGE" and word in OBJECT_MERGE_ACTIONS and previous == "THEN"', "False",
+     "386-a-merge-with-two-when-clauses-reads-a-common-table-expression-and-is-allowed"),
+    ("386: a statement word that is no SELECT keeps the scope of a common table expression",
+     "if word in OBJECT_OTHER_STATEMENTS and len(frames) == 1:", "if False:",
+     "386-a-declare-after-a-second-statement-ends-the-scope-of-a-common-table-expression"),
+    ("386: IF does not end the scope of a common table expression", '"DECLARE", "IF", "WHILE"', '"DECLARE", "WHILE"',
+     "386-an-if-after-a-second-statement-ends-the-scope-of-a-common-table-expression"),
     ("386: a closing bracket keeps the frame", "                    if len(frames) > 1:\n                        frames.pop()",
      "                    if False:\n                        frames.pop()", "386-a-comma-after-a-derived-table-is-a-table"),
 ])
@@ -5678,7 +5751,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 936)
+        self.assertGreaterEqual(len(CASES), 950)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
@@ -5716,7 +5789,7 @@ def catch_problem(description, case, problem, marks):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_number_of_planted_defects(self):
-        self.assertGreaterEqual(len(PLANTS), 733)
+        self.assertGreaterEqual(len(PLANTS), 746)
 
     def test_every_plant_is_in_the_source_and_changes_it(self):
         for description, old, new, *_ in PLANTS:

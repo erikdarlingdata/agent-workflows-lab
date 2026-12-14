@@ -1085,7 +1085,7 @@ def named_batches(sql):
     reader that follows brackets and statements (objects_read) starts over in each (#386)."""
     parts = []
     texts = [_scan(sql, False, False, parts, True)]
-    if runs_parts(sql, _scan(sql, False, False)):
+    if parts and runs_parts(sql, _scan(sql, False, False)):
         for part in parts:
             texts.extend(named_batches(part))
     return tuple(texts)
@@ -1163,6 +1163,11 @@ OBJECT_LIST_ENDS = frozenset((
     "DELETE", "MERGE", "DECLARE", "SET", "EXEC", "EXECUTE", "IF", "WHILE", "BEGIN", "RETURN", "PRINT", "WITH"))
 OBJECT_NOT_A_TABLE = frozenset(("SELECT", "VALUES", "WITH"))
 OBJECT_TARGET_WORDS = frozenset(("INTO", "TABLE", "INSERT", "UPDATE", "MERGE", "VIEW", "PROCEDURE", "FUNCTION", "TRIGGER", "STATISTICS"))
+OBJECT_STATEMENT_WORDS = frozenset(("SELECT", "INSERT", "UPDATE", "DELETE", "MERGE"))
+OBJECT_SAME_STATEMENT = frozenset(("UNION", "ALL", "EXCEPT", "INTERSECT"))
+OBJECT_MERGE_ACTIONS = frozenset(("INSERT", "UPDATE", "DELETE"))
+OBJECT_OTHER_STATEMENTS = frozenset((
+    "DECLARE", "IF", "WHILE", "BEGIN", "PRINT", "RETURN", "EXEC", "EXECUTE", "THROW", "WAITFOR", "TRUNCATE", "CREATE", "ALTER", "DROP"))
 OBJECT_MAX_REASONS = 10
 
 
@@ -1203,6 +1208,9 @@ def objects_read(sql):
     for text in named_batches(sql):
         # frames: [in a list of tables, expects a table, the word before the bracket that opened the frame], one for each (
         frames, ctes, previous, statement, pos = [[False, False, ""]], set(), "", "", 0
+        # A common table expression is named only in the list of a WITH that opens the statement, and it holds up to the end of that
+        # statement. cte_open: the list is being read; cte_name: a name of the list comes next; main: the first statement word after it.
+        cte_open, cte_name, main, set_seen, select_seen = False, False, "", False, False
         while (m := OBJECT_TOKEN.match(text, pos)) is not None:
             pos = m.end()
             frame = frames[-1]
@@ -1217,11 +1225,13 @@ def objects_read(sql):
                     frames[-1][1] = False
                 elif other == ",":
                     frame[1] = frame[0]
+                    cte_name = cte_open and len(frames) == 1
                 elif other == ";":
                     frame[0] = frame[1] = False
                     if len(frames) == 1:
                         ctes.clear()
-                        statement = ""
+                        statement = main = ""
+                        cte_open = cte_name = set_seen = select_seen = False
                 else:
                     frame[1] = False
                 previous = other
@@ -1242,8 +1252,34 @@ def objects_read(sql):
                 frame[1] = expected
                 previous = word
                 continue
+            if word in OBJECT_OTHER_STATEMENTS and len(frames) == 1:
+                # These words start a statement of their own, so the scope of a common table expression ends before them.
+                cte_open = cte_name = False
+                ctes.clear()
             if word in OBJECT_LIST_ENDS and not (word == "WITH" and call) and not (word == "FOR" and OBJECT_SYSTEM_TIME.match(text, pos)):
                 frame[0] = False
+                if len(frames) == 1:
+                    if word == "WITH" and not statement:
+                        cte_open = cte_name = True
+                    elif word in OBJECT_STATEMENT_WORDS or word == "SET":
+                        cte_open = cte_name = False
+                        if word == "SET":
+                            # The SET of an UPDATE is part of it (in a MERGE: the SET right after UPDATE). Any other SET is a statement.
+                            kept = (main == "UPDATE" and not set_seen) or (main == "MERGE" and previous == "UPDATE")
+                            set_seen = True
+                        elif not main:
+                            main, kept = word, True
+                        else:
+                            # A second statement word holds the same statement after UNION, ALL, EXCEPT or INTERSECT, once for the first
+                            # SELECT of an INSERT, and in a MERGE for the INSERT, UPDATE or DELETE right after THEN.
+                            kept = (previous in OBJECT_SAME_STATEMENT or (main == "INSERT" and word == "SELECT" and not select_seen)
+                                    or (main == "MERGE" and word in OBJECT_MERGE_ACTIONS and previous == "THEN"))
+                            select_seen = select_seen or word == "SELECT"
+                        if not kept:
+                            # A second statement with no ; before it: where the statement ends is not known for certain, so a name that
+                            # a common table expression held is read as dbo.<name> from here on.
+                            ctes.clear()
+                statement = statement or word
                 previous = word
                 continue
             before, previous = previous, word or token
@@ -1252,8 +1288,9 @@ def objects_read(sql):
             # CREATE TABLE dbo.t (a int), CREATE INDEX ix ON dbo.t (a)): the write rules read it.
             target = before in OBJECT_TARGET_WORDS or (before == "ON" and statement in ("CREATE", "ALTER", "DROP"))
             one_part = len(pieces) == 1 and not token.startswith("::")
-            if one_part and OBJECT_CTE.match(text, pos):
+            if cte_open and cte_name and len(frames) == 1 and one_part and OBJECT_CTE.match(text, pos):
                 ctes.add(first[0])
+                cte_name = False
             if not (expected or (len(pieces) > 1 and call and not target)):
                 continue
             if (word in OBJECT_NOT_A_TABLE or token[0].isdigit() or not final[0] or (not first[2] and first[0].startswith("@"))
