@@ -553,8 +553,8 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
     white space, so EXEC [sys].[sp_executesql] @s reads as the call that it is (#43). A list in at gets, for each part that
     parts gets, how long the cleaned text is where the part stands (#493). A list in literals gets one ("string", n, length, written) for
     each '...' text, n being its index in parts (None when no list is given), length the characters between the quotes (a doubled quote is
-    one) and written the text with its N and its quotes, and one ("number", None, length, written) for each number or money constant, in
-    order of appearance (#390)."""
+    one) and written the text with its N and its quotes, one ("double", n, length, written) for each double-quoted text that is no piece of a
+    dotted name, and one ("number", None, length, written) for each number or money constant, in order of appearance (#390)."""
     out, shape = _Pieces(), ""
     calls = _CallReader()
     i, n = 0, len(sql)
@@ -594,6 +594,10 @@ def _scan(sql, keep_strings, keep_brackets, parts=None, names=False, plain_names
             if close == "'" and literals is not None:
                 written = ("N" if i > 0 and sql[i - 1] in "Nn" and (i == 1 or not re.match(r"[\w$#@]", sql[i - 2])) else "") + sql[i:end]
                 literals.append(("string", None if parts is None else len(parts), len(sql[i + 1:j].replace("''", "'")), written))
+            elif close == '"' and literals is not None and not dotted:
+                # With QUOTED_IDENTIFIER OFF a double-quoted text is a string, so it is listed as one ("double"); literal_list weighs it
+                # only in a text that holds the word (#390).
+                literals.append(("double", None if parts is None else len(parts), len(sql[i + 1:j].replace('""', '"')), sql[i:end]))
             if close != "]" and parts is not None and not dotted:
                 parts.append(sql[i + 1:j].replace(close * 2, close))
                 if at is not None:
@@ -1399,13 +1403,17 @@ def literal_weight(chars):
 
 
 @functools.lru_cache(maxsize=8)
-def literal_list(sql):
-    """[(written, weight)], the literals of the text in order (#390). A '...' text that runs as a batch, under EXEC or sp_executesql (runs_parts),
+def literal_list(sql, quoted=False):
+    """[(written, weight)], the literals of the text in order (#390). A double-quoted text weighs as a string when the text holds QUOTED_IDENTIFIER or
+    ANSI_DEFAULTS, or when quoted is true (the original holds one, and its session setting stays for the variant). A '...' text that runs as a batch, under EXEC or sp_executesql (runs_parts),
     stands for the literals inside it, and for itself when it holds none, so that a text with a run of its own somewhere cannot hide a string in it."""
     _, parts, runs, literals = _named_scan(sql)
+    reads_quoted = quoted or bool(QUOTE_SWITCHES.intersection(name_routes(sql)))
     found = []
     for kind, at, chars, written in literals:
-        inside = literal_list(parts[at]) if kind == "string" and runs else ()
+        if kind == "double" and not reads_quoted:
+            continue  # a name, as QUOTED_IDENTIFIER is ON unless the text turns it OFF
+        inside = literal_list(parts[at], quoted) if kind in ("string", "double") and runs and at < len(parts) else ()
         found.extend(inside or ((written, literal_weight(chars)),))
     return tuple(found)
 
@@ -1422,7 +1430,8 @@ def variant_literal_count(sql, original_sql):
     held = {written for written, _ in literal_list(original_sql)}
     free = REUSE_FACTOR * len(literal_list(original_sql))
     total = 0
-    for written, weight in literal_list(sql):
+    # an original that holds QUOTED_IDENTIFIER or ANSI_DEFAULTS leaves the setting on for its variants, so their double-quoted texts weigh too
+    for written, weight in literal_list(sql, bool(QUOTE_SWITCHES.intersection(name_routes(original_sql)))):
         if written in held and free > 0:
             free -= 1
         else:
@@ -1441,6 +1450,43 @@ def reads_none_of_the_originals(sql, original_sql):
     APPLY is a read of its table, as unnamed_objects reads it. An original that reads no table source holds no object to read (#390)."""
     sources = table_sources(original_sql)
     return bool(sources) and sources.isdisjoint(table_sources(sql))
+
+
+# A variant holds none of the routes that turn a name into a value unless the original holds the same one (#390, rule 33). A column alias or a
+# constraint name holds a value that no literal counts, and FOR JSON and FOR XML turn the aliases of a select list into keys and element names that
+# OPENJSON or a read of the XML gives back as text, UNPIVOT turns the column names of a derived table into rows, and ERROR_MESSAGE gives back the text
+# of an error that holds the name of a constraint or of a key. They are read from the words outside strings, comments, brackets and double quotes, in
+# any case of the ASCII letters, so [UNPIVOT] and "UNPIVOT" are names. The batches that EXEC runs are read as well. SET QUOTED_IDENTIFIER OFF and
+# SET ANSI_DEFAULTS OFF (which sets it too) turn a double-quoted name into a string, so the rows can sit in a name that no literal counts: the two
+# words are routes as well, and in a text that holds one of them each double-quoted text weighs as a string of its length (literal_list).
+NAME_ROUTES = (
+    ("FOR JSON", re.compile(r"(?<![\w$#@])(?ai:for)" + SPACE + r"+(?ai:json)" + WORD_END)),
+    ("FOR XML", re.compile(r"(?<![\w$#@])(?ai:for)" + SPACE + r"+(?ai:xml)" + WORD_END)),
+    ("UNPIVOT", re.compile(r"(?<![\w$#@])(?ai:unpivot)" + WORD_END)),
+    ("ERROR_MESSAGE", re.compile(r"(?<![\w$#@])(?ai:error_message)" + WORD_END)),
+    ("QUOTED_IDENTIFIER", re.compile(r"(?<![\w$#@])(?ai:quoted_identifier)" + WORD_END)),
+    ("ANSI_DEFAULTS", re.compile(r"(?<![\w$#@])(?ai:ansi_defaults)" + WORD_END)),
+)
+QUOTE_SWITCHES = frozenset(("QUOTED_IDENTIFIER", "ANSI_DEFAULTS"))
+
+
+@functools.lru_cache(maxsize=8)
+def name_routes(sql):
+    """The constructs of NAME_ROUTES that the text holds, by their names, in the order of NAME_ROUTES (#390). A '...' text that runs as a batch
+    is read as a text of its own."""
+    named, parts, runs, _ = _named_scan(sql)
+    text = NAME_MARKS.sub("[]", named)  # a bracketed or double-quoted name is no word
+    found = {label for label, route in NAME_ROUTES if route.search(text)}
+    if runs:
+        for part in parts:
+            found.update(name_routes(part))
+    return tuple(label for label, _ in NAME_ROUTES if label in found)
+
+
+def routes_not_in_the_original(sql, original_sql):
+    """The constructs of NAME_ROUTES that the text holds and the original does not hold (#390)."""
+    held = set(name_routes(original_sql))
+    return tuple(label for label in name_routes(sql) if label not in held)
 
 
 def held_word(match, text):
@@ -1965,6 +2011,9 @@ def variant_problems(variant, original_sql, max_chars, earlier_names, parameters
         if count > base + LITERAL_MARGIN:
             problems.append(f"the text holds {count} literals (a long one counts one for each {LITERAL_CHARS} characters), more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out "
                             "results instead of reading them, and the check refuses it")
+        # A name can hold the rows as well as a literal: these routes give a name back as a value, and the original holds none of them (#390).
+        for route in routes_not_in_the_original(sql, original_sql):
+            problems.append(f"the text holds {route}, which the original does not hold, and {route} turns names into values, so the check refuses it")
     return problems
 
 

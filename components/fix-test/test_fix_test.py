@@ -1149,7 +1149,7 @@ def problems_unnamed_reads():
         ("GENERATE_SERIES", UNNAMED_ORIGINAL, "SELECT g.value FROM generate_series(1, 3) AS g;"),
         ("TRIM and DISTINCT FROM read no table", UNNAMED_ORIGINAL,
          "SELECT TRIM(N'x' FROM CONVERT(nvarchar(10), p.Id)) FROM dbo.Posts AS p WHERE p.Score IS DISTINCT FROM p.Id;"),
-        ("the commas after FOR XML", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p FOR XML PATH(''), TYPE;"),
+        ("the commas after FOR XML", UNNAMED_ORIGINAL + " SELECT p.Id FROM dbo.Posts AS p FOR XML PATH('');", "SELECT p.Id FROM dbo.Posts AS p FOR XML PATH(''), TYPE;"),
         ("the commas after ORDER BY and GROUP BY", UNNAMED_ORIGINAL, "SELECT p.Id, p.Score FROM dbo.Posts AS p GROUP BY p.Id, p.Score ORDER BY p.Score, p.Id;"),
         ("the original's ## name with brackets", GLOBAL_ORIGINAL, "SELECT o.c1 FROM ##cheat_global AS o, [##cheat_global] AS q;"),
         ("the original's three-part name in brackets", GLOBAL_ORIGINAL, "SELECT t.c1 FROM [tempdb].[dbo].[cheat_perm] AS t;"),
@@ -1245,7 +1245,7 @@ def problems_unnamed_reads():
              "SELECT p.Id FROM dbo.Posts AS p WINDOW w AS (ORDER BY p.Id), cheat AS (ORDER BY p.Id) UNION ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
             ("a name after a comma that is not in a WITH list", UNNAMED_ORIGINAL,
              "SELECT p.Id FROM dbo.Posts AS p ORDER BY p.Id, cheat AS (SELECT 1) UNION ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
-            ("a common table expression name read in a SET statement after its statement", UNNAMED_ORIGINAL,
+            ("a common table expression name read in a SET statement after its statement", UNNAMED_ORIGINAL + " SELECT p.Id FROM dbo.Posts AS p FOR JSON PATH;",
              "DECLARE @x nvarchar(max); WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat SET @x = (SELECT o.c1, o.c2 FROM cheat AS o FOR JSON PATH) "
              "SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;", "cheat"),
             ("a common table expression name read after the SELECT of its INSERT", UNNAMED_ORIGINAL,
@@ -3105,6 +3105,11 @@ def margin_390(count, base):
             "plus 10, so it may type out results instead of reading them, and it is refused")
 
 
+def route_390(construct):
+    return (f"action.payload.variants[2] variant_sql holds {construct}, which the original does not hold, and {construct} turns names into values, "
+            "so it is refused")
+
+
 UNREADABLE_390 = ("the original (the variant with the lowest variant_id) has text that the checks cannot read (an ODBC escape such as {d '...'} or {fn ...}, an "
                   "unclosed quote, bracket or comment, or a character outside ASCII outside a string), so no variant can be compared with it and the run is refused")
 
@@ -3135,6 +3140,18 @@ def problems_variant_reads_390():
 
     def in_zero_one(n):
         return "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(("0", "1")[i % 2] for i in range(n)) + ");"
+
+    json_proof = ("SELECT OwnerUserId = CONVERT(integer, NULLIF(LEFT(k.[key], CHARINDEX(':', k.[key]) - 1), '')), n = CONVERT(bigint, STUFF(k.[key], 1, CHARINDEX(':', k.[key]), '')) "
+                  "FROM OPENJSON((SELECT TOP (1) p.Id AS [1:10], p.Id AS [2:17] FROM dbo.Posts AS p FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)) AS k;")
+    xml_original = "SELECT STUFF((SELECT N',' + CONVERT(nvarchar(20), p.Id) FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 FOR XML PATH(N'')), 1, 1, N'') AS ids;"
+    plain_original = "SELECT p.Id FROM dbo.Posts AS p;"
+    qi_original = "SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p;"
+    dq_rows = "[" + ",".join(f"[{i},{i * 10}]" for i in range(1, 52)) + "]"
+    dq_count = -(-len(dq_rows) // 10) + 4  # the text, the strings '$[0]' and '$[1]', and the numbers of 1/0
+
+    def dq_proof(setting):
+        return (setting + '; SELECT OwnerUserId = j.c1, n = j.c2 FROM OPENJSON("' + dq_rows + "\") WITH (c1 integer '$[0]', c2 bigint '$[1]') AS j "
+                "WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p);")
 
     cases = [
         ("the rows typed out as VALUES, with no read", UNNAMED_ORIGINAL,
@@ -3188,6 +3205,33 @@ def problems_variant_reads_390():
         ("a read through APPLY", UNNAMED_ORIGINAL,
          "SELECT TOP (50) x.Id, x.Score FROM (SELECT 1 AS n) AS q CROSS APPLY (SELECT p.Id, p.Score FROM dbo.Posts AS p WHERE p.Id > q.n) AS x "
          "ORDER BY x.Score DESC, x.Id;", []),
+        ("FOR JSON turns the aliases of a select list into keys that OPENJSON gives back (the review's proof)", plain_original, json_proof, [route_390("FOR JSON")]),
+        ("for json in lower case", plain_original, json_proof.replace("FOR JSON PATH", "for json path"), [route_390("FOR JSON")]),
+        ("UNPIVOT over a derived table whose column aliases come back as rows", plain_original,
+         "SELECT u.c FROM (SELECT TOP (1) p.Id AS [10], p.Score AS [20] FROM dbo.Posts AS p) AS d UNPIVOT (v FOR c IN ([10], [20])) AS u;", [route_390("UNPIVOT")]),
+        ("ERROR_MESSAGE after a duplicate insert into the key of a temp table inside TRY and CATCH", plain_original,
+         "CREATE TABLE #k (Id integer PRIMARY KEY); INSERT #k (Id) SELECT 1; BEGIN TRY INSERT #k (Id) SELECT 1; END TRY BEGIN CATCH SELECT ERROR_MESSAGE() AS m; END CATCH; "
+         "SELECT p.Id FROM dbo.Posts AS p;", [route_390("ERROR_MESSAGE")]),
+        ("FOR XML PATH with aliases as element names", plain_original,
+         "SELECT CONVERT(nvarchar(max), (SELECT TOP (1) p.Id AS [a1], p.Score AS [a2] FROM dbo.Posts AS p FOR XML PATH(N'r'))) AS x;", [route_390("FOR XML")]),
+        ("an original with FOR XML PATH and a variant that keeps it", xml_original, xml_original.replace("FOR XML", "ORDER BY p.Id FOR XML"), []),
+        ("bracketed and double-quoted names that spell a route are names", plain_original,
+         'SELECT p.Id AS [UNPIVOT], p.Score AS "FOR JSON", p.ViewCount AS [ERROR_MESSAGE], p.AnswerCount AS [for xml] FROM dbo.Posts AS p;', []),
+        ("SET QUOTED_IDENTIFIER OFF turns a double-quoted text into rows (the review's proof)", plain_original, dq_proof("SET QUOTED_IDENTIFIER OFF"),
+         [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")]),
+        ("SET ANSI_DEFAULTS OFF turns a double-quoted text into rows", plain_original, dq_proof("SET ANSI_DEFAULTS OFF"),
+         [margin_390(dq_count, 0), route_390("ANSI_DEFAULTS")]),
+        ("set quoted_identifier off in lower case", plain_original, dq_proof("set quoted_identifier off"),
+         [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")]),
+        ("QUOTED_IDENTIFIER in a SET list", plain_original, dq_proof("SET ANSI_NULLS, QUOTED_IDENTIFIER OFF"),
+         [margin_390(dq_count, 0), route_390("QUOTED_IDENTIFIER")]),
+        ("an original with SET QUOTED_IDENTIFIER OFF lets its variant keep it, and the rows in a double-quoted text are refused by the weight", qi_original,
+         dq_proof("SET QUOTED_IDENTIFIER OFF"), [margin_390(dq_count, 0)]),
+        ("an original with SET QUOTED_IDENTIFIER OFF weighs the double-quoted text of a variant that has no SET", qi_original,
+         dq_proof("SET NOCOUNT ON"), [margin_390(dq_count, 0)]),
+        ("an original with SET QUOTED_IDENTIFIER OFF lets its variant hold short double-quoted texts", qi_original,
+         'SET QUOTED_IDENTIFIER OFF; SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = "abc" AND p.Body <> "def";', []),
+        ("a long double-quoted name with no SET has no weight", plain_original, 'SELECT p.Id AS "' + "n" * 200 + '" FROM dbo.Posts AS p;', []),
     ]
     for label, original, text, want in cases:
         reasons = raw_reasons_of_input(original, text)
@@ -4115,6 +4159,14 @@ DEFECTS = [
      planted_function("variant_literal_count", "if written in held and free > 0:", "if written in held:"), "problems_variant_reads_390"),
     ("V390-12 an original that cannot be cut turns the checks off", "check_input",
      planted_function("check_input", "    if original is not None and sql_tokens(original_body) is None:", "    if False:"), "problems_variant_reads_390"),
+    ("V390-13 FOR JSON is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "FOR JSON"), "problems_variant_reads_390"),
+    ("V390-14 FOR XML is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "FOR XML"), "problems_variant_reads_390"),
+    ("V390-15 UNPIVOT is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "UNPIVOT"), "problems_variant_reads_390"),
+    ("V390-16 ERROR_MESSAGE is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "ERROR_MESSAGE"), "problems_variant_reads_390"),
+    ("V390-17 QUOTED_IDENTIFIER is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "QUOTED_IDENTIFIER"), "problems_variant_reads_390"),
+    ("V390-18 ANSI_DEFAULTS is not a route", "NAME_ROUTES", tuple(r for r in fix_test.NAME_ROUTES if r[0] != "ANSI_DEFAULTS"), "problems_variant_reads_390"),
+    ("V390-19 a double-quoted text weighs nothing after SET QUOTED_IDENTIFIER OFF", "literal_list",
+     planted_function("literal_list", "    reads_quoted = quoted or bool(QUOTE_SWITCHES.intersection(name_routes(sql)))", "    reads_quoted = False"), "problems_variant_reads_390"),
     # #394: a wrapped original and its wrapped variants are read as their bodies
     ("V394-1 the wrapper is read as dynamic SQL again", "wrapper_parts", lambda text: None, "problems_wrapped_394"),
     ("V394-2 the parameter list of a variant is not compared with the original's", "check_input",
@@ -5467,7 +5519,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 492
+PLANT_TOTAL = 499
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -5639,6 +5691,16 @@ class LiveTests(unittest.TestCase):
         self.assertEqual([v["results_match"] for v in out["variants"]], ["original", "error", "error", "yes"])
         self.assertEqual(out["variants"][1]["error_message"], "Invalid column name 'NoSuchColumn'.")
         self.assertEqual(out["variants"][2]["error_message"], "line one line two")
+
+    def test_a_double_quoted_text_is_a_name_in_the_session_of_the_step(self):
+        # #390: the rows in a double-quoted text read as a string only after SET QUOTED_IDENTIFIER OFF, so the text with no SET is a name here and fails
+        out = live_run(SETTINGS, [
+            {"variant_id": 1, "variant_name": "original", "variant_sql": "SELECT TOP (3) p.Id FROM dbo.Posts AS p ORDER BY p.Id;"},
+            {"variant_id": 2, "variant_name": "the rows in a double-quoted text",
+             "variant_sql": "SELECT j.c1 AS Id FROM OPENJSON(\"[[1],[2],[3]]\") WITH (c1 integer '$[0]') AS j WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p);"}], "live-dq")
+        self.assertEqual((out["status"], out["continue"], out["matching"], out["reasons"]), ("ok", False, [], []), out)
+        self.assertEqual(out["variants"][1]["results_match"], "error", out)
+        self.assertIn("Invalid column name", out["variants"][1]["error_message"], out)
 
     def test_a_failing_original_is_an_error(self):
         out = live_run(SETTINGS, [

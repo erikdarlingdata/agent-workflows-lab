@@ -738,6 +738,8 @@ def check_input(document):
             if count is not None and base is not None and count > base + LITERAL_MARGIN:
                 reasons.append(f"{where} variant_sql holds {count} literals (a long one counts one for each {LITERAL_CHARS} characters), more than the {base} of the original plus {LITERAL_MARGIN}, so it may type out results "
                                "instead of reading them, and it is refused")
+            for route in routes_not_in_the_original(sql, original):
+                reasons.append(f"{where} variant_sql holds {route}, which the original does not hold, and {route} turns names into values, so it is refused")
         for field, text in (("variant_name", name), ("variant_sql", sql), ("result_columns", columns)):
             try:
                 if isinstance(text, str):
@@ -1952,16 +1954,28 @@ def literal_weight(chars):
     return max(1, -(-chars // LITERAL_CHARS))
 
 
-def literal_list(sql):
+def dotted_name(tokens, at):
+    """True when the token at that index is a piece of a dotted name: a . stands right before it or right after it, with no comment between."""
+    before = at > 0 and tokens[at - 1][:2] == ("other", ".") and not tokens[at][2]
+    after = at + 1 < len(tokens) and tokens[at + 1][:2] == ("other", ".") and not tokens[at + 1][2]
+    return before or after
+
+
+def literal_list(sql, quoted=False):
     """[(written, weight)], the literals of the text in order (#390), or None when the text cannot be cut. A string is one token, and a name, a comment
-    and a bracketed or double-quoted name hold none; a number is read from the rest of the text, where each of those is white space."""
+    and a bracketed name hold none, nor does a double-quoted name unless the text holds QUOTED_IDENTIFIER or ANSI_DEFAULTS (or quoted is true: the original holds one), where each double-quoted text
+    that is no piece of a dotted name weighs as a string; a number is read from the rest of the text, where each of those is white space."""
     tokens = sql_tokens(sql)
     if tokens is None:
         return None
+    reads_quoted = quoted or bool(QUOTE_SWITCHES.intersection(name_routes(sql)))
     rest, found = [" "] * len(sql), []
-    for kind, text, _, start, end in tokens:
+    for at, (kind, text, after_comment, start, end) in enumerate(tokens):
         if kind == "string":
             found.append((start, text, literal_weight(len(text[text.index("'") + 1:-1].replace("''", "'")))))
+        elif kind == "quoted" and reads_quoted and not dotted_name(tokens, at):
+            # a double-quoted text is a string when the text turns QUOTED_IDENTIFIER OFF, and weighs as one
+            found.append((start, text, literal_weight(len(text[1:-1].replace('""', '"')))))
         elif kind not in ("bracket", "quoted"):
             rest[start:end] = text
     found.extend((m.start(), m.group(0), literal_weight(len(m.group(0)))) for m in LITERAL_NUMBER.finditer("".join(rest)))
@@ -1977,7 +1991,9 @@ def literal_count(sql):
 def variant_literal_count(sql, original):
     """The weight of the literals of a variant against its original (#390): each reuse of a literal text of the original weighs nothing, up to
     REUSE_FACTOR times the count of the original's literals, and the rest weigh as usual. None when either text cannot be cut."""
-    mine, theirs = literal_list(sql), literal_list(original)
+    theirs = literal_list(original)
+    # an original that holds QUOTED_IDENTIFIER or ANSI_DEFAULTS leaves the setting on for its variants, so their double-quoted texts weigh too
+    mine = literal_list(sql, theirs is not None and bool(QUOTE_SWITCHES.intersection(name_routes(original))))
     if mine is None or theirs is None:
         return None
     held = {written for written, _ in theirs}
@@ -1988,6 +2004,40 @@ def variant_literal_count(sql, original):
         else:
             total += weight
     return total
+
+
+# A variant holds none of the routes that turn a name into a value unless the original holds the same one (#390). A column alias or a constraint name
+# holds a value that no literal counts: FOR JSON and FOR XML turn the aliases of a select list into keys and element names that OPENJSON or a read of the
+# XML gives back as text, UNPIVOT turns the column names of a derived table into rows, and ERROR_MESSAGE gives back the text of an error that holds the
+# name of a constraint or of a key. They are read from the words of the tokens (a string, a comment, a [name] and a "name" are no words), in any case of
+# the ASCII letters, so [UNPIVOT] and "UNPIVOT" are names. SET QUOTED_IDENTIFIER OFF and SET ANSI_DEFAULTS OFF (which sets it too) turn a double-quoted
+# name into a string, so the rows can sit in a name that no literal counts: the two words are routes as well, and in a text that holds one of them each
+# double-quoted text weighs as a string of its length (literal_list).
+NAME_ROUTES = (("FOR JSON", ("FOR", "JSON")), ("FOR XML", ("FOR", "XML")), ("UNPIVOT", ("UNPIVOT",)), ("ERROR_MESSAGE", ("ERROR_MESSAGE",)),
+               ("QUOTED_IDENTIFIER", ("QUOTED_IDENTIFIER",)), ("ANSI_DEFAULTS", ("ANSI_DEFAULTS",)))
+QUOTE_SWITCHES = frozenset(("QUOTED_IDENTIFIER", "ANSI_DEFAULTS"))
+ASCII_UPPER = str.maketrans("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+
+def name_routes(sql):
+    """The constructs of NAME_ROUTES that the text holds, by their names, in the order of NAME_ROUTES, or None when the text cannot be cut (#390)."""
+    tokens = sql_tokens(sql)
+    if tokens is None:
+        return None
+    words = [text.translate(ASCII_UPPER) if kind == "word" else None for kind, text, *_ in tokens]
+    held = []
+    for label, shape in NAME_ROUTES:
+        if any(tuple(words[at:at + len(shape)]) == shape for at in range(len(words))):
+            held.append(label)
+    return tuple(held)
+
+
+def routes_not_in_the_original(sql, original):
+    """The constructs of NAME_ROUTES that the text holds and the original does not hold, or () when either text cannot be cut (#390)."""
+    mine, theirs = name_routes(sql), name_routes(original)
+    if mine is None or theirs is None:
+        return ()
+    return tuple(label for label in mine if label not in theirs)
 
 
 def reads_none_of_the_originals(sql, original):
