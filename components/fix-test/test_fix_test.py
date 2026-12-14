@@ -2644,8 +2644,13 @@ def problems_install_master_rights():
     if len(synonym_deny) != 1:
         problems.append(f"install.sql has {len(synonym_deny)} batches with a DENY CREATE SYNONYM TO, and one is expected")
     elif " ".join(synonym_deny[0].split()) != ("DECLARE @deny_synonym nvarchar(max) = N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';'; "
-                                               "EXECUTE [$(copy_db)].sys.sp_executesql @deny_synonym;"):
-        problems.append("the batch with the DENY of CREATE SYNONYM is not the DENY to QUOTENAME(agents_principal) run through sys.sp_executesql of the copy")
+                                               "EXECUTE [$(copy_db)].sys.sp_executesql @deny_synonym; "
+                                               "DECLARE @deny_schema nvarchar(max) = N'DENY CREATE SCHEMA TO ' + QUOTENAME(N'$(agents_principal)') + N';'; "
+                                               "EXECUTE [$(copy_db)].sys.sp_executesql @deny_schema; "
+                                               "DECLARE @deny_trigger nvarchar(max) = N'DENY ALTER ANY DATABASE DDL TRIGGER TO ' + QUOTENAME(N'$(agents_principal)') + N';'; "
+                                               "EXECUTE [$(copy_db)].sys.sp_executesql @deny_trigger;"):
+        problems.append("the batch with the DENY of CREATE SYNONYM is not the DENY to QUOTENAME(agents_principal) run through sys.sp_executesql of the copy, with the DENY of CREATE SCHEMA and of "
+                        "ALTER ANY DATABASE DDL TRIGGER (#391) after it")
     else:
         at_deny, first_grant = text.find("DENY CREATE SYNONYM TO"), re.search(r"(?i)\bGRANT\b", text)
         if not 0 <= at_deny < login or first_grant is None or at_deny > first_grant.start():
@@ -2668,8 +2673,23 @@ def problems_install_master_rights():
         problems.append("the proof of install.sql does not read CONTROL on master with ISNULL(HAS_PERMS_BY_NAME(...), 1): a DENY on the procedure lowers the three rights on it for a member of db_owner")
     if "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)" not in batch:
         problems.append("the proof of install.sql does not read CREATE SYNONYM in the copy with ISNULL(HAS_PERMS_BY_NAME(NULL, ...), 1): the batches since the USE of the copy run in it")
-    if "IF @alter + @control + @take + @master_control + @synonym > 0\n    BEGIN\n        SELECT\n            @message" not in batch:
-        problems.append("the THROW 50011 of the proof is not under IF @alter + @control + @take + @master_control + @synonym > 0")
+    if "@schema = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SCHEMA'), 1)" not in batch:
+        problems.append("the proof of install.sql does not read CREATE SCHEMA in the copy with ISNULL(HAS_PERMS_BY_NAME(NULL, ...), 1) (#391)")
+    if "@trigger = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'ALTER ANY DATABASE DDL TRIGGER'), 1)" not in batch:
+        problems.append("the proof of install.sql does not read ALTER ANY DATABASE DDL TRIGGER in the copy with ISNULL(HAS_PERMS_BY_NAME(NULL, ...), 1) (#391)")
+    owners = [i for i, other in enumerate(batches) if "THROW 50013" in other]
+    if len(owners) != 1:
+        problems.append(f"install.sql has {len(owners)} batches with a THROW 50013, and one is expected (the proof that no schema or object is owned by the agents' principal, #391)")
+    else:
+        other = batches[owners[0]]
+        if not proof[0] < owners[0] < len(batches) - 1:
+            problems.append("the proof of the owners of install.sql (THROW 50013) is not after the proof of the agents' logins and before its last batch")
+        for part in ("FROM [$(copy_db)].sys.schemas AS s", "o.principal_id = s.principal_id", "FROM [$(copy_db)].sys.objects AS ob", "WHERE ob.principal_id IS NOT NULL",
+                     "r.is_fixed_role = 0", "IF @schemas IS NOT NULL OR @objects IS NOT NULL"):
+            if part not in " ".join(other.split()):
+                problems.append(f"the proof of the owners of install.sql does not hold '{part}'")
+    if "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0\n    BEGIN\n        SELECT\n            @message" not in batch:
+        problems.append("the THROW 50011 of the proof is not under IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0")
     return problems
 
 
@@ -4002,6 +4022,8 @@ DEFECTS = [
      fix_test.CATALOG_SELECT.replace("sc.schema_id < 16384", "sc.schema_id < 16383"), "problems_catalog_compare"),
     ("C391-19 the step reads the catalog with a SELECT that leaves the hobt_id out of the row_count value", "CATALOG_SELECT",
      fix_test.CATALOG_SELECT.replace("THEN CONVERT(nvarchar(max), p.hobt_id)", "THEN CONVERT(nvarchar(max), p.partition_number)"), "problems_catalog_compare"),
+    ("C391-20 the step reads the catalog with a SELECT that leaves the database DDL triggers out", "CATALOG_SELECT",
+     fix_test.CATALOG_SELECT.replace("WHERE tr.parent_class = 0", "WHERE tr.parent_class = 99"), "problems_catalog_compare"),
     ("C391-2 the compare before the variants is not in the batch", "catalog_compare", compare_without_the_before, "problems_catalog_compare"),
     ("C391-3 the compare after the variants is not in the batch", "build_catalog_after", lambda: "", "problems_catalog_compare"),
     ("C391-4 the compare after the variants does not return a row for an error in it", "build_catalog_after",
@@ -4043,11 +4065,21 @@ INSTALL_PLANTS = [
      "             + N'DENY TAKE OWNERSHIP ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';';\n", "        @sql = N'SELECT 1;';\n", "agents"),
     ("the proof of the DENY for the agents' logins does not stop the install (#384)", "        THROW 50011, @message, 1;\n", "        PRINT @message;\n", "agents"),
     ("the proof does not stop a login that holds CONTROL on master, which a DENY on the procedure does not lower (#384 round 2, F3)",
-     "    IF @alter + @control + @take + @master_control + @synonym > 0\n", "    IF @alter + @control + @take + @synonym > 0\n", "agents"),
+     "    IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0\n", "    IF @alter + @control + @take + @synonym + @schema + @trigger > 0\n", "agents"),
     ("install.sql does not deny CREATE SYNONYM to the agents' principal in the copy, so a synonym made after the checks reads the harness's temp tables (#384 round 3, F8)",
      "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'SELECT 1;';", "synonym"),
     ("the proof does not read CREATE SYNONYM in the copy for the agents' logins (#384 round 3, F8)",
      "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)", "@synonym = 0", "proofsynonym"),
+    ("install.sql does not deny CREATE SCHEMA to the agents' principal in the copy, so that its login makes a schema, switches the storage of a table of the snapshot into a table of it, changes rows and switches it back (#391)",
+     "N'DENY CREATE SCHEMA TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'SELECT 1;';", "schemadeny"),
+    ("install.sql does not deny ALTER ANY DATABASE DDL TRIGGER to the agents' principal in the copy (#391)",
+     "N'DENY ALTER ANY DATABASE DDL TRIGGER TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'SELECT 1;';", "triggerdeny"),
+    ("the proof does not read CREATE SCHEMA in the copy for the agents' logins (#391)",
+     "@schema = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SCHEMA'), 1)", "@schema = 0", "proofsynonym"),
+    ("the proof does not read ALTER ANY DATABASE DDL TRIGGER in the copy for the agents' logins (#391)",
+     "@trigger = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'ALTER ANY DATABASE DDL TRIGGER'), 1)", "@trigger = 0", "proofsynonym"),
+    ("the proof of the owners does not stop the install when the agents' principal or a role of it owns a schema or an object (#391)",
+     "THROW 50013, @message, 1;", "PRINT @message;", "owners"),
     ("install.sql does not refuse a three-part name", "        OR d.referenced_database_name IS NOT NULL\n", "", "names"),
     ("install.sql does not refuse a one-part name of a user object (EXECUTE awl_test_proc;)",
      "        OR\n        (\n            d.referenced_database_name IS NULL\n            AND d.referenced_id IS NULL\n            AND EXISTS\n"
@@ -5260,12 +5292,12 @@ OFFLINE_INSTALL_PLANTS = [
     ("t6: the proof counts an answer of NULL as no right (#384 D4)", "INSTALL_TEXT",
      "@alter = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER'), 1)", "@alter = HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER')",
      "problems_install_master_rights", "does not read ALTER with ISNULL"),
-    ("t6: the proof throws only for a sum above 99 (#384 D4)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
-     "IF @alter + @control + @take + @master_control + @synonym > 99", "problems_install_master_rights", "is not under IF @alter"),
-    ("t6: the proof leaves CONTROL on master out of the condition (#384 round 2, F3)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
-     "IF @alter + @control + @take + @synonym > 0", "problems_install_master_rights", "is not under IF @alter"),
-    ("t6: the proof leaves CREATE SYNONYM out of the condition (#384 round 3, F8)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
-     "IF @alter + @control + @take + @master_control > 0", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: the proof throws only for a sum above 99 (#384 D4)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0",
+     "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 99", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: the proof leaves CONTROL on master out of the condition (#384 round 2, F3)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0",
+     "IF @alter + @control + @take + @synonym + @schema + @trigger > 0", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: the proof leaves CREATE SYNONYM out of the condition (#384 round 3, F8)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0",
+     "IF @alter + @control + @take + @master_control + @schema + @trigger > 0", "problems_install_master_rights", "is not under IF @alter"),
     ("t6: install.sql makes no DENY of CREATE SYNONYM (#384 round 3, F8)", "INSTALL_TEXT", "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';",
      "N'SELECT 1;';", "problems_install_master_rights", "has 0 batches with a DENY CREATE SYNONYM TO"),
     ("t6: the DENY of CREATE SYNONYM goes to fix_test and not to the agents' principal (#384 round 3, F8)", "INSTALL_TEXT", "QUOTENAME(N'$(agents_principal)') + N';';",
@@ -5325,6 +5357,17 @@ OFFLINE_INSTALL_PLANTS += [
      "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
     ("C391-18 install.sql leaves the hobt_id out of the row_count value of the snapshot", "INSTALL_TEXT", "                        THEN CONVERT(nvarchar(max), p.hobt_id)\n",
      "                        THEN CONVERT(nvarchar(max), p.partition_number)\n", "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
+    ("t6: install.sql makes no DENY of CREATE SCHEMA (#391)", "INSTALL_TEXT", "N'DENY CREATE SCHEMA TO ' + QUOTENAME(N'$(agents_principal)') + N';';",
+     "N'SELECT 1;';", "problems_install_master_rights", "with the DENY of CREATE SCHEMA and of ALTER ANY DATABASE DDL TRIGGER"),
+    ("t6: install.sql makes no DENY of ALTER ANY DATABASE DDL TRIGGER (#391)", "INSTALL_TEXT",
+     "N'DENY ALTER ANY DATABASE DDL TRIGGER TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'SELECT 1;';", "problems_install_master_rights",
+     "with the DENY of CREATE SCHEMA and of ALTER ANY DATABASE DDL TRIGGER"),
+    ("t6: the proof does not read CREATE SCHEMA (#391)", "INSTALL_TEXT", "@schema = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SCHEMA'), 1)", "@schema = 0",
+     "problems_install_master_rights", "does not read CREATE SCHEMA in the copy"),
+    ("t6: the proof of the owners does not stop the install (#391)", "INSTALL_TEXT", "THROW 50013, @message, 1;", "PRINT @message;", "problems_install_master_rights",
+     "has 0 batches with a THROW 50013"),
+    ("C391-21 install.sql leaves the database DDL triggers out of the snapshot", "INSTALL_TEXT", "        WHERE tr.parent_class = 0", "        WHERE tr.parent_class = 99",
+     "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
     # #514 (field-2 finding 1): plants of the guard batch that left every piece of the case standing
     ("t5: the guard reads another login (#514)", "INSTALL_TEXT", LOGIN_GUARD, LOGIN_GUARD.replace("WHERE sl.name = N'fix_test';", "WHERE sl.name = N'fix_test_x';"),
      "problems_install_refuses_an_unset_password", "is not the pinned text"),
@@ -5401,7 +5444,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 533
+PLANT_TOTAL = 544
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -6614,6 +6657,94 @@ class LiveTests(unittest.TestCase):
             code, text = self.run_install_sql()
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_denies_create_schema_and_ddl_triggers_to_the_agents_login(self):
+        self.install_sql_denies_create_schema_and_ddl_triggers(INSTALL_SQL)
+
+    def install_sql_denies_create_schema_and_ddl_triggers(self, install_sql):
+        """#391 round 2 (field-2, High 1): with CREATE SCHEMA the agents' login makes a schema that it owns, a table in it, moves the storage of dbo.Posts
+        into it with ALTER TABLE ... SWITCH, changes rows there with the owner's rights and moves the storage back, with the hobt_id and the row count of
+        dbo.Posts as before. After the install the same text stops at CREATE SCHEMA (Msg 15247), and the admin reads the same count of rows with
+        Score <= 0 before and after. The agents' login also fails to make a database DDL trigger. The DENY of an earlier install is lifted first, so
+        that a planted install with no DENY leaves the right in place and the text runs (and is undone, with the scores put back, in the teardown)."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        as_agents = "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
+        low = use + "SET NOCOUNT ON;\nSELECT CONCAT(N'low|', COUNT_BIG(*)) FROM dbo.Posts AS p WHERE p.Score <= 0;\nGO\n"
+        trigger = use + "SET NOCOUNT ON;\nSELECT CONCAT(N'triggers|', COUNT_BIG(*)) FROM sys.triggers AS tr WHERE tr.parent_class = 0 AND tr.name = N'awl_f2_trg';\nGO\n"
+        trip = (use + as_agents + "CREATE SCHEMA f2own AUTHORIZATION awl_agents;\nGO\n"
+                "SELECT TOP (0) p.* INTO f2own.posts_out FROM dbo.Posts AS p;\n"
+                "ALTER TABLE f2own.posts_out ADD CONSTRAINT PK_f2own_posts_out PRIMARY KEY CLUSTERED (Id);\n"
+                "ALTER TABLE dbo.Posts SWITCH TO f2own.posts_out;\n"
+                "UPDATE po SET po.Score = ISNULL(ABS(po.Score) + 1, 0) FROM f2own.posts_out AS po;\n"
+                "ALTER TABLE f2own.posts_out SWITCH TO dbo.Posts;\n"
+                "DROP TABLE f2own.posts_out;\nGO\nDROP SCHEMA f2own;\nGO\n")
+        teardown = (use + "DROP TRIGGER IF EXISTS awl_f2_trg ON DATABASE;\nGO\n"
+                    "IF OBJECT_ID(N'f2own.posts_out', N'U') IS NOT NULL\nBEGIN\n    ALTER TABLE f2own.posts_out SWITCH TO dbo.Posts;\n    DROP TABLE f2own.posts_out;\nEND;\n"
+                    "IF SCHEMA_ID(N'f2own') IS NOT NULL\nBEGIN\n    DROP SCHEMA f2own;\nEND;\n"
+                    "IF OBJECT_ID(N'dbo.awl_f2_save', N'U') IS NOT NULL\nBEGIN\n"
+                    "    UPDATE p SET p.Score = sv.Score FROM dbo.Posts AS p JOIN dbo.awl_f2_save AS sv ON sv.Id = p.Id;\n    DROP TABLE dbo.awl_f2_save;\nEND;\nGO\n")
+        try:
+            code, text = live_admin(teardown)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + "SELECT p.Id, p.Score INTO dbo.awl_f2_save FROM dbo.Posts AS p;\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + "REVOKE CREATE SCHEMA FROM [awl_agents];\nREVOKE ALTER ANY DATABASE DDL TRIGGER FROM [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, "the DENY of an earlier install could not be lifted: " + text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertEqual(code, 0, "the install failed: " + text[:600])
+            code, before = live_admin(low)
+            self.assertEqual(code, 0, before[:300])
+            code, text = live_admin(trip)
+            self.assertNotEqual(code, 0, "the round trip of the agents' login ran: " + text[:300])
+            self.assertIn("Msg 15247", text, "the round trip did not stop at CREATE SCHEMA: " + text[:300])
+            code, after = live_admin(low)
+            self.assertEqual(code, 0, after[:300])
+            self.assertEqual(re.search(r"low\|(\d+)", before).group(1), re.search(r"low\|(\d+)", after).group(1), "the rows of dbo.Posts changed")
+            code, text = live_admin(use + as_agents + "CREATE TRIGGER awl_f2_trg ON DATABASE FOR DROP_SYNONYM AS RETURN;\nGO\n")
+            self.assertNotEqual(code, 0, "the agents' login made a database DDL trigger: " + text[:300])
+            self.assertIn("permission denied", text.lower())
+            code, text = live_admin(trigger)
+            self.assertIn("triggers|0", text, "a database DDL trigger was made")
+        finally:
+            code, text = live_admin(teardown)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_stops_when_the_agents_user_or_a_role_of_it_owns_a_schema_or_an_object(self):
+        self.install_sql_proof_stops_for_an_owned_schema_and_object(INSTALL_SQL)
+
+    def install_sql_proof_stops_for_an_owned_schema_and_object(self, install_sql):
+        """#391 round 2: a DENY of CREATE SCHEMA does not take a schema that was made before it. The install stops with error 50013 and names the
+        schema when the agents' user owns one, when a role that it is a member of (not a fixed role) owns one, and the table when the agents' user owns
+        a table. The clean install passes after each is dropped."""
+        use = f"USE [{SETTINGS['database']}];\nGO\n"
+        drop = (use + "DROP TABLE IF EXISTS dbo.awl_own_t;\nIF SCHEMA_ID(N'awl_own1') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_own1;\nEND;\n"
+                "IF SCHEMA_ID(N'awl_own2') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_own2;\nEND;\n"
+                "IF DATABASE_PRINCIPAL_ID(N'awl_role_o') IS NOT NULL\nBEGIN\n    DROP ROLE awl_role_o;\nEND;\nGO\n")
+        shapes = (("a schema of the agents' user", "CREATE SCHEMA awl_own1 AUTHORIZATION awl_agents;\nGO\n", "awl_own1 (owner awl_agents)"),
+                  ("a schema of a role that the agents' user is a member of",
+                   "CREATE ROLE awl_role_o;\nGO\nALTER ROLE awl_role_o ADD MEMBER awl_agents;\nGO\nCREATE SCHEMA awl_own2 AUTHORIZATION awl_role_o;\nGO\n", "awl_own2 (owner awl_role_o)"),
+                  ("a table that the agents' user owns", "CREATE TABLE dbo.awl_own_t (a integer NOT NULL);\nGO\nALTER AUTHORIZATION ON OBJECT::dbo.awl_own_t TO awl_agents;\nGO\n",
+                   "dbo.awl_own_t (owner awl_agents)"))
+        try:
+            for label, make, found in shapes:
+                with self.subTest(owned=label):
+                    code, text = live_admin(drop)
+                    self.assertEqual(code, 0, text[:300])
+                    code, text = live_admin(use + make)
+                    self.assertEqual(code, 0, text[:300])
+                    code, text = self.run_install_sql(install_sql)
+                    self.assertNotEqual(code, 0, f"the install passed with {label}: " + text[:600])
+                    self.assertIn(found, text)
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no right can be made")
     def test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy(self):
         self.install_sql_proof_stops_for_create_synonym(INSTALL_SQL)
@@ -6631,7 +6762,7 @@ class LiveTests(unittest.TestCase):
             code, text = self.run_install_sql(install_sql)
             self.assertNotEqual(code, 0, "the install passed with the agents' login in sysadmin: " + text[:600])
             self.assertIn("holds a right that the DENY does not remove", text)
-            self.assertIn(f"in {database}: CREATE SYNONYM 1)", text)
+            self.assertIn(f"in {database}: CREATE SYNONYM 1, CREATE SCHEMA 1, ALTER ANY DATABASE DDL TRIGGER 1)", text)
         finally:
             code, text = live_admin(USE_MASTER + "IF IS_SRVROLEMEMBER(N'sysadmin', N'awl_agents') = 1\nBEGIN\n    ALTER SERVER ROLE sysadmin DROP MEMBER [awl_agents];\nEND;\nGO\n")
             self.assertEqual(code, 0, "the login could not be taken out of sysadmin: " + text[:300])
@@ -6933,7 +7064,7 @@ if SETTINGS is not None and os.environ.get("FIX_TEST_ADMIN_SQLCMD"):
 
     fix_test.call_sqlcmd = call_sqlcmd_after_a_retake
 
-CATALOG_DROP = ("DROP VIEW IF EXISTS dbo.awl_cat_v;\nDROP PROCEDURE IF EXISTS dbo.awl_cat_p;\nDROP TABLE IF EXISTS dbo.awl_cat_t;\nDROP TABLE IF EXISTS dbo.awl_cat_e;\nDROP TABLE IF EXISTS dbo.awl_cat_sw;\nDROP TABLE IF EXISTS dbo.awl_cat_out;\nDROP TABLE IF EXISTS dbo.awl_cat_k;\nGO\n")
+CATALOG_DROP = ("DROP VIEW IF EXISTS dbo.awl_cat_v;\nDROP PROCEDURE IF EXISTS dbo.awl_cat_p;\nDROP TABLE IF EXISTS dbo.awl_cat_t;\nDROP TABLE IF EXISTS dbo.awl_cat_e;\nDROP TABLE IF EXISTS dbo.awl_cat_sw;\nDROP TABLE IF EXISTS dbo.awl_cat_out;\nDROP TABLE IF EXISTS dbo.awl_cat_k;\nDROP TRIGGER IF EXISTS awl_cat_trg ON DATABASE;\nGO\n")
 CATALOG_BASE = ("SET QUOTED_IDENTIFIER ON;\nGO\n"
                 "CREATE TABLE dbo.awl_cat_t (a integer NOT NULL, b integer NOT NULL);\nINSERT dbo.awl_cat_t (a, b) VALUES (1, 1), (2, 2), (3, 3);\n"
                 "CREATE TABLE dbo.awl_cat_e (a integer NOT NULL, b integer NOT NULL);\nGO\n"
@@ -6969,7 +7100,7 @@ CATALOG_REFUSED = [
      ["module dbo.awl_cat_p changed"]),
     ("a new synonym (made by the admin, since the login of the agents may not)", "admin", "CREATE SYNONYM dbo.awl_cat_sy FOR dbo.Posts;", "DROP SYNONYM dbo.awl_cat_sy;",
      ["object dbo.awl_cat_sy added", "synonym dbo.awl_cat_sy added"]),
-    ("a new schema", "agents", "CREATE SCHEMA awl_cat_s AUTHORIZATION awl_agents;", "DROP SCHEMA awl_cat_s;", ["schema awl_cat_s added"]),
+    ("a new schema (made by the admin, since the login of the agents may not)", "admin", "CREATE SCHEMA awl_cat_s AUTHORIZATION awl_agents;", "DROP SCHEMA awl_cat_s;", ["schema awl_cat_s added"]),
     ("a new user type", "agents", "CREATE TYPE dbo.awl_cat_ty FROM varchar(20) NOT NULL;", "DROP TYPE dbo.awl_cat_ty;", ["type dbo.awl_cat_ty added"]),
     ("a new sequence", "agents", "CREATE SEQUENCE dbo.awl_cat_q AS integer START WITH 1;", "DROP SEQUENCE dbo.awl_cat_q;",
      ["object dbo.awl_cat_q added", "sequence dbo.awl_cat_q added"]),
@@ -7073,6 +7204,28 @@ class CatalogLiveTests(unittest.TestCase):
                 finally:
                     self.admin(undo, expect_ok=False)
                     self.retake()
+
+    def test_a_database_ddl_trigger_that_is_made_altered_or_disabled_is_refused(self):
+        """#391 round 2: the agents may not make a database DDL trigger (ALTER ANY DATABASE DDL TRIGGER is denied), and one that the admin makes (standing in for
+        one that was made before the DENY) is a row of the snapshot of its own kind, so a new trigger, a DISABLE and an ALTER of it are each refused."""
+        code, text = self.agents("CREATE TRIGGER awl_cat_trg0 ON DATABASE FOR DROP_SYNONYM AS RETURN;")
+        self.assertNotEqual(code, 0, "the agents' login made a database DDL trigger: " + text[:300])
+        self.assertIn("permission denied", text.lower())
+        try:
+            self.assert_passes("before")
+            self.admin("CREATE TRIGGER awl_cat_trg ON DATABASE FOR DROP_SYNONYM AS RETURN;\nGO\n")
+            self.assert_refused("a trigger made", ["database_ddl_trigger awl_cat_trg added"])
+            self.retake()
+            self.assert_passes("the trigger is in the snapshot")
+            self.admin("DISABLE TRIGGER awl_cat_trg ON DATABASE;\nGO\n")
+            self.assert_refused("a trigger disabled", ["database_ddl_trigger awl_cat_trg changed"])
+            self.admin("ENABLE TRIGGER awl_cat_trg ON DATABASE;\nGO\n")
+            self.assert_passes("the trigger is enabled again")
+            self.admin("ALTER TRIGGER awl_cat_trg ON DATABASE FOR DROP_SYNONYM AS DECLARE @x integer = 1;\nGO\n")
+            self.assert_refused("a trigger altered", ["database_ddl_trigger awl_cat_trg changed"])
+        finally:
+            self.admin("DROP TRIGGER IF EXISTS awl_cat_trg ON DATABASE;\nGO\n", expect_ok=False)
+            self.retake()
 
     def test_index_work_passes_and_dropping_the_index_passes(self):
         for label, change, undo in CATALOG_PASSES:
@@ -7271,7 +7424,9 @@ class LiveCatalogPlantedDefectTests(unittest.TestCase):
         # (description, text of CATALOG_SELECT, its change, the live case that must fail, what the failure must hold). The SELECT is patched for both sides,
         # since the retake of the case reads it too, so the step sees what the change leaves out and ends ok.
         ("C391-19 the SELECT leaves the hobt_id out of the row_count value", "                        THEN CONVERT(nvarchar(max), p.hobt_id)\n",
-         "                        THEN CONVERT(nvarchar(max), p.partition_number)\n", "test_truncate_and_switch_that_keep_the_row_count_and_change_a_value_are_refused")]
+         "                        THEN CONVERT(nvarchar(max), p.partition_number)\n", "test_truncate_and_switch_that_keep_the_row_count_and_change_a_value_are_refused"),
+        ("C391-22 the SELECT leaves the database DDL triggers out", "        WHERE tr.parent_class = 0", "        WHERE tr.parent_class = 99",
+         "test_a_database_ddl_trigger_that_is_made_altered_or_disabled_is_refused")]
 
     def test_the_live_cases_fail_when_the_select_leaves_the_hobt_id_out(self):
         for description, old, new, method in self.LIVE_SELECT_PLANTS:
@@ -7304,6 +7459,9 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "named": ("install_sql_refuses_a_copy_with_an_object_of_the_name", "test_install_sql_refuses_a_copy_that_holds_an_object_of_that_name"),
                  "agents": ("install_sql_denies_the_agents_logins_in_master", "test_install_sql_denies_the_agents_logins_in_master_and_its_proof_fails_without_the_deny"),
                  "synonym": ("install_sql_denies_create_synonym", "test_install_sql_denies_create_synonym_to_the_agents_login"),
+                 "schemadeny": ("install_sql_denies_create_schema_and_ddl_triggers", "test_install_sql_denies_create_schema_and_ddl_triggers_to_the_agents_login"),
+                 "triggerdeny": ("install_sql_denies_create_schema_and_ddl_triggers", "test_install_sql_denies_create_schema_and_ddl_triggers_to_the_agents_login"),
+                 "owners": ("install_sql_proof_stops_for_an_owned_schema_and_object", "test_install_sql_stops_when_the_agents_user_or_a_role_of_it_owns_a_schema_or_an_object"),
                  "proofsynonym": ("install_sql_proof_stops_for_create_synonym", "test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy"),
                  "names": ("install_sql_refuses_a_harness_that_names", "test_install_sql_refuses_a_harness_that_calls_a_user_object"),
                  "denies": ("install_sql_leaves_the_step_refused", "test_a_refused_or_failed_install_leaves_the_step_refused"),
