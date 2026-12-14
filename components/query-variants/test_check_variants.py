@@ -232,8 +232,13 @@ R_NONE = ("the text reads none of the objects that the original reads, so its re
 
 
 def r_literals(count, base):
-    return (f"the text holds {count} literals, more than the {base} of the original plus 10, so it may type out results instead of reading "
-            "them, and the check refuses it")
+    return (f"the text holds {count} literals (a long one counts one for each 10 characters), more than the {base} of the original plus 10, so it may "
+            "type out results instead of reading them, and the check refuses it")
+
+
+def margin_case(original, sql, count, base):
+    """The expected output for one variant 'a' that is refused by the margin of literals only."""
+    return (dict(INPUT, original_sql=original), one(sql), out("ok", reasons=[f"variant 'a': {r_literals(count, base)}"]))
 
 
 def unnamed(sql, *shown, original=ORIGINAL):
@@ -3336,8 +3341,8 @@ def cases():
     ev("390-a-rewrite-that-adds-3-literals-passes", accepted(
         "SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 AND p.Score > 1 AND p.Score < 100000 AND p.ViewCount >= 2 ORDER BY p.Score DESC"))
     in20 = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(i) for i in range(1, 21)) + ")"
-    in30 = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(i) for i in range(1, 31)) + ") ORDER BY p.Score DESC"
-    in31 = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(i) for i in range(1, 32)) + ") ORDER BY p.Score DESC"
+    in30 = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(i) for i in range(101, 131)) + ") ORDER BY p.Score DESC"
+    in31 = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(str(i) for i in range(101, 132)) + ") ORDER BY p.Score DESC"
     ev("390-30-literals-against-20-pass", named(in30, original=in20))
     ev("390-31-literals-against-20-are-refused", (dict(INPUT, original_sql=in20), one(in31), out("ok", reasons=[f"variant 'a': {r_literals(31, 20)}"])))
     ev("390-literals-in-comments-do-not-count", accepted(
@@ -3350,7 +3355,46 @@ def cases():
         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score IN (" + ", ".join(f"-{i}" for i in range(1, 12)) + ")"))
     ev("390-a-literal-under-exec-counts-as-the-literals-inside-it", refused(
         "EXEC (N'SELECT p.Id FROM dbo.Posts AS p WHERE p.OwnerUserId = 22656 AND p.Id IN (" + ", ".join(str(i) for i in range(1, 13)) + ")');",
-        r_write("EXEC"), r_literals(13, 1)))
+        r_write("EXEC"), r_literals(12, 1)))
+    # #390, the weight of a literal: one for each 10 characters of its text, rounded up, at least one
+    o0 = "SELECT p.Id FROM dbo.Posts AS p"
+    one_string = lambda n: "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = '" + "a" * n + "'"
+    one_hex = lambda digits: "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id = 0x" + "a" * digits
+    ev("390-a-string-of-100-characters-passes", named(one_string(100), original=o0))
+    ev("390-a-string-of-101-characters-is-refused", margin_case(o0, one_string(101), 11, 0))
+    ev("390-a-doubled-quote-in-a-string-of-100-characters-is-one-character", named(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = '" + "a" * 98 + "''" + "a" + "'", original=o0))
+    ev("390-a-0x-literal-of-100-characters-passes", named(one_hex(98), original=o0))
+    ev("390-a-0x-literal-of-102-characters-is-refused", margin_case(o0, one_hex(100), 11, 0))
+    json_rows = "[" + ",".join('{"c1":%d,"c2":%d}' % (i, i * 10) for i in range(1, 11)) + "]"
+    ev("390-openjson-of-one-string-and-a-read-in-where-exists-is-refused", margin_case(
+        o0, "SELECT j.c1, j.c2 FROM OPENJSON(N'" + json_rows + "') WITH (c1 int, c2 int) AS j WHERE EXISTS (SELECT 1 FROM dbo.Posts AS p)",
+        -(-len(json_rows) // 10) + 1, 0))
+    ev("390-openjson-of-gzip-in-a-0x-literal-is-refused", margin_case(
+        o0, "SELECT j.c1, j.c2 FROM OPENJSON(CONVERT(varchar(max), DECOMPRESS(0x" + "1f8b" * 100 + "))) WITH (c1 integer, c2 bigint) AS j "
+        "WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p)", -(-(2 + 400) // 10) + 2, 0))
+    split_text = "1,2,3,4,5,6,7,8,9," * 12
+    ev("390-string-split-of-one-long-string-is-refused", margin_case(
+        o0, "SELECT s.value FROM STRING_SPLIT('" + split_text + "', ',') AS s WHERE EXISTS (SELECT p.Id FROM dbo.Posts AS p)", -(-len(split_text) // 10) + 1, 0))
+    # a literal of the variant with the text of a literal of the original is a reuse: it weighs nothing up to 5 times the original's literals
+    or_original = ("SELECT p.Id FROM dbo.Posts AS p WHERE (p.Score > 1 AND p.ViewCount > 0 AND p.AnswerCount = 3) OR (p.Score > 1 AND p.ViewCount > 0 AND "
+                   "p.AnswerCount = 4) OR (p.Score > 1 AND p.ViewCount > 0 AND p.AnswerCount = 5)")
+    ev("390-an-or-rewritten-as-three-union-arms-that-repeat-the-filters-passes", named(
+        " UNION ".join("SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > 1 AND p.ViewCount > 0 AND p.Score > 1 AND p.ViewCount > 0 AND p.Score > 1 "
+                       f"AND p.ViewCount > 0 AND p.AnswerCount = {n}" for n in (3, 4, 5)), original=or_original))
+    two_original = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > 1 AND p.ViewCount > 0"
+    ev("390-the-filters-of-the-original-in-5-arms-pass", named(" UNION ".join([two_original] * 5), original=two_original))
+    in_zero_one = lambda n: "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(("0", "1")[i % 2] for i in range(n)) + ")"
+    ev("390-22-literals-of-the-originals-own-text-pass-against-2", named(in_zero_one(22), original=two_original))
+    ev("390-23-literals-of-the-originals-own-text-are-refused-against-2", margin_case(two_original, in_zero_one(23), 13, 2))
+    n_original = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = N'a'"
+    ev("390-twelve-strings-n-a-pass-against-one-n-a", named(
+        "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'a'"] * 12) + ")", original=n_original))
+    ev("390-twelve-strings-a-are-no-reuse-of-n-a", margin_case(
+        n_original, "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["'a'"] * 12) + ")", 12, 1))
+    ev("390-an-original-with-an-odbc-escape-keeps-the-source-guard", (
+        dict(INPUT, original_sql="SELECT p.Id FROM dbo.Posts AS p WHERE p.CreationDate > {d '2013-01-01'}"),
+        one("SELECT t.Id FROM (VALUES (1), (2)) AS t (Id)"), out("ok", reasons=[f"variant 'a': {R_NONE}"])))
     ev("390-an-original-that-reads-no-object-has-no-source-guard", named("SELECT 2 AS y, 1 AS x", original="SELECT 1 AS x, 2 AS y"))
     ev("390-a-common-table-expression-over-the-originals-table-is-a-read", named(G1))
     ev("390-a-derived-table-over-the-originals-table-is-a-read", named(
@@ -3395,10 +3439,11 @@ def cases():
             original = "SELECT 12345 AS cqv_no_object"
         elif silent:
             changes = {t: t + "\n;SELECT 1 FROM " + ".".join(sources[0]) for t in silent}
-        most = max(check_variants.literal_count(changes.get(t, t)) for t in texts)
+        most = max(check_variants.variant_literal_count(changes.get(t, t), original) for t in texts)
         base = check_variants.literal_count(original)
         if most > base + check_variants.LITERAL_MARGIN:
-            original += "\n;SELECT " + ", ".join(["0"] * (most - base - check_variants.LITERAL_MARGIN))
+            # one string that weighs what the texts hold beyond the original plus the margin: LITERAL_CHARS characters weigh one
+            original += "\n;SELECT '" + "x" * (check_variants.LITERAL_CHARS * (most - base - check_variants.LITERAL_MARGIN)) + "'"
         if original == args[0]["original_sql"] and not changes:
             continue
         new_items = [dict(item, variant_sql=changes[item["variant_sql"]]) if isinstance(item, dict) and item.get("variant_sql") in changes else item
@@ -6044,7 +6089,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 1504)
+        self.assertGreaterEqual(len(CASES), 1519)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
@@ -6076,18 +6121,27 @@ PLANTS.extend([
      "390-a-common-table-expression-over-the-originals-table-is-a-read"),
     ("390: the margin of literals is 11", "LITERAL_MARGIN = 10", "LITERAL_MARGIN = 11", "390-31-literals-against-20-are-refused"),
     ("390: the literals in comments are counted", "    _, parts, runs, literals = _named_scan(sql)\n",
-     '    _, parts, runs, literals = _named_scan(sql)\n    literals += tuple(("number", None) for _ in re.findall(r"[0-9]+", sql))\n',
+     '    _, parts, runs, literals = _named_scan(sql)\n    literals += tuple(("number", None, 1, m) for m in re.findall(r"[0-9]+", sql))\n',
      "390-literals-in-comments-do-not-count"),
     ("390: a sign before a number is a literal of its own",
-     '                if literals is not None:\n                    literals.append(("number", None))',
-     '                if literals is not None:\n                    literals.extend((("number", None),) * (2 if sql[i - 1:i] in ("-", "+") else 1))',
+     '                if literals is not None:\n                    literals.append(("number", None, len(number.group(0)), number.group(0)))',
+     '                if literals is not None:\n                    literals.extend((("number", None, 1, "x"),) * (2 if sql[i - 1:i] in ("-", "+") else 1))',
      "390-a-sign-before-a-number-is-no-part-of-the-count"),
-    ("390: a doubled quote in a string is two literals",
-     '                literals.append(("string", None if parts is None else len(parts)))',
-     '                literals.extend((("string", None if parts is None else len(parts)),) * (1 + sql[i:end].count("\'\'")))',
-     "390-a-doubled-quote-in-a-string-is-one-literal"),
-    ("390: a literal under EXEC counts as one", 'max(1, literal_count(parts[at])) if kind == "string" and runs else 1', "1",
+    ("390: a doubled quote in a string is two characters", 'len(sql[i + 1:j].replace("\'\'", "\'"))', "len(sql[i + 1:j])",
+     "390-a-doubled-quote-in-a-string-of-100-characters-is-one-character"),
+    ("390: a literal under EXEC counts as one", "        found.extend(inside or ((written, literal_weight(chars)),))",
+     "        found.extend(((written, 1),) if inside else ((written, literal_weight(chars)),))",
      "390-a-literal-under-exec-counts-as-the-literals-inside-it"),
+    ("390: a string counts as one literal however long it is", "found.extend(inside or ((written, literal_weight(chars)),))",
+     'found.extend(inside or ((written, 1 if kind == "string" else literal_weight(chars)),))', "390-a-string-of-101-characters-is-refused"),
+    ("390: a 0x literal counts as one literal however long it is", "found.extend(inside or ((written, literal_weight(chars)),))",
+     'found.extend(inside or ((written, 1 if kind == "number" else literal_weight(chars)),))', "390-a-0x-literal-of-102-characters-is-refused"),
+    ("390: the length of a literal is rounded down", "return max(1, -(-chars // LITERAL_CHARS))", "return max(1, chars // LITERAL_CHARS)",
+     "390-a-string-of-101-characters-is-refused"),
+    ("390: a reuse of a literal of the original is not free", "        if written in held and free > 0:", "        if False:",
+     "390-an-or-rewritten-as-three-union-arms-that-repeat-the-filters-passes"),
+    ("390: a reuse has no cap", "        if written in held and free > 0:", "        if written in held:",
+     "390-23-literals-of-the-originals-own-text-are-refused-against-2")),
 ])
 
 
@@ -6106,7 +6160,7 @@ def catch_problem(description, case, problem, marks):
 
 class PlantedDefects(unittest.TestCase):
     def test_the_number_of_planted_defects(self):
-        self.assertGreaterEqual(len(PLANTS), 1027)
+        self.assertGreaterEqual(len(PLANTS), 1032)
 
     def test_every_plant_is_in_the_source_and_changes_it(self):
         for description, old, new, *_ in PLANTS:

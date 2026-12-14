@@ -1006,9 +1006,10 @@ def within_390(original, text):
         first = next(written for written, key, _, one_part, call, own in reads
                      if key is not None and not fix_test.own_or_built_in(key, one_part, call, own))
         text = text + "\n;SELECT 1 FROM " + first
-    count, base = fix_test.literal_count(text), fix_test.literal_count(original)
+    count, base = fix_test.variant_literal_count(text, original), fix_test.literal_count(original)
     if count is not None and base is not None and count > base + fix_test.LITERAL_MARGIN:
-        original = original + "\n;SELECT " + ", ".join(["0"] * (count - base - fix_test.LITERAL_MARGIN))
+        # one string that weighs what the text holds beyond the original plus the margin: LITERAL_CHARS characters weigh one
+        original = original + "\n;SELECT '" + "x" * (fix_test.LITERAL_CHARS * (count - base - fix_test.LITERAL_MARGIN)) + "'"
     return original, text
 
 
@@ -3100,21 +3101,41 @@ GUARD_390 = ("action.payload.variants[2] variant_sql reads none of the objects t
 
 
 def margin_390(count, base):
-    return (f"action.payload.variants[2] variant_sql holds {count} literals, more than the {base} of the original plus 10, so it may type out results instead of "
-            "reading them, and it is refused")
+    return (f"action.payload.variants[2] variant_sql holds {count} literals (a long one counts one for each 10 characters), more than the {base} of the original "
+            "plus 10, so it may type out results instead of reading them, and it is refused")
+
+
+UNREADABLE_390 = ("the original (the variant with the lowest variant_id) has text that the checks cannot read (an ODBC escape such as {d '...'} or {fn ...}, an "
+                  "unclosed quote, bracket or comment, or a character outside ASCII outside a string), so no variant can be compared with it and the run is refused")
 
 
 def problems_variant_reads_390():
     """#390: a variant reads one of the objects that the original reads, and holds at most the original's literals plus 10."""
     problems = []
 
-    def numbers(n, sign=""):
-        return ", ".join(f"{sign}{i + 1}" for i in range(n))
+    def numbers(n, sign="", start=0):
+        return ", ".join(f"{sign}{start + i + 1}" for i in range(n))
 
-    def in_list(n):
-        return "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + numbers(n) + ");"
+    def in_list(n, start=0):
+        # a variant starts at 100, so that none of its numbers is a reuse of a number of the original
+        return "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + numbers(n, "", start) + ");"
 
     rows = ", ".join(f"({i}, {i})" for i in range(1, 13))
+    json_rows = "[" + ",".join('{"c1":%d,"c2":%d}' % (i, i * 10) for i in range(1, 11)) + "]"
+    two_original = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > 1 AND p.ViewCount > 0;"
+    two_arm = "SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > 1 AND p.ViewCount > 0"
+    or_original = ("SELECT p.Id FROM dbo.Posts AS p WHERE (p.Score > 1 AND p.ViewCount > 0 AND p.AnswerCount = 3) OR (p.Score > 1 AND p.ViewCount > 0 AND "
+                   "p.AnswerCount = 4) OR (p.Score > 1 AND p.ViewCount > 0 AND p.AnswerCount = 5);")
+
+    def one_string(n):
+        return "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = '" + "a" * n + "';"
+
+    def one_hex(digits):
+        return "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id = 0x" + "a" * digits + ";"
+
+    def in_zero_one(n):
+        return "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + ", ".join(("0", "1")[i % 2] for i in range(n)) + ");"
+
     cases = [
         ("the rows typed out as VALUES, with no read", UNNAMED_ORIGINAL,
          "SELECT t.Id, t.Score FROM (VALUES (1, 10), (2, 20), (3, 30)) AS t (Id, Score);", [GUARD_390]),
@@ -3122,16 +3143,41 @@ def problems_variant_reads_390():
          "SELECT TOP (1) p.Id, p.Score FROM dbo.Posts AS p UNION ALL SELECT t.Id, t.Score FROM (VALUES " + rows + ") AS t (Id, Score);", [margin_390(25, 1)]),
         ("a rewrite that adds 3 literals", UNNAMED_ORIGINAL,
          "SELECT TOP (50) p.Id, p.Score FROM dbo.Posts AS p WHERE p.Score > 1 AND p.Id <> 2 AND p.Id <> 3 ORDER BY p.Score DESC, p.Id;", []),
-        ("30 literals against 20", in_list(20), in_list(30), []),
-        ("31 literals against 20", in_list(20), in_list(31), [margin_390(31, 20)]),
+        ("30 literals against 20", in_list(20), in_list(30, 100), []),
+        ("31 literals against 20", in_list(20), in_list(31, 100), [margin_390(31, 20)]),
         ("40 numbers in a block comment and 40 in a line comment", UNNAMED_ORIGINAL,
          UNNAMED_ORIGINAL + " /* " + numbers(40) + " */\n-- " + numbers(40), []),
         ("ten strings with a doubled quote, N'it''s'", "SELECT p.Id FROM dbo.Posts AS p;",
          "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'it''s'"] * 10) + ");", []),
         ("eleven strings with a doubled quote", "SELECT p.Id FROM dbo.Posts AS p;",
          "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'it''s'"] * 11) + ");", [margin_390(11, 0)]),
-        ("a long string is one literal", "SELECT p.Id FROM dbo.Posts AS p;",
-         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = '" + "a, b, 1, 2 " * 500 + "';", []),
+        ("a string of 100 characters against an original with none", "SELECT p.Id FROM dbo.Posts AS p;", one_string(100), []),
+        ("a string of 101 characters", "SELECT p.Id FROM dbo.Posts AS p;", one_string(101), [margin_390(11, 0)]),
+        ("a string of 100 characters with a doubled quote that is one character", "SELECT p.Id FROM dbo.Posts AS p;",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = '" + "a" * 98 + "''" + "a" + "';", []),
+        ("a 0x literal of 100 characters", "SELECT p.Id FROM dbo.Posts AS p;", one_hex(98), []),
+        ("a 0x literal of 102 characters", "SELECT p.Id FROM dbo.Posts AS p;", one_hex(100), [margin_390(11, 0)]),
+        ("rows as JSON in one string, read by OPENJSON, with a read of the table in WHERE EXISTS", UNNAMED_ORIGINAL,
+         "SELECT j.c1, j.c2 FROM OPENJSON(N'" + json_rows + "') WITH (c1 int, c2 int) AS j WHERE EXISTS (SELECT 1 FROM dbo.Posts AS p);",
+         [margin_390(-(-len(json_rows) // 10) + 1, 1)]),
+        ("rows as gzip in a 0x literal under DECOMPRESS and OPENJSON", UNNAMED_ORIGINAL,
+         "SELECT j.c1, j.c2 FROM OPENJSON(CONVERT(varchar(max), DECOMPRESS(0x" + "1f8b" * 100 + "))) WITH (c1 integer, c2 bigint) AS j "
+         "WHERE EXISTS (SELECT 1/0 FROM dbo.Posts AS p);", [margin_390(-(-(2 + 400) // 10) + 2, 1)]),
+        ("one long string cut by STRING_SPLIT", "SELECT p.Id FROM dbo.Posts AS p;",
+         "SELECT s.value FROM STRING_SPLIT('" + "1,2,3,4,5,6,7,8,9," * 12 + "', ',') AS s WHERE EXISTS (SELECT p.Id FROM dbo.Posts AS p);",
+         [margin_390(-(-len("1,2,3,4,5,6,7,8,9," * 12) // 10) + 1, 0)]),
+        ("an original that cannot be cut: an ODBC date escape", "SELECT p.Id FROM dbo.Posts AS p WHERE p.CreationDate > {d '2013-01-01'};",
+         "SELECT t.Id FROM (VALUES (1), (2)) AS t (Id);", [UNREADABLE_390]),
+        ("the original's three OR arms rewritten as three UNION arms that repeat its filters (21 literals against 9)", or_original,
+         " UNION ".join("SELECT p.Id FROM dbo.Posts AS p WHERE p.Score > 1 AND p.ViewCount > 0 AND p.Score > 1 AND p.ViewCount > 0 AND p.Score > 1 "
+                        f"AND p.ViewCount > 0 AND p.AnswerCount = {n}" for n in (3, 4, 5)) + ";", []),
+        ("the filters of the original repeated in 5 arms", two_original, " UNION ".join([two_arm] * 5) + ";", []),
+        ("22 literals of the original's own text against an original with 2", two_original, in_zero_one(22), []),
+        ("23 literals of the original's own text against an original with 2", two_original, in_zero_one(23), [margin_390(13, 2)]),
+        ("twelve strings N'a' against an original that holds N'a' once", "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = N'a';",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["N'a'"] * 12) + ");", []),
+        ("twelve strings 'a' against an original that holds N'a' once", "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title = N'a';",
+         "SELECT p.Id FROM dbo.Posts AS p WHERE p.Title IN (" + ", ".join(["'a'"] * 12) + ");", [margin_390(12, 1)]),
         ("ten negative numbers", "SELECT p.Id FROM dbo.Posts AS p;",
          "SELECT p.Id FROM dbo.Posts AS p WHERE p.Id IN (" + numbers(10, "-") + ");", []),
         ("an original that reads no object and a variant that reads none", "SELECT 1 AS a;", "SELECT 2 AS a;", []),
@@ -3966,13 +4012,24 @@ DEFECTS = [
                       'mine, theirs = objects_read(sql.rsplit(")", 1)[-1]), objects_read(original)\n    if mine is None or theirs is None:'),
      "problems_variant_reads_390"),
     ("V390-3 the margin of literals is 11", "LITERAL_MARGIN", 11, "problems_variant_reads_390"),
-    ("V390-4 the numbers in comments are counted", "literal_count",
-     planted_function("literal_count", '    return strings + len(LITERAL_NUMBER.findall("".join(rest)))', "    return strings + len(LITERAL_NUMBER.findall(sql))"),
-     "problems_variant_reads_390"),
+    ("V390-4 the numbers in comments are counted", "literal_list",
+     planted_function("literal_list", 'LITERAL_NUMBER.finditer("".join(rest))', "LITERAL_NUMBER.finditer(sql)"), "problems_variant_reads_390"),
     ("V390-5 a sign before a number is a literal of its own", "LITERAL_NUMBER", re.compile("[-+](?=[0-9.])|" + fix_test.LITERAL_NUMBER.pattern, re.IGNORECASE),
      "problems_variant_reads_390"),
-    ("V390-6 a doubled quote in a string is two literals", "literal_count",
-     planted_function("literal_count", "            strings += 1", "            strings += 1 + text.count(\"''\")"), "problems_variant_reads_390"),
+    ("V390-6 a doubled quote in a string is two characters", "literal_list",
+     planted_function("literal_list", 'text[text.index("\'") + 1:-1].replace("\'\'", "\'")', 'text[text.index("\'") + 1:-1]'), "problems_variant_reads_390"),
+    ("V390-7 a string is one literal however long it is", "literal_list",
+     planted_function("literal_list", 'literal_weight(len(text[text.index("\'") + 1:-1].replace("\'\'", "\'")))', "1"), "problems_variant_reads_390"),
+    ("V390-8 a 0x literal is one literal however long it is", "literal_list",
+     planted_function("literal_list", "literal_weight(len(m.group(0)))", "1"), "problems_variant_reads_390"),
+    ("V390-9 the length of a literal is rounded down", "literal_weight",
+     planted_function("literal_weight", "max(1, -(-chars // LITERAL_CHARS))", "max(1, chars // LITERAL_CHARS)"), "problems_variant_reads_390"),
+    ("V390-10 a reuse of a literal of the original is not free", "variant_literal_count",
+     planted_function("variant_literal_count", "if written in held and free > 0:", "if False:"), "problems_variant_reads_390"),
+    ("V390-11 a reuse has no cap", "variant_literal_count",
+     planted_function("variant_literal_count", "if written in held and free > 0:", "if written in held:"), "problems_variant_reads_390"),
+    ("V390-12 an original that cannot be cut turns the checks off", "check_input",
+     planted_function("check_input", "    if original is not None and sql_tokens(original) is None:", "    if False:"), "problems_variant_reads_390"),
 ]
 # One planted defect for each check of RIGHTS_CHECKS, in its order, with the case of RIGHTS_CASES that names the check.
 RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marker value", "marker of another instance"),
@@ -5306,7 +5363,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 478
+PLANT_TOTAL = 484
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
