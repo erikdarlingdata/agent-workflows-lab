@@ -687,7 +687,9 @@ def check_input(document):
         if isinstance(sql, str) and names_odd_temp_table(sql):
             reasons.append(f"{where} variant_sql has a # name with a character outside ASCII, which the copy's collation can read as a letter of a temp "
                            f"table of the harness ({HARNESS_TEMP_PREFIX}), so a variant must not hold one")
-        if isinstance(sql, str) and original is not None and variant.get("variant_sql") is not original:
+        # a text that the two refusals above hold is refused for them, and is not reported twice
+        if isinstance(sql, str) and original is not None and variant.get("variant_sql") is not original and not names_harness_temp_table(sql) \
+                and not names_odd_temp_table(sql):
             for written, why in unnamed_object_reads(sql, original)[:5]:
                 if why == "unreadable":
                     reasons.append(f"{where} variant_sql has text that the check of the objects it reads cannot cut with certainty (an unclosed quote, bracket or "
