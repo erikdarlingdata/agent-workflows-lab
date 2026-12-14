@@ -1473,11 +1473,12 @@ BUILT_IN_ROWSETS = ("string_split", "openjson", "generate_series")
 # a word that starts dynamic SQL or a call of a procedure, whose objects a text parse cannot read (a string, a variable, a procedure of any name)
 DYNAMIC_WORDS = ("exec", "execute", "sp_executesql")
 # a word that starts a statement, at depth 0: the first one after a WITH list is the statement of the common table expressions, and a second one
-# in the same statement (no ; between) ends their scope, because the end of the statement cannot be told for certain there. SET is not here: UPDATE has one.
-STATEMENT_WORDS = ("select", "insert", "update", "delete", "merge", "declare", "exec", "execute", "drop", "create", "alter", "truncate", "if",
+# in the same statement (no ; between) ends their scope, because the end of the statement cannot be told for certain there. SET is one: a SET statement
+# ends it, and the SET of an UPDATE is allowed by inner_word_allowed.
+STATEMENT_WORDS = ("select", "insert", "update", "delete", "merge", "declare", "set", "exec", "execute", "drop", "create", "alter", "truncate", "if",
                    "while", "begin", "waitfor", "print", "throw")
-# a first word whose statement holds these words again (INSERT ... SELECT, MERGE ... WHEN ... THEN UPDATE)
-INNER_STATEMENT_WORDS = {"insert": ("select",), "merge": ("insert", "update", "delete")}
+# the statement words that a first word's own statement holds once at depth 0: the first SELECT of an INSERT, the first SET of an UPDATE
+FIRST_INNER_WORDS = {"insert": ("select",), "update": ("set",)}
 FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "window", "select")
 
 
@@ -1544,7 +1545,7 @@ def objects_read(sql):
     if tokens is None:
         return None
     reads, ctes, stack, expect, at, dynamic = [], set(), [{"from": False, "opener": ""}], False, 0, False
-    listing, naming, started = False, False, ""
+    listing, naming, started, allow = False, False, "", set()
     while at < len(tokens):
         kind, text = tokens[at][:2]
         low = text.lower() if kind == "word" else ""
@@ -1577,17 +1578,17 @@ def objects_read(sql):
                 if before[0] == "word" and before[1].lower() in ("union", "all", "except", "intersect"):
                     pass
                 elif listing:
-                    listing, naming, started = False, False, low
+                    listing, naming, started, allow = False, False, low, set(FIRST_INNER_WORDS.get(low, ()))
                 elif not started:
-                    started = low
-                elif low not in INNER_STATEMENT_WORDS.get(started, ()):
+                    started, allow = low, set(FIRST_INNER_WORDS.get(low, ()))
+                elif not inner_word_allowed(started, allow, low, before[1].lower() if before[0] == "word" else ""):
                     end_cte_scope(ctes)
             elif low == "go":
                 end_cte_scope(ctes)
-                listing, naming, started = False, False, ""
+                listing, naming, started, allow = False, False, "", set()
         elif top and (kind, text) == ("other", ";"):
             end_cte_scope(ctes)
-            listing, naming, started = False, False, ""
+            listing, naming, started, allow = False, False, "", set()
         if top and kind in NAME_KINDS and cte_name_registered(listing, naming) and at + 1 < len(tokens) \
                 and (tokens[at + 1][:2] == ("other", "(") or (tokens[at + 1][0] == "word" and tokens[at + 1][1].lower() == "as")):
             name = unquote_part(kind, text)
@@ -1614,6 +1615,18 @@ def objects_read(sql):
             stack[-1]["from"] = False
         at += 1
     return reads, dynamic
+
+
+def inner_word_allowed(started, allow, low, before):
+    """True for a statement word that the statement of the first word holds and that does not start another: once, and at its place. An INSERT holds its
+    first SELECT, an UPDATE its first SET (allow holds what is left), and a MERGE holds an INSERT, an UPDATE or a DELETE right after THEN and the SET right
+    after that UPDATE. Any other word ends the scope of the common table expressions."""
+    if started == "merge":
+        return (low in ("insert", "update", "delete") and before == "then") or (low == "set" and before == "update")
+    if low in allow:
+        allow.discard(low)
+        return True
+    return False
 
 
 def end_cte_scope(ctes):

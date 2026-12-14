@@ -1075,6 +1075,13 @@ def problems_unnamed_reads():
          "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) INSERT INTO #r (Id) SELECT c.Id FROM c; SELECT r.Id FROM #r AS r;"),
         ("a common table expression in each of two statements", UNNAMED_ORIGINAL,
          "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id INTO #a FROM c; WITH c AS (SELECT p.Id FROM dbo.Posts AS p) SELECT c.Id FROM c;"),
+        ("a common table expression with an UPDATE, its SET and a FROM of its own statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) UPDATE #t SET Id = c.Id FROM #t AS t JOIN c ON c.Id = t.Id WHERE EXISTS (SELECT 1 FROM c AS z);"),
+        ("a common table expression with an INSERT, its SELECT and a UNION of its own statement", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) INSERT INTO #r (Id) SELECT c.Id FROM c UNION SELECT d.Id FROM c AS d;"),
+        ("a common table expression with a MERGE and two WHEN clauses", UNNAMED_ORIGINAL,
+         "WITH c AS (SELECT p.Id FROM dbo.Posts AS p) MERGE INTO #t AS d USING c AS s ON d.Id = s.Id WHEN MATCHED THEN UPDATE SET d.Id = s.Id "
+         "WHEN NOT MATCHED AND s.Id IN (SELECT x.Id FROM c AS x) THEN INSERT (Id) VALUES (s.Id) WHEN NOT MATCHED BY SOURCE THEN DELETE;"),
         ("a derived table", UNNAMED_ORIGINAL, "SELECT d.Id FROM (SELECT p.Id FROM dbo.Posts AS p) AS d;"),
         ("an alias of a derived table and of an APPLY, with and without AS", UNNAMED_ORIGINAL,
          "SELECT d.Id, a.Id, b.Id FROM (SELECT p.Id FROM dbo.Posts AS p) d CROSS APPLY (SELECT TOP (1) q.Id FROM dbo.Posts AS q) a "
@@ -1123,6 +1130,18 @@ def problems_unnamed_reads():
              "SELECT p.Id FROM dbo.Posts AS p WINDOW w AS (ORDER BY p.Id), cheat AS (ORDER BY p.Id) UNION ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
             ("a name after a comma that is not in a WITH list", UNNAMED_ORIGINAL,
              "SELECT p.Id FROM dbo.Posts AS p ORDER BY p.Id, cheat AS (SELECT 1) UNION ALL SELECT o.c1 FROM cheat AS o;", "cheat"),
+            ("a common table expression name read in a SET statement after its statement", UNNAMED_ORIGINAL,
+             "DECLARE @x nvarchar(max); WITH cheat AS (SELECT 1 AS a) SELECT a INTO #t FROM cheat SET @x = (SELECT o.c1, o.c2 FROM cheat AS o FOR JSON PATH) "
+             "SELECT j.c1, j.c2 FROM OPENJSON(@x) WITH (c1 int, c2 bigint) AS j;", "cheat"),
+            ("a common table expression name read after the SELECT of its INSERT", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) SELECT a FROM cheat SELECT o.c1, o.c2 FROM cheat AS o", "cheat"),
+            ("a common table expression name read after a second SELECT of its INSERT", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) INSERT INTO #t (a) SELECT a FROM cheat UNION SELECT a FROM cheat SELECT o.c1 FROM cheat AS o", "cheat"),
+            ("a common table expression name read after the second SET of its UPDATE", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) UPDATE #t SET a = 1 FROM cheat SET @x = (SELECT o.c1 FROM cheat AS o)", "cheat"),
+            ("a common table expression name read after a DELETE that does not follow THEN", UNNAMED_ORIGINAL,
+             "WITH cheat AS (SELECT 1 AS a) MERGE INTO #t AS d USING cheat AS s ON d.a = s.a WHEN MATCHED THEN DELETE DELETE FROM #u WHERE a IN (SELECT o.c1 FROM cheat AS o)",
+             "cheat"),
             ("a name in a second WITH list that is read in its first statement", UNNAMED_ORIGINAL,
              "WITH a AS (SELECT 1 AS x) SELECT x FROM a; SELECT o.c1 FROM cheat AS o; WITH cheat AS (SELECT 2 AS c1) SELECT c1 FROM cheat;", "cheat")):
         reasons = reasons_of_input(original, text)
@@ -3154,6 +3173,7 @@ def objects_without_column_grants():
 REAL_UNNAMED_READS = fix_test.unnamed_object_reads
 REAL_READ_OBJECT_NAME = fix_test.read_object_name
 REAL_OWN_OR_BUILT_IN = fix_test.own_or_built_in
+REAL_INNER_WORD_ALLOWED = fix_test.inner_word_allowed
 REAL_SQL_TOKENS = fix_test.sql_tokens
 
 
@@ -3589,6 +3609,14 @@ DEFECTS = [
      lambda sql, original: [(w, why) for w, why in REAL_UNNAMED_READS(sql, original) if why != "dynamic"], "problems_unnamed_reads"),
     ("V386-18 the last variant is the original", "original_variant_sql", lambda variants: variants[-1]["variant_sql"], "problems_unnamed_reads"),
     ("V386-22 a common table expression stays in scope after its statement", "end_cte_scope", lambda ctes: None, "problems_unnamed_reads"),
+    ("V386-24 a SET statement stays in the statement of the common table expressions", "inner_word_allowed",
+     lambda started, allow, low, before: low == "set" or REAL_INNER_WORD_ALLOWED(started, allow, low, before), "problems_unnamed_reads"),
+    ("V386-25 the allowance of an INSERT and of an UPDATE is not used up", "inner_word_allowed",
+     lambda started, allow, low, before: low in fix_test.FIRST_INNER_WORDS.get(started, ()) or REAL_INNER_WORD_ALLOWED(started, allow, low, before),
+     "problems_unnamed_reads"),
+    ("V386-26 a MERGE holds its INSERT, UPDATE and DELETE wherever they stand", "inner_word_allowed",
+     lambda started, allow, low, before: (started == "merge" and low in ("insert", "update", "delete", "set")) or REAL_INNER_WORD_ALLOWED(started, allow, low, before),
+     "problems_unnamed_reads"),
     ("V386-23 a name after a comma outside a WITH list registers a common table expression", "cte_name_registered", lambda listing, naming: True,
      "problems_unnamed_reads"),
 ]
@@ -4924,7 +4952,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 444
+PLANT_TOTAL = 447
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
