@@ -39,7 +39,6 @@ import os
 import socket
 import sqlite3
 import struct
-import shutil
 import sys
 import tempfile
 import threading
@@ -49,6 +48,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+from temp_folders import lab_folder, run_and_clean  # noqa: E402
 import interpreter  # noqa: E402
 import morning_check as mc  # noqa: E402
 
@@ -416,33 +416,6 @@ def main():
     print(f"FLAG listen-answer {'PASS' if results and not failed else 'FAIL'}: {len(results) - len(failed)} of {len(results)} "
           f"passed{': ' + ', '.join(failed) if failed else ''}")
     return 1 if failed or not results else 0
-
-
-MADE_FOLDERS = []
-
-
-def lab_folder(prefix):
-    """A temp folder that run_and_clean removes when the run ends."""
-    made = Path(tempfile.mkdtemp(prefix=prefix))
-    MADE_FOLDERS.append(made)
-    return made
-
-
-def run_and_clean(run, *args, keep_failed=True):
-    """Runs run(*args) and removes the folders that lab_folder made once it ends. A run that fails (a result that is not 0, or an
-    exception) keeps them and prints their paths, so the failure can be read."""
-    code = 1
-    try:
-        code = run(*args)
-        return code
-    finally:
-        keep = bool(code) and keep_failed
-        for made in MADE_FOLDERS:
-            if keep:
-                print(f"FLAG kept the folder of the failed run: {made}", file=sys.stderr)
-            else:
-                shutil.rmtree(made, ignore_errors=True)
-        MADE_FOLDERS.clear()
 
 
 if __name__ == "__main__":
