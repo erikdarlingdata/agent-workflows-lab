@@ -121,7 +121,8 @@ GOOD_CHECKS = {
     "instance_settings_on": "0", "instance_settings_on_names": "NULL", "is_trustworthy": "0", "is_db_chaining": "0",
     "harness_exists": "1", "harness_executable": "1", "harness_definition_visible": "1", "harness_sha256": HARNESS_HASH.upper(),
     "harness_unchanged": "1", "harness_executes_as": "0", "harness_signatures": "0", "local_object_absent": "1", "deny_execute_in_copy": "1",
-    "master_changing_rights": "0", "no_temp_synonym": "1", "no_other_deny": "1"}
+    "master_changing_rights": "0", "no_temp_synonym": "1", "no_other_deny": "1",
+    "catalog_snapshot_present": "1", "catalog_differences": "0", "catalog_differences_names": "NULL"}
 
 
 def check_row(**changes):
@@ -636,6 +637,8 @@ def extra(name, count, names=None):
     return {name: str(count), name + "_names": names or "NULL"}
 
 
+CATALOG_NO_SNAPSHOT = 'master.dbo.fix_test_copy_catalog holds no snapshot of this copy for its name and create_date: the copy has no snapshot, or it was made again since. The admin takes one with install.sql, run on the copy with retake_snapshot=1'
+
 RIGHTS_CASES = [
     ("database", {"database_name": "Prod", "database_is_copy": "0"}, ["the connection is in database 'Prod', not the configured copy 'CopyDb'"]),
     ("marker", {"marker_present": "0", "marker_matches": "0"}, ["the database has no extended property agent_workflows_copy"]),
@@ -686,6 +689,14 @@ RIGHTS_CASES = [
     ("no answer for the temp synonym", {"no_temp_synonym": "NULL"}, [TEMP_SYNONYM_REASON]),
     ("other DENY", {"no_other_deny": "0"}, [OTHER_DENY_REASON]),
     ("no answer for the other DENY", {"no_other_deny": "NULL"}, [OTHER_DENY_REASON]),
+    ("no snapshot", {"catalog_snapshot_present": "0", "catalog_differences": "17", "catalog_differences_names": "columns dbo.Posts added"}, [CATALOG_NO_SNAPSHOT]),
+    ("no answer for the snapshot", {"catalog_snapshot_present": "NULL"}, [CATALOG_NO_SNAPSHOT]),
+    ("catalog changed", extra("catalog_differences", 3, "columns dbo.Posts changed, object dbo.s_t added, row_count dbo.Posts changed"),
+     ["the catalog of the copy differs from its snapshot in 3 items: columns dbo.Posts changed, object dbo.s_t added, row_count dbo.Posts changed"]),
+    ("catalog changed in one item", extra("catalog_differences", 1, "module dbo.p gone"), ["the catalog of the copy differs from its snapshot in 1 item: module dbo.p gone"]),
+    ("catalog changed in more than five items", extra("catalog_differences", 9, "a dbo.a added, b dbo.b added, c dbo.c added, d dbo.d added, e dbo.e added"),
+     ["the catalog of the copy differs from its snapshot in 9 items: a dbo.a added, b dbo.b added, c dbo.c added, d dbo.d added, e dbo.e added and 4 more"]),
+    ("no answer for the differences", {"catalog_differences": "NULL"}, ["the catalog of the copy differs from its snapshot in NULL items: NULL"]),
     ("no answer", {"is_db_owner": "NULL"}, ["the login is a member of db_owner (IS_MEMBER gave NULL)"]),
     ("no answer to a count", {"linked_servers": "NULL"}, ["the instance has NULL linked servers"]),
     ("several", {"database_name": "Prod", "database_is_copy": "0", "marker_present": "0", "marker_matches": "0", "is_db_datawriter": "1",
@@ -904,7 +915,7 @@ def problems_harness_errors():
             problems.append(f"a failing original gave {out['status']} {out['reasons']}")
     finally:
         fake.close()
-    # #384 review, Low 2: the 229 of the call itself (the DENY stopped a local object of the name, which fix_test cannot see: no VIEW DEFINITION) is a
+    # #384 review, Low 2: the 229 of the call itself (the DENY stopped a local object of the name) is a
     # precondition with the reason of local_object_absent and no claim; a 229 on another object is the original failing.
     denied = "The EXECUTE permission was denied on the object 'sp_CompareQueryVariants', database 'CopyDb', schema 'dbo'."
     fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}229{S}14{S}{denied}\r\n"))
@@ -1600,7 +1611,7 @@ def problems_statuses():
         ("exit 0 and no output", [{"stdout": ""}],
          "error", ["the batch returned no check row, so the variants may have run"], None, True),
         ("exit 0 and a short check row", [{"stdout": "a" + S + "b\n"}],
-         "error", ["the check row has 2 values, not 36, so the variants may have run"], None, True),
+         "error", ["the check row has 2 values, not 39, so the variants may have run"], None, True),
         ("sqlcmd missing", [{}], "precondition", ["sqlcmd was not found"], {"sqlcmd": "no-such-sqlcmd-here"}, False),
         ("password file missing", [{}], "precondition", ["the password file could not be read"], {"password_file": os.path.join(tempfile.gettempdir(), "no-such-fix-test-password")}, False),
     ]
@@ -2270,7 +2281,7 @@ CHECK_FRAGMENTS = {
     "is_db_ddladmin": ["IS_MEMBER(N'db_ddladmin')"],
     "server_permissions_extra": ["sys.fn_my_permissions(NULL, N'SERVER')", "NOT IN (N'CONNECT SQL', N'VIEW ANY DATABASE')"],
     "database_permissions_extra": ["sys.fn_my_permissions(NULL, N'DATABASE')",
-                                   "NOT IN (N'CONNECT', N'SELECT', N'VIEW ANY COLUMN ENCRYPTION KEY DEFINITION', N'VIEW ANY COLUMN MASTER KEY DEFINITION')"],
+                                   "NOT IN (N'CONNECT', N'SELECT', N'VIEW DEFINITION', N'VIEW SECURITY DEFINITION', N'VIEW PERFORMANCE DEFINITION', N'VIEW ANY COLUMN ENCRYPTION KEY DEFINITION', N'VIEW ANY COLUMN MASTER KEY DEFINITION')"],
     "objects_with_changing_rights": ["FROM #fix_test_objects AS m"],
     "objects_with_changing_rights_names": ["FROM #fix_test_objects AS m"],
     "schemas_with_changing_rights": [f"HAS_PERMS_BY_NAME(QUOTENAME(s.name), N'SCHEMA', N'{right}') = 1"
@@ -2351,6 +2362,73 @@ def problems_gate_text():
         problems.append("the hash of #variants is not kept before the harness and compared with the hash after it")
     if batch.count("FIXTEST_TAMPER") != 2:
         problems.append("a difference in the hash of #variants, or an error in the compare, is not a FIXTEST_TAMPER row")
+    return problems
+
+
+def catalog_run(stdout):
+    fake, out, doc = run_with(ok_scenario(stdout))
+    try:
+        return out, len(fake.claim_files())
+    finally:
+        fake.close()
+
+
+def problems_catalog_compare():
+    """#391 part 2: the one text of the catalog SELECT, the compare before the variants (a check of the check row) and the one after them (a
+    FIXTEST_CATALOG row that voids the run), and the reasons of each."""
+    problems = Problems()
+    select = fix_test.CATALOG_SELECT
+    block = "    FROM\n    (\n" + select + "\n    ) AS s;"
+    if INSTALL_TEXT.count(block) != 1:
+        problems.append("install.sql does not write the snapshot with the one SELECT of the step (fix_test.CATALOG_SELECT) as the derived table of its INSERT")
+    if "UNION ALL" not in select or "sys.extended_properties" not in select or not select.isascii() or "$(" in select:
+        problems.append("the catalog SELECT is not the whole SELECT, or is not ASCII text with no sqlcmd variable")
+    batch = run_batch_of_ok_run()
+    head, _, tail = batch.partition("INTO #fix_test_checks")
+    if batch.count(select) != 2:
+        problems.append(f"the batch holds the catalog SELECT {batch.count(select)} times, not once before the checks and once after the variants")
+    if select not in head or head.count("INTO #fix_test_diff\n") != 1 or head.count("FROM master.dbo.fix_test_copy_catalog AS c") != 1:
+        problems.append("the compare is not made before the check row, from the SELECT and the table of the snapshot")
+    if "c.copy_name = DB_NAME()" not in head or "FROM sys.databases AS d\n          WHERE d.database_id = DB_ID()" not in head:
+        problems.append("the snapshot is not read for DB_NAME() and the create_date of this database in sys.databases")
+    if head.count("EXCEPT") != 2 or "SELECT TOP (5)" not in head or "N'gone'" not in head or "N'changed'" not in head or "N'added'" not in head:
+        problems.append("the compare is not an EXCEPT in each direction that names up to 5 items as added, changed or gone")
+    gate = fix_test.build_gate()
+    for wanted in ("c.catalog_snapshot_present = 1", "c.catalog_differences = 0"):
+        if wanted not in gate or wanted not in batch:
+            problems.append(f"the gate does not stop on {wanted}")
+    if batch.find("INTO #fix_test_diff\n") > batch.find("INTO #fix_test_checks") or batch.find("IF NOT EXISTS") < batch.find("INTO #fix_test_checks"):
+        problems.append("the compare is not before the check row and the check row before the gate")
+    harness = batch.find("EXECUTE dbo.sp_CompareQueryVariants")
+    after = batch.find("FIXTEST_CATALOG")
+    if not 0 < harness < batch.rfind("SELECT 'FIXTEST_TAMPER';") < after or batch.count("FIXTEST_CATALOG") != 2:
+        problems.append("the compare after the variants is not after the harness and the FIXTEST_TAMPER compare, with a FIXTEST_CATALOG row for a difference and one for an error")
+    elif batch.rfind("INTO #fix_test_diff_after\n") < batch.rfind("END CATCH;", 0, after) or "#fix_test_now_after" not in batch[harness:]:
+        problems.append("the compare after the variants does not read the catalog and the snapshot again, into temp tables of its own")
+    if batch.count("BEGIN CATCH\n    SELECT 'FIXTEST_CATALOG', N'error', ERROR_MESSAGE();") != 1:
+        problems.append("an error in the compare after the variants is not a FIXTEST_CATALOG row with the word error")
+    names = "columns dbo.Posts changed, object dbo.s_t added, row_count dbo.Posts changed"
+    out, claims = catalog_run(GOOD_RUN + f"FIXTEST_CATALOG{S}3{S}{names}\r\n")
+    want = [f"the catalog of the copy changed while the variants ran, so the run is void: it differs from its snapshot in 3 items: {names}. {RETRY}"]
+    if (out["status"], out["continue"], out["reasons"], claims) != ("error", False, want, 1) or "variants" in out:
+        problems.append(f"a FIXTEST_CATALOG row gave {out['status']} {out['continue']} {out['reasons']} and {claims} claims, not a void run with its claim kept")
+    five = "a dbo.a added, b dbo.b added, c dbo.c added, d dbo.d added, e dbo.e added"
+    out, claims = catalog_run(GOOD_RUN + f"FIXTEST_CATALOG{S}9{S}{five}\r\n")
+    want = [f"the catalog of the copy changed while the variants ran, so the run is void: it differs from its snapshot in 9 items: {five} and 4 more. {RETRY}"]
+    if (out["status"], out["reasons"]) != ("error", want):
+        problems.append(f"a FIXTEST_CATALOG row of 9 differences gave {out['status']} {out['reasons']}")
+    out, claims = catalog_run(GOOD_RUN + f"FIXTEST_CATALOG{S}1{S}module dbo.p changed\r\n")
+    want = [f"the catalog of the copy changed while the variants ran, so the run is void: it differs from its snapshot in 1 item: module dbo.p changed. {RETRY}"]
+    if (out["status"], out["reasons"]) != ("error", want):
+        problems.append(f"a FIXTEST_CATALOG row of 1 difference gave {out['status']} {out['reasons']}")
+    out, claims = catalog_run(GOOD_RUN + f"FIXTEST_CATALOG{S}error{S}Invalid object name 'master.dbo.fix_test_copy_catalog'.\r\n")
+    want = [f"the compare of the catalog of the copy after the variants failed, so the run is void: Invalid object name 'master.dbo.fix_test_copy_catalog'. {RETRY}"]
+    if (out["status"], out["continue"], out["reasons"], claims) != ("error", False, want, 1):
+        problems.append(f"a FIXTEST_CATALOG row of an error gave {out['status']} {out['continue']} {out['reasons']} and {claims} claims")
+    out, claims = catalog_run(f"FIXTEST_ERROR{S}4321{S}11{S}Some other error.\r\nFIXTEST_CATALOG{S}2{S}object dbo.s_t added, synonym dbo.s_t added\r\n")
+    want = [f"the catalog of the copy changed while the variants ran, so the run is void: it differs from its snapshot in 2 items: object dbo.s_t added, synonym dbo.s_t added. {RETRY}"]
+    if (out["status"], out["reasons"]) != ("error", want):
+        problems.append(f"a harness error with a FIXTEST_CATALOG row gave {out['status']} {out['reasons']}, not the void of the catalog")
     return problems
 
 
@@ -2548,8 +2626,12 @@ def problems_install_stops_at_an_error():
                     + "DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE; GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test]; "
                       "DENY ALTER ON dbo.sp_CompareQueryVariants TO [fix_test]; ';"]
     grants = [" ".join(m.group(0).split()) for m in re.finditer(r"(?i)\bGRANT\b[^;']*", text)]
-    if grants != ["GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test]", "GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test]"]:
-        problems.append(f"install.sql grants something other than VIEW DEFINITION and then EXECUTE on dbo.sp_CompareQueryVariants to [fix_test]: {grants}")
+    # #391: VIEW DEFINITION on the copy (the compare with the snapshot needs the whole catalog), then in master VIEW DEFINITION on the procedure, SELECT on the
+    # snapshot table and, last, EXECUTE
+    if grants != ["GRANT VIEW DEFINITION TO [fix_test]", "GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test]",
+                  "GRANT SELECT ON dbo.fix_test_copy_catalog TO [fix_test]", "GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test]"]:
+        problems.append(f"install.sql grants something other than VIEW DEFINITION on the copy, VIEW DEFINITION on the procedure, SELECT on the snapshot table and then EXECUTE on "
+                        f"dbo.sp_CompareQueryVariants to [fix_test]: {grants}")
     if [" ".join(batch.split()) for batch in batches if "CREATE USER [fix_test]" in batch] != user_batches:
         problems.append("the batches that make the users of install.sql are not, in the copy, the IF of CREATE USER or ALTER USER and then DENY EXECUTE TO [fix_test] CASCADE;, and "
                         "in master the same IF and then DENY EXECUTE and DENY ALTER ON dbo.sp_CompareQueryVariants and the GRANT of VIEW DEFINITION")
@@ -2582,8 +2664,13 @@ def problems_install_master_rights():
     if len(synonym_deny) != 1:
         problems.append(f"install.sql has {len(synonym_deny)} batches with a DENY CREATE SYNONYM TO, and one is expected")
     elif " ".join(synonym_deny[0].split()) != ("DECLARE @deny_synonym nvarchar(max) = N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';'; "
-                                               "EXECUTE [$(copy_db)].sys.sp_executesql @deny_synonym;"):
-        problems.append("the batch with the DENY of CREATE SYNONYM is not the DENY to QUOTENAME(agents_principal) run through sys.sp_executesql of the copy")
+                                               "EXECUTE [$(copy_db)].sys.sp_executesql @deny_synonym; "
+                                               "DECLARE @deny_schema nvarchar(max) = N'DENY CREATE SCHEMA TO ' + QUOTENAME(N'$(agents_principal)') + N';'; "
+                                               "EXECUTE [$(copy_db)].sys.sp_executesql @deny_schema; "
+                                               "DECLARE @deny_trigger nvarchar(max) = N'DENY ALTER ANY DATABASE DDL TRIGGER TO ' + QUOTENAME(N'$(agents_principal)') + N';'; "
+                                               "EXECUTE [$(copy_db)].sys.sp_executesql @deny_trigger;"):
+        problems.append("the batch with the DENY of CREATE SYNONYM is not the DENY to QUOTENAME(agents_principal) run through sys.sp_executesql of the copy, with the DENY of CREATE SCHEMA and of "
+                        "ALTER ANY DATABASE DDL TRIGGER (#391) after it")
     else:
         at_deny, first_grant = text.find("DENY CREATE SYNONYM TO"), re.search(r"(?i)\bGRANT\b", text)
         if not 0 <= at_deny < login or first_grant is None or at_deny > first_grant.start():
@@ -2606,9 +2693,72 @@ def problems_install_master_rights():
         problems.append("the proof of install.sql does not read CONTROL on master with ISNULL(HAS_PERMS_BY_NAME(...), 1): a DENY on the procedure lowers the three rights on it for a member of db_owner")
     if "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)" not in batch:
         problems.append("the proof of install.sql does not read CREATE SYNONYM in the copy with ISNULL(HAS_PERMS_BY_NAME(NULL, ...), 1): the batches since the USE of the copy run in it")
-    if "IF @alter + @control + @take + @master_control + @synonym > 0\n    BEGIN\n        SELECT\n            @message" not in batch:
-        problems.append("the THROW 50011 of the proof is not under IF @alter + @control + @take + @master_control + @synonym > 0")
+    if "@schema = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SCHEMA'), 1)" not in batch:
+        problems.append("the proof of install.sql does not read CREATE SCHEMA in the copy with ISNULL(HAS_PERMS_BY_NAME(NULL, ...), 1) (#391)")
+    if "@trigger = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'ALTER ANY DATABASE DDL TRIGGER'), 1)" not in batch:
+        problems.append("the proof of install.sql does not read ALTER ANY DATABASE DDL TRIGGER in the copy with ISNULL(HAS_PERMS_BY_NAME(NULL, ...), 1) (#391)")
+    owners = [i for i, other in enumerate(batches) if "THROW 50013" in other]
+    if len(owners) != 1:
+        problems.append(f"install.sql has {len(owners)} batches with a THROW 50013, and one is expected (the proof that no schema or object is owned by the agents' principal, #391)")
+    else:
+        other = batches[owners[0]]
+        if not proof[0] < owners[0] < len(batches) - 1:
+            problems.append("the proof of the owners of install.sql (THROW 50013) is not after the proof of the agents' logins and before its last batch")
+        for part in ("FROM [$(copy_db)].sys.schemas AS s", "o.principal_id = s.principal_id", "FROM [$(copy_db)].sys.objects AS ob", "WHERE ob.principal_id IS NOT NULL",
+                     "r.is_fixed_role = 0", "IF @schemas IS NOT NULL OR @objects IS NOT NULL"):
+            if part not in " ".join(other.split()):
+                problems.append(f"the proof of the owners of install.sql does not hold '{part}'")
+    if "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0\n    BEGIN\n        SELECT\n            @message" not in batch:
+        problems.append("the THROW 50011 of the proof is not under IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0")
+    # #391 round 2: the database DDL trigger that refuses every ALTER TABLE ... SWITCH. Its text is kept once, in the batch of the proof of the strays (see below),
+    # which stores it in #fix_test_no_switch; the batch that makes the trigger reads it from there and runs it in the copy, as the admin, after the proofs and before the
+    # batch of the snapshot, which holds it. The text is pinned: a trigger that never fires (another word, no EXECUTE, a THROW that does not stop) leaves the twin of a
+    # table of dbo open to a rewrite by DDL that is switched back with the same hobt_id and row count.
+    stray = [i for i, other in enumerate(batches) if "THROW 50015" in other]
+    makers = [i for i, other in enumerate(batches) if "EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;" in other]
+    snapshot = [i for i, other in enumerate(batches) if "@retake integer" in other]
+    holders = [i for i, other in enumerate(batches) if "THROW 50014" in other]
+    if len(makers) != 1 or len(snapshot) != 1 or len(holders) != 1:
+        problems.append(f"install.sql has {len(makers)} batches that makes the trigger fix_test_no_switch (it runs @no_switch in the copy), {len(snapshot)} that take the snapshot and {len(holders)} that hold "
+                        "the text of the trigger (THROW 50014), and one of each is expected (#391)")
+    else:
+        keeper = " ".join(batches[holders[0]].split())
+        literal = re.search(r"@no_switch nvarchar\(max\) = N'((?:[^']|'')*)'", batches[holders[0]])
+        if literal is None or " ".join(literal.group(1).split()) != NO_SWITCH_TEXT:
+            problems.append("the text of the trigger fix_test_no_switch of install.sql is not the pinned text (CREATE TRIGGER ... ON DATABASE FOR ALTER_TABLE that stops with THROW 50014 "
+                            "when the command text holds the word switch in any letter case, #391)")
+        if "INSERT INTO #fix_test_no_switch ( definition ) VALUES ( @no_switch );" not in keeper:
+            problems.append("the batch of the proof of the strays of install.sql does not store the text of the trigger in #fix_test_no_switch, so the batch that makes the trigger would not run it")
+        if " ".join(batches[makers[0]].split()) != ("DECLARE @no_switch nvarchar(max); SELECT @no_switch = n.definition FROM #fix_test_no_switch AS n; IF NOT EXISTS ( SELECT 1/0 FROM [$(copy_db)].sys.triggers AS tr "
+                                                    "WHERE tr.parent_class = 0 AND tr.name = N'fix_test_no_switch' ) BEGIN EXECUTE [$(copy_db)].sys.sp_executesql @no_switch; END; ELSE BEGIN "
+                                                    "EXECUTE [$(copy_db)].sys.sp_executesql N'ENABLE TRIGGER fix_test_no_switch ON DATABASE;'; END;"):
+            problems.append("the batch that makes the trigger fix_test_no_switch of install.sql does not read the text from #fix_test_no_switch and run it with sys.sp_executesql of the copy")
+        elif not owners or not owners[0] < makers[0] < snapshot[0] < len(batches) - 1:
+            problems.append("the batch that makes the trigger fix_test_no_switch of install.sql is not after the proof of the owners and before the batch of the snapshot")
+    # #391 round 2 (owner's High at 06b2ab1d): a database DDL trigger that is in the copy before install.sql runs fires on the install's own DENY, GRANT and CREATE
+    # TRIGGER as the admin. The batch of the proof of the strays comes before the first batch that runs a statement in the copy (a sys.sp_executesql of the copy, a USE of the
+    # copy), reads sys.triggers where parent_class = 0 and compares the SHA-256 of the definition with the one of the text that it keeps, and stops with error 50015.
+    if len(stray) != 1:
+        problems.append(f"install.sql has {len(stray)} batches with a THROW 50015, and one is expected (the proof that the copy holds no database DDL trigger but fix_test_no_switch with the text of this script, #391)")
+    else:
+        if holders != stray:
+            problems.append("the text of the trigger fix_test_no_switch (THROW 50014) is not in the batch of the proof of the strays of install.sql")
+        first_in_copy = next((i for i, other in enumerate(batches) if re.search(r"(?i)\[\$\(copy_db\)\]\.sys\.sp_executesql|\bUSE\s+\[\$\(copy_db\)\]", other)), None)
+        if first_in_copy is None or not stray[0] < first_in_copy:
+            problems.append("the proof of the strays of install.sql (THROW 50015) is not before its first batch that runs a statement in the copy (sys.sp_executesql of the copy, USE of the copy)")
+        batch = " ".join(batches[stray[0]].split())
+        for part in ("FROM [$(copy_db)].sys.triggers AS tr", "WHERE tr.parent_class = 0", "ISNULL(HASHBYTES('SHA2_256', sm.definition), 0x00) <> HASHBYTES('SHA2_256', @no_switch)",
+                     "tr.name COLLATE Latin1_General_100_BIN2 <> N'fix_test_no_switch'", "IF @found IS NOT NULL", "THROW 50015, @message, 1;"):
+            if part not in batch:
+                problems.append(f"the proof of the strays of install.sql does not hold '{part}'")
+        if re.search(r"(?i)\b(?:DENY|GRANT|REVOKE|ALTER|DROP)\b", re.sub(r"N?'(?:[^']|'')*'", "''", batches[stray[0]])):
+            problems.append("the proof of the strays of install.sql holds a statement that changes something")
     return problems
+
+
+
+
+NO_SWITCH_TEXT = "CREATE TRIGGER fix_test_no_switch ON DATABASE FOR ALTER_TABLE AS BEGIN SET NOCOUNT ON; DECLARE @event nvarchar(max) = CONVERT(nvarchar(max), EVENTDATA()); IF CHARINDEX ( N''switch'', SUBSTRING(@event, ISNULL(NULLIF(CHARINDEX(N''<CommandText>'', @event), 0), 1), 2147483647) COLLATE Latin1_General_100_CI_AS ) > 0 BEGIN ROLLBACK TRANSACTION; THROW 50014, N''ALTER TABLE ... SWITCH is refused in this copy by the trigger fix_test_no_switch (fix-test install.sql). A table that is switched into a twin of its own, rewritten there by DDL and switched back keeps its hobt_id and its row count, so the compare of the snapshot cannot see that its values changed. A name that holds the word switch is refused too.'', 1; END; END;"
 
 
 UNSET_TEXT = "$(fix_test_password)"
@@ -2705,8 +2855,8 @@ def problems_install_refuses_an_unset_password():
     if guard is not None and " ".join(guard.split()) != " ".join(GUARD_PINNED.split()):
         problems.append("the guard batch of install.sql is not the pinned text of GUARD_PINNED")
     names = re.findall(r"\$\((\w*)\)", INSTALL_TEXT)
-    if INSTALL_TEXT.count("$(") != len(names) or set(names) - {"copy_db", "agents_principal", "fix_test_password"}:
-        problems.append("install.sql has a $( that is not a reference to copy_db, agents_principal or fix_test_password")
+    if INSTALL_TEXT.count("$(") != len(names) or set(names) - {"copy_db", "agents_principal", "fix_test_password", "retake_snapshot"}:
+        problems.append("install.sql has a $( that is not a reference to copy_db, agents_principal, fix_test_password or retake_snapshot")
     return problems
 
 
@@ -3375,7 +3525,7 @@ CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, pro
           problems_nulls, problems_target, problems_hash, problems_rights, problems_claim,
           problems_parse, problems_harness_errors, problems_unnamed_reads, problems_variant_reads_390, problems_wrapped_394, problems_statuses, problems_password_is_not_printed, problems_input,
           problems_approval, problems_input_keys, problems_result_dir, problems_stored_result, problems_settings_file,
-          problems_check_text, problems_gate_text, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
+          problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
           problems_input_limits, problems_home_in_settings, problems_install_plants_match_the_text, problems_install_hidden_check_rights,
           problems_install_stops_at_an_error, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
@@ -3556,6 +3706,31 @@ def refuses_a_bad_result_dir_after_the_claim(document, settings):
 
 LONG_AGO = fix_test.datetime(2000, 1, 1, tzinfo=fix_test.timezone.utc)
 AT_IMPORT = fix_test.datetime.now(fix_test.timezone.utc)  # what a clock read at import would hold
+
+
+REAL_CATALOG_COMPARE = fix_test.catalog_compare
+REAL_BUILD_CATALOG_AFTER = fix_test.build_catalog_after
+REAL_PARSE_VARIANTS = fix_test.parse_variants
+
+
+def compare_replacing(old, new):
+    """The defect: the T-SQL of the compare of the catalog has `old` changed to `new`, in the compare before the variants and in the one after them."""
+    return lambda tag: REAL_CATALOG_COMPARE(tag).replace(old, new)
+
+
+def compare_without_the_before(tag):
+    """The defect: the compare before the variants is not in the batch."""
+    return "" if tag == "" else REAL_CATALOG_COMPARE(tag)
+
+
+def parse_variants_without_the_catalog_row(stdout, names):
+    """The defect: a FIXTEST_CATALOG row is not read."""
+    return REAL_PARSE_VARIANTS("\n".join(line for line in stdout.splitlines() if not line.startswith("FIXTEST_CATALOG")), names)
+
+
+def checks_wanting_nothing_of(column):
+    """The defect: the gate does not ask for the wanted value of one column."""
+    return tuple((c, sql, None if c == column else want) for c, sql, want in fix_test.CHECKS)
 
 
 def checks_replacing(names, old, new):
@@ -3914,6 +4089,12 @@ DEFECTS = [
     ("the ddladmin check asks db_denydatawriter", "CHECKS", checks_replacing("is_db_ddladmin", "N'db_ddladmin'", "N'db_denydatawriter'"), "problems_check_text"),
     ("the database allow list also allows EXECUTE", "CHECKS",
      checks_replacing("database_permissions_extra", "N'SELECT'", "N'SELECT', N'EXECUTE'"), "problems_check_text"),
+    ("the database allow list leaves VIEW DEFINITION out, so the grant of install.sql is a refusal of every run (#391)", "CHECKS",
+     checks_replacing("database_permissions_extra", "N'VIEW DEFINITION', ", ""), "problems_check_text"),
+    ("the database allow list leaves VIEW SECURITY DEFINITION out, so a server of 2022 or later refuses the grant of install.sql (#391)", "CHECKS",
+     checks_replacing("database_permissions_extra", "N'VIEW SECURITY DEFINITION', ", ""), "problems_check_text"),
+    ("the database allow list leaves VIEW PERFORMANCE DEFINITION out, so a server of 2022 or later refuses the grant of install.sql (#391)", "CHECKS",
+     checks_replacing("database_permissions_extra", "N'VIEW PERFORMANCE DEFINITION', ", ""), "problems_check_text"),
     ("the object count leaves out UPDATE", "OBJECT_MATCHES",
      fix_test.OBJECT_MATCHES.replace("\n        OR HAS_PERMS_BY_NAME(n.full_name, N'OBJECT', N'UPDATE') = 1", ""), "problems_check_text"),
     ("the schema count leaves out UPDATE", "CHECKS",
@@ -4159,6 +4340,28 @@ DEFECTS = [
      planted_function("objects_read", 'and not (len(parts) == 1 and parts[0][0] != "word")', ""), "problems_unnamed_reads"),
     # F2: a character that the parse does not model makes the text unreadable
     ("V386-31 any character that stands alone is read as punctuation (F2)", "SQL_PUNCTUATION", "".join(chr(i) for i in range(1, 128)), "problems_unnamed_reads"),
+    # #391 part 2: the compare of the catalog of the copy with its snapshot
+    ("C391-1 the step reads the catalog with another SELECT than install.sql writes the snapshot with", "CATALOG_SELECT",
+     fix_test.CATALOG_SELECT.replace("sc.schema_id < 16384", "sc.schema_id < 16383"), "problems_catalog_compare"),
+    ("C391-19 the step reads the catalog with a SELECT that leaves the hobt_id out of the row_count value", "CATALOG_SELECT",
+     fix_test.CATALOG_SELECT.replace("THEN CONVERT(nvarchar(max), p.hobt_id)", "THEN CONVERT(nvarchar(max), p.partition_number)"), "problems_catalog_compare"),
+    ("C391-20 the step reads the catalog with a SELECT that leaves the database DDL triggers out", "CATALOG_SELECT",
+     fix_test.CATALOG_SELECT.replace("WHERE tr.parent_class = 0", "WHERE tr.parent_class = 99"), "problems_catalog_compare"),
+    ("C391-2 the compare before the variants is not in the batch", "catalog_compare", compare_without_the_before, "problems_catalog_compare"),
+    ("C391-3 the compare after the variants is not in the batch", "build_catalog_after", lambda: "", "problems_catalog_compare"),
+    ("C391-4 the compare after the variants does not return a row for an error in it", "build_catalog_after",
+     lambda: REAL_BUILD_CATALOG_AFTER().replace("SELECT 'FIXTEST_CATALOG', N'error', ERROR_MESSAGE();", "SELECT 1;"), "problems_catalog_compare"),
+    ("C391-5 a FIXTEST_CATALOG row is not read", "parse_variants", parse_variants_without_the_catalog_row, "problems_catalog_compare"),
+    ("C391-6 the reason of a void by the compare after the variants is the reason of the tamper", "CATALOG_CHANGED_AFTER",
+     "a variant changed the rows of #variants while it ran, so the results are not those of the approved variants", "problems_catalog_compare"),
+    ("C391-7 the reason of an error in the compare after the variants is not its own", "CATALOG_ERROR_AFTER", "the batch failed: ", "problems_catalog_compare"),
+    ("C391-8 the reason of the compare leaves out the count of the items that are not named", "catalog_difference_text",
+     lambda count, names: f"{count} {'item' if count == '1' else 'items'}: {names}", "problems_rights"),
+    ("C391-9 the reason of the compare names 6 items, not 5", "CATALOG_LISTED", 6, "problems_catalog_compare"),
+    ("C391-10 the compare before the variants does not stop the gate on the count of differences", "CHECKS",
+     checks_wanting_nothing_of("catalog_differences"), "problems_catalog_compare"),
+    ("C391-11 the compare before the variants does not stop the gate on a missing snapshot", "CHECKS",
+     checks_wanting_nothing_of("catalog_snapshot_present"), "problems_catalog_compare"),
     # #390: a variant reads one of the objects of the original and holds at most the original's literals plus 10
     ("V390-1 a variant that reads none of the objects of the original is not refused", "reads_none_of_the_originals", lambda sql, original: False,
      "problems_variant_reads_390"),
@@ -4232,7 +4435,8 @@ RIGHTS_PLANTS = [("database", "database"), ("marker present", "marker"), ("marke
                  ("harness execute", "harness not executable"), ("harness definition visible", "harness not visible"),
                  ("harness hash", "harness changed"), ("harness EXECUTE AS", "harness EXECUTE AS"), ("harness signature", "harness signed"),
                  ("local object", "local object"), ("DENY in the copy", "no DENY in the copy"), ("rights in master", "changing rights in master"),
-                 ("temp synonym", "temp synonym"), ("other DENY", "other DENY")]
+                 ("temp synonym", "temp synonym"), ("other DENY", "other DENY"),
+                 ("catalog snapshot present", "no snapshot"), ("catalog differences", "catalog changed")]
 # Planted defects of install.sql and of the restore of the harness, each with the live case that must fail on it (#76). Each is
 # (description, text in install.sql, its replacement, case). The case "restore" has no install.sql text: it runs the restore without its SET lines.
 INSTALL_PLANTS = [
@@ -4246,11 +4450,28 @@ INSTALL_PLANTS = [
      "             + N'DENY TAKE OWNERSHIP ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';';\n", "        @sql = N'SELECT 1;';\n", "agents"),
     ("the proof of the DENY for the agents' logins does not stop the install (#384)", "        THROW 50011, @message, 1;\n", "        PRINT @message;\n", "agents"),
     ("the proof does not stop a login that holds CONTROL on master, which a DENY on the procedure does not lower (#384 round 2, F3)",
-     "    IF @alter + @control + @take + @master_control + @synonym > 0\n", "    IF @alter + @control + @take + @synonym > 0\n", "agents"),
+     "    IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0\n", "    IF @alter + @control + @take + @synonym + @schema + @trigger > 0\n", "agents"),
     ("install.sql does not deny CREATE SYNONYM to the agents' principal in the copy, so a synonym made after the checks reads the harness's temp tables (#384 round 3, F8)",
      "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'SELECT 1;';", "synonym"),
     ("the proof does not read CREATE SYNONYM in the copy for the agents' logins (#384 round 3, F8)",
      "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)", "@synonym = 0", "proofsynonym"),
+    ("install.sql does not deny CREATE SCHEMA to the agents' principal in the copy, so that its login makes a schema, switches the storage of a table of the snapshot into a table of it, changes rows and switches it back (#391)",
+     "N'DENY CREATE SCHEMA TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'SELECT 1;';", "schemadeny"),
+    ("install.sql does not deny ALTER ANY DATABASE DDL TRIGGER to the agents' principal in the copy (#391)",
+     "N'DENY ALTER ANY DATABASE DDL TRIGGER TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'SELECT 1;';", "triggerdeny"),
+    ("the proof does not read CREATE SCHEMA in the copy for the agents' logins (#391)",
+     "@schema = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SCHEMA'), 1)", "@schema = 0", "proofsynonym"),
+    ("the proof does not read ALTER ANY DATABASE DDL TRIGGER in the copy for the agents' logins (#391)",
+     "@trigger = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'ALTER ANY DATABASE DDL TRIGGER'), 1)", "@trigger = 0", "proofsynonym"),
+    ("the proof of the owners does not stop the install when the agents' principal or a role of it owns a schema or an object (#391)",
+     "THROW 50013, @message, 1;", "PRINT @message;", "owners"),
+    ("install.sql makes no trigger that refuses a SWITCH, so the agents' login rewrites a twin of a table of dbo by DDL and switches it back (#391 round 2)",
+     "EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;", "PRINT @no_switch;", "noswitch"),
+    ("the trigger that refuses a SWITCH looks for another word, so it never fires (#391 round 2)", "N''switch'',", "N''switchx'',", "noswitch"),
+    ("install.sql does not stop for a database DDL trigger that is in the copy before it runs, so the trigger fires on the DENY, GRANT and CREATE TRIGGER of the install as the admin (#391 round 2, the owner's High)",
+     "THROW 50015, @message, 1;", "PRINT @message;", "stray"),
+    ("install.sql lets any text pass under the name fix_test_no_switch, since the hash of the definition is not compared (#391 round 2, the owner's High)",
+     "    OR ISNULL(HASHBYTES('SHA2_256', sm.definition), 0x00) <> HASHBYTES('SHA2_256', @no_switch)\n", "    OR 1 = 0\n", "strayhash"),
     ("install.sql does not refuse a three-part name", "        OR d.referenced_database_name IS NOT NULL\n", "", "names"),
     ("install.sql does not refuse a one-part name of a user object (EXECUTE awl_test_proc;)",
      "        OR\n        (\n            d.referenced_database_name IS NULL\n            AND d.referenced_id IS NULL\n            AND EXISTS\n"
@@ -4307,6 +4528,50 @@ INSTALL_PLANTS = [
      "        m.uses_quoted_identifier = 0\n", "options"),
     # #233 item 3: no install.sql text. The live case that gives a restore a user of its own runs HARNESS_RESTORE_FIXED_LIST instead of HARNESS_RESTORE.
     ("the restore of the harness gives back only the fixed list of grants and denies, so the deny of any other user is lost", None, None, "restore"),
+    # #391 part 1: the snapshot table, its rights, its proof and its rows
+    ("install.sql makes no snapshot table", "IF OBJECT_ID(N''dbo.fix_test_copy_catalog'', N''U'') IS NULL\nBEGIN\n", "IF 1 = 0\nBEGIN\n", "snaptable"),
+    ("install.sql grants SELECT on the snapshot table to public, so the agents' login reads it", "GRANT SELECT ON dbo.fix_test_copy_catalog TO [fix_test];\n",
+     "GRANT SELECT ON dbo.fix_test_copy_catalog TO public;\n", "snaptable"),
+    ("install.sql grants no SELECT on the snapshot table to fix_test", "GRANT SELECT ON dbo.fix_test_copy_catalog TO [fix_test];\n", "SELECT 1;\n", "snaptable"),
+    ("the proof of the snapshot table does not stop the install", "        THROW 50012, @message, 1;\n", "        PRINT @message;\n", "snapproof"),
+] + [
+    (f"the proof of the snapshot table does not read {right}", f"@{right.lower()} = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.fix_test_copy_catalog', N'OBJECT', N'{right}'), 1)",
+     f"@{right.lower()} = 0", "snapproof") for right in ("INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL")
+] + [
+    ("install.sql does not take the snapshot", "IF @retake = 1\nOR NOT EXISTS\n", "IF 1 = 0\nAND NOT EXISTS\n", "snaprows"),
+    ("the snapshot is keyed by another create_date", "            d.create_date\n        FROM sys.databases AS d\n", "            CONVERT(datetime, '19000101')\n        FROM sys.databases AS d\n", "snaprows"),
+    ("the snapshot is keyed by another name", "@copy_name sysname = DB_NAME(),", "@copy_name sysname = N'master',", "snaprows"),
+    ("the snapshot rows have no object_id", "            object_id = o.object_id,\n", "            object_id = CONVERT(integer, NULL),\n", "snaprows"),
+    ("the snapshot rows have no create_date", "            create_date = o.create_date,\n", "            create_date = CONVERT(datetime, NULL),\n", "snaprows"),
+    ("the row count of the snapshot is a count of the rows of sys.partitions", "CONVERT(nvarchar(30), SUM(p.rows))", "CONVERT(nvarchar(30), COUNT_BIG(*))", "snaprows"),
+    ("the column list of the snapshot has no column names", "c.column_id, N':', c.name, N':', c.user_type_id", "c.column_id, N':', N'', N':', c.user_type_id", "snaprows"),
+    ("the column list of the snapshot has no hash of a computed column", "                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)\n",
+     "                                N''\n", "snaprows"),
+    ("the hash of a module is the hash of an empty text", "            o.create_date,\n            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)\n",
+     "            o.create_date,\n            CONVERT(varchar(64), HASHBYTES('SHA2_256', N''), 2)\n", "snaprows"),
+    ("an extended property has no hash of its value", "CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))", "CONCAT(e.name, N'|', N'')", "snaprows"),
+    ("a synonym has no base object", "            sy.base_object_name\n", "            N''\n", "snaprows"),
+    ("a partition function has no boundary values",
+     "STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)", "N''", "snaprows"),
+    ("install.sql does not grant VIEW DEFINITION on the copy to fix_test, so it does not see a type, a sequence or a procedure", "GRANT VIEW DEFINITION TO [fix_test];\nGO\n", "SELECT 1;\nGO\n", "snaprows"),
+] + [
+    (f"the snapshot holds no {kind} row", old, new, "snaprows") for kind, old, new in (
+        ("object", "            kind = 'object',\n", "            kind = 'xobject',\n"),
+        ("columns", "            'columns',\n", "            'xcolumns',\n"),
+        ("module", "            'module',\n", "            'xmodule',\n"),
+        ("row_count", "            'row_count',\n", "            'xrow_count',\n"),
+        ("schema", "            'schema',\n", "            'xschema',\n"),
+        ("type", "            'type',\n", "            'xtype',\n"),
+        ("xml_schema_collection", "            'xml_schema_collection',\n", "            'xxml_schema_collection',\n"),
+        ("partition_function", "            'partition_function',\n", "            'xpartition_function',\n"),
+        ("partition_scheme", "            'partition_scheme',\n", "            'xpartition_scheme',\n"),
+        ("sequence", "            'sequence',\n", "            'xsequence',\n"),
+        ("synonym", "            'synonym',\n", "            'xsynonym',\n"),
+        ("extended_property", "            'extended_property',\n", "            'xextended_property',\n"))
+] + [
+    ("a second install takes the snapshot again", "IF @retake = 1\nOR NOT EXISTS\n", "IF 1 = 1\nOR NOT EXISTS\n", "snapsecond"),
+    ("retake_snapshot is not read", "IF @retake = 1\nOR NOT EXISTS\n", "IF 1 = 0\nOR NOT EXISTS\n", "snapretake"),
+    ("a retake does not delete the rows of the first snapshot", "    DELETE\n        c\n    FROM [master].dbo.fix_test_copy_catalog AS c\n    WHERE c.copy_name = @copy_name;\n\n", "", "snapretake"),
 ]
 
 
@@ -4797,7 +5062,7 @@ def offline_plant_miss(description, name, old, new, case, reason):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_number_of_planted_defects_is_pinned(self):
-        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS), PLANT_TOTAL)
+        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS) + len(LIVE_CATALOG_PLANTS), PLANT_TOTAL)
         self.assertEqual(len(RIGHTS_PLANTS), len(fix_test.RIGHTS_CHECKS))
 
     def test_each_planted_defect_fails_its_case(self):
@@ -5385,12 +5650,12 @@ OFFLINE_INSTALL_PLANTS = [
     ("t4: an :on error ignore and a GO come after the :on error exit, before the first check of the copy (plant 19)", "INSTALL_TEXT",
      ":on error exit\nGO\n\nSET NOCOUNT ON;\nGO\n", ":on error exit\nGO\n\n:on error ignore\nGO\n\nSET NOCOUNT ON;\nGO\n", "problems_install_stops_at_an_error", "':on error ignore' outside its comments"),
     ("t4: a GRANT EXEC batch comes before the role batch of the user (plant 11)", "INSTALL_TEXT", USER_DENY + "ALTER ROLE db_datareader",
-     USER_DENY + "GRANT EXEC ON dbo.sp_CompareQueryVariants TO [fix_test];\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+     USER_DENY + "GRANT EXEC ON dbo.sp_CompareQueryVariants TO [fix_test];\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION on the copy"),
     ("t4: the DENY of the user batch is not in install.sql (plant 12)", "INSTALL_TEXT", USER_DENY, "GO\n\n", "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     ("t4: the DENY of the user batch has no CASCADE (plant 13)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace(" CASCADE", ""), "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     ("t4: the DENY of the user batch is to public (plant 14)", "INSTALL_TEXT", USER_DENY, USER_DENY.replace("[fix_test]", "[public]"), "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     ("t4: a GRANT EXEC in dynamic SQL comes before the role batch of the user (plant 20)", "INSTALL_TEXT", USER_DENY + "ALTER ROLE db_datareader",
-     USER_DENY + "EXECUTE sys.sp_executesql N'GRANT EXEC ON dbo.sp_CompareQueryVariants TO [fix_test]';\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+     USER_DENY + "EXECUTE sys.sp_executesql N'GRANT EXEC ON dbo.sp_CompareQueryVariants TO [fix_test]';\nGO\n\nALTER ROLE db_datareader", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION on the copy"),
     ("t4: the DENY of the user batch is moved to just before the last batch (plant 21)", "INSTALL_TEXT", MOVED_DENY_TAIL,
      MOVED_DENY_TAIL.replace(USER_DENY, "", 1).replace(LAST_GRANT, USER_DENY + LAST_GRANT), "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     # #148: the guard of the login batch against an empty password and the text of an unset variable (the Go sqlcmd leaves the reference as text)
@@ -5401,7 +5666,7 @@ OFFLINE_INSTALL_PLANTS = [
      "problems_install_stops_at_an_error", "the batches that make the users of install.sql are not"),
     ("t4: a GRANT ALL on the harness, which gives EXECUTE on a procedure (#157 plant M5 of field-2)", "INSTALL_TEXT",
      "GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\n",
-     "GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\nGRANT ALL ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION and then EXECUTE"),
+     "GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\nGRANT ALL ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "problems_install_stops_at_an_error", "grants something other than VIEW DEFINITION on the copy"),
     ("t4: a REVOKE of EXECUTE after the DENY of the user batch (#157 plant M6 of field-2)", "INSTALL_TEXT", "ALTER ROLE db_datareader ADD MEMBER [fix_test];\n",
      "REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM [fix_test];\nALTER ROLE db_datareader ADD MEMBER [fix_test];\n", "problems_install_stops_at_an_error", "has a REVOKE outside its comments"),
     ("t4: a REVOKE of EXECUTE between a line comment that holds a block comment start and a line comment that holds its end (#175, field-2 A4)", "INSTALL_TEXT",
@@ -5414,21 +5679,21 @@ OFFLINE_INSTALL_PLANTS = [
      "             + N'DENY CONTROL ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';'\n", "", "problems_install_master_rights", "does not DENY CONTROL"),
     ("t6: the agents' users are not denied TAKE OWNERSHIP on the procedure (#384 D4)", "INSTALL_TEXT",
      "\n             + N'DENY TAKE OWNERSHIP ON dbo.sp_CompareQueryVariants TO ' + QUOTENAME(@user) + N';';", ";", "problems_install_master_rights", "does not DENY TAKE OWNERSHIP"),
-    ("t6: the proof runs as the login of the script, not as the agents' login (#384 D4)", "INSTALL_TEXT", "    EXECUTE AS LOGIN = @login;\n", "",
+    ("t6: the proof runs as the login of the script, not as the agents' login (#384 D4)", "INSTALL_TEXT", "    EXECUTE AS LOGIN = @login;\n\n    SELECT\n        @alter = ", "    SELECT\n        @alter = ",
      "problems_install_master_rights", "does not run EXECUTE AS LOGIN"),
     ("t6: the proof counts an answer of NULL as no right (#384 D4)", "INSTALL_TEXT",
      "@alter = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER'), 1)", "@alter = HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER')",
      "problems_install_master_rights", "does not read ALTER with ISNULL"),
-    ("t6: the proof throws only for a sum above 99 (#384 D4)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
-     "IF @alter + @control + @take + @master_control + @synonym > 99", "problems_install_master_rights", "is not under IF @alter"),
-    ("t6: the proof leaves CONTROL on master out of the condition (#384 round 2, F3)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
-     "IF @alter + @control + @take + @synonym > 0", "problems_install_master_rights", "is not under IF @alter"),
-    ("t6: the proof leaves CREATE SYNONYM out of the condition (#384 round 3, F8)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym > 0",
-     "IF @alter + @control + @take + @master_control > 0", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: the proof throws only for a sum above 99 (#384 D4)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0",
+     "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 99", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: the proof leaves CONTROL on master out of the condition (#384 round 2, F3)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0",
+     "IF @alter + @control + @take + @synonym + @schema + @trigger > 0", "problems_install_master_rights", "is not under IF @alter"),
+    ("t6: the proof leaves CREATE SYNONYM out of the condition (#384 round 3, F8)", "INSTALL_TEXT", "IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0",
+     "IF @alter + @control + @take + @master_control + @schema + @trigger > 0", "problems_install_master_rights", "is not under IF @alter"),
     ("t6: install.sql makes no DENY of CREATE SYNONYM (#384 round 3, F8)", "INSTALL_TEXT", "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';",
      "N'SELECT 1;';", "problems_install_master_rights", "has 0 batches with a DENY CREATE SYNONYM TO"),
-    ("t6: the DENY of CREATE SYNONYM goes to fix_test and not to the agents' principal (#384 round 3, F8)", "INSTALL_TEXT", "QUOTENAME(N'$(agents_principal)') + N';';",
-     "QUOTENAME(N'fix_test') + N';';", "problems_install_master_rights", "is not the DENY to QUOTENAME(agents_principal)"),
+    ("t6: the DENY of CREATE SYNONYM goes to fix_test and not to the agents' principal (#384 round 3, F8)", "INSTALL_TEXT",
+     "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'DENY CREATE SYNONYM TO ' + QUOTENAME(N'fix_test') + N';';", "problems_install_master_rights", "is not the DENY to QUOTENAME(agents_principal)"),
     ("t6: the proof does not read CREATE SYNONYM (#384 round 3, F8)", "INSTALL_TEXT", "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)",
      "@synonym = 0", "problems_install_master_rights", "does not read CREATE SYNONYM in the copy"),
     ("t6: the proof reads CREATE SYNONYM in master and not in the copy (#384 round 3, F8)", "INSTALL_TEXT", "@synonym = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SYNONYM'), 1)",
@@ -5478,6 +5743,35 @@ OFFLINE_INSTALL_PLANTS = [
      "/*\n:setvar fix_test_password Fixed-test-value-1\n*/\n:on error exit\n", "problems_install_refuses_an_unset_password", "has a :setvar line"),
 ]
 OFFLINE_INSTALL_PLANTS += [
+    ("C391-12 install.sql writes the snapshot with another SELECT than the step reads the catalog with", "INSTALL_TEXT", "        WHERE sc.schema_id < 16384\n",
+     "        WHERE sc.schema_id < 16383\n", "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
+    ("C391-13 install.sql leaves a kind out of the SELECT that the step reads with", "INSTALL_TEXT", "            'partition_scheme',\n", "            'partition_scheme_x',\n",
+     "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
+    ("C391-18 install.sql leaves the hobt_id out of the row_count value of the snapshot", "INSTALL_TEXT", "                        THEN CONVERT(nvarchar(max), p.hobt_id)\n",
+     "                        THEN CONVERT(nvarchar(max), p.partition_number)\n", "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
+    ("t6: install.sql makes no DENY of CREATE SCHEMA (#391)", "INSTALL_TEXT", "N'DENY CREATE SCHEMA TO ' + QUOTENAME(N'$(agents_principal)') + N';';",
+     "N'SELECT 1;';", "problems_install_master_rights", "with the DENY of CREATE SCHEMA and of ALTER ANY DATABASE DDL TRIGGER"),
+    ("t6: install.sql makes no DENY of ALTER ANY DATABASE DDL TRIGGER (#391)", "INSTALL_TEXT",
+     "N'DENY ALTER ANY DATABASE DDL TRIGGER TO ' + QUOTENAME(N'$(agents_principal)') + N';';", "N'SELECT 1;';", "problems_install_master_rights",
+     "with the DENY of CREATE SCHEMA and of ALTER ANY DATABASE DDL TRIGGER"),
+    ("t6: the proof does not read CREATE SCHEMA (#391)", "INSTALL_TEXT", "@schema = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'CREATE SCHEMA'), 1)", "@schema = 0",
+     "problems_install_master_rights", "does not read CREATE SCHEMA in the copy"),
+    ("t6: the proof of the owners does not stop the install (#391)", "INSTALL_TEXT", "THROW 50013, @message, 1;", "PRINT @message;", "problems_install_master_rights",
+     "has 0 batches with a THROW 50013"),
+    ("t6: install.sql makes no trigger that refuses a SWITCH (#391 round 2)", "INSTALL_TEXT", "EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;", "PRINT @no_switch;",
+     "problems_install_master_rights", "makes the trigger fix_test_no_switch"),
+    ("t6: the trigger that refuses a SWITCH looks for another word (#391 round 2)", "INSTALL_TEXT", "N''switch'',", "N''switchx'',", "problems_install_master_rights",
+     "is not the pinned text"),
+    ("t6: the proof of the strays does not stop the install (#391 round 2, the owner's High)", "INSTALL_TEXT", "THROW 50015, @message, 1;", "PRINT @message;",
+     "problems_install_master_rights", "has 0 batches with a THROW 50015"),
+    ("t6: the proof of the strays does not compare the hash of the definition (#391 round 2, the owner's High)", "INSTALL_TEXT",
+     "    OR ISNULL(HASHBYTES('SHA2_256', sm.definition), 0x00) <> HASHBYTES('SHA2_256', @no_switch)\n", "    OR 1 = 0\n", "problems_install_master_rights",
+     "does not hold 'ISNULL(HASHBYTES"),
+    ("t6: the proof of the strays comes after the DENY of the copy (#391 round 2, the owner's High)", "INSTALL_TEXT",
+     "    THROW 50015, @message, 1;\nEND;\nGO\n", "    THROW 50015, @message, 1;\nEND;\nEXECUTE [$(copy_db)].sys.sp_executesql N'SELECT 1;';\nGO\n", "problems_install_master_rights",
+     "is not before its first batch that runs a statement in the copy"),
+    ("C391-21 install.sql leaves the database DDL triggers out of the snapshot", "INSTALL_TEXT", "        WHERE tr.parent_class = 0", "        WHERE tr.parent_class = 99",
+     "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
     # #514 (field-2 finding 1): plants of the guard batch that left every piece of the case standing
     ("t5: the guard reads another login (#514)", "INSTALL_TEXT", LOGIN_GUARD, LOGIN_GUARD.replace("WHERE sl.name = N'fix_test';", "WHERE sl.name = N'fix_test_x';"),
      "problems_install_refuses_an_unset_password", "is not the pinned text"),
@@ -5554,7 +5848,7 @@ LIVE_UNNAMED_PLANTS = [
     ("V386-20 the table that the agents filled with SELECT INTO is read by a variant", "variant_reads_a_table_that_the_agents_filled"),
     ("V386-21 the ## table of another session is read by a variant", "variant_reads_a_global_temp_table_of_another_session"),
 ]
-PLANT_TOTAL = 502
+PLANT_TOTAL = 583
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -5787,7 +6081,7 @@ class LiveTests(unittest.TestCase):
                                           "the copy has DB_CHAINING on (the value is 1)",
                                           "the database has an object named dbo.sp_CompareQueryVariants, which the call would find before the procedure of master",
                                           "the login has no database-level DENY EXECUTE in the database, so a local object named dbo.sp_CompareQueryVariants that it may execute would run in place of the procedure of master",
-                                          OTHER_DENY_REASON])
+                                          OTHER_DENY_REASON, CATALOG_NO_SNAPSHOT])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no synonym can be made")
     def test_a_variant_that_reads_a_table_that_the_agents_filled_with_the_originals_rows_is_refused(self):
@@ -6005,10 +6299,10 @@ class LiveTests(unittest.TestCase):
         # show it (#42, field-2 A). The score check sees a variant that ran, as a refusal that came after the harness would not.
         self.refuses_a_grant_and_the_score_stays("GRANT UPDATE (Score) ON dbo.Posts TO public;", "REVOKE UPDATE (Score) ON dbo.Posts FROM public;")
 
-    def run_install_sql(self, install_sql=None, with_password=True, password_value=None):
+    def run_install_sql(self, install_sql=None, with_password=True, password_value=None, retake=0):
         """(exit code, output with white space squeezed) of install.sql on the live copy, as the admin wrapper. It sets the password of fix_test
         again, to the one in the settings file, unless with_password is False (the variable is then not in the environment, and the script stops
-        in its login step). install_sql is the path of a changed copy of the script, for a planted defect."""
+        in its login step). install_sql is the path of a changed copy of the script, for a planted defect. retake is retake_snapshot (#391)."""
         admin = os.environ["FIX_TEST_ADMIN_SQLCMD"]
         prefix = [sys.executable, admin] if admin.endswith(".py") else [admin]
         password, problem = fix_test.read_password(SETTINGS)
@@ -6017,7 +6311,7 @@ class LiveTests(unittest.TestCase):
         if password_value is not None:
             password = password_value
         env = dict(os.environ, fix_test_password=password) if with_password else {k: v for k, v in os.environ.items() if k != "fix_test_password"}
-        done = subprocess.run(prefix + ["-b", "-i", install_sql or INSTALL_SQL, "-v", f"copy_db={SETTINGS['database']}", "agents_principal=awl_agents"],
+        done = subprocess.run(prefix + ["-b", "-i", install_sql or INSTALL_SQL, "-v", f"copy_db={SETTINGS['database']}", "agents_principal=awl_agents", f"retake_snapshot={retake}"],
                               env=env, capture_output=True)
         text = (done.stdout + done.stderr).decode("utf-8", "replace").replace(shown, "<password>")
         return done.returncode, re.sub(r"[ \t]+", " ", text)
@@ -6544,6 +6838,9 @@ class LiveTests(unittest.TestCase):
                     {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}], "live-" + login, config=config)
                 self.assertEqual((out["status"], out["continue"]), ("precondition", False), out)
                 wanted = [r.replace("<installed>", config["harness_sha256"].upper()) for r in reasons]
+                if not only_first:
+                    # The login of the case has no SELECT on the snapshot table of master, so it finds no snapshot for the copy (#391).
+                    wanted.append(CATALOG_NO_SNAPSHOT)
                 self.assertEqual(out["reasons"][:len(wanted)] if only_first else out["reasons"], wanted, out)
             finally:
                 admin_run(drop, "drop.sql")
@@ -6720,10 +7017,13 @@ class LiveTests(unittest.TestCase):
                 code, text = self.run_install_sql(without)
                 self.assertNotEqual(code, 0, "an install with no DENY for the agents' logins was not stopped by its proof: " + text[:600])
                 self.assertIn("holds a right that the DENY does not remove", text)
+                # the proof of the snapshot table comes after it and finds the same login, so a proof that only prints must show in a later stop
+                self.assertNotIn("holds a right on master.dbo.fix_test_copy_catalog", text)
             self.assertEqual(rights(), ("1", "1", "1"), "the failed proof changed the rights")
             code, text = self.run_install_sql(install_sql)
             self.assertNotEqual(code, 0, "the install passed with the login in db_owner of master: " + text[:600])
             self.assertIn("holds a right that the DENY does not remove", text)
+            self.assertNotIn("holds a right on master.dbo.fix_test_copy_catalog", text)
             self.assertIn("CONTROL on master 1", text)
             self.assertEqual(rights(), ("0", "0", "0"), "the DENY of the install does not lower the rights on the procedure for a member of db_owner of master")
         finally:
@@ -6788,6 +7088,253 @@ class LiveTests(unittest.TestCase):
             code, text = self.run_install_sql()
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_the_agents_login_cannot_take_the_ownership_of_a_schema_or_a_table_of_dbo(self):
+        """#391 round 2: without CREATE SCHEMA the agents' login could still own a schema or a table if it could take one that the admin made. ALTER AUTHORIZATION
+        needs TAKE OWNERSHIP, which db_ddladmin does not hold, so it fails for a schema owned by dbo and for a table of dbo (Msg 15151, as field-2 measured)."""
+        use = f"USE [{SETTINGS['database']}];\nGO\n"
+        as_agents = "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
+        drop = use + "DROP TABLE IF EXISTS dbo.awl_own_t3;\nIF SCHEMA_ID(N'awl_own3') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_own3;\nEND;\nGO\n"
+        try:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + "CREATE SCHEMA awl_own3;\nGO\nCREATE TABLE dbo.awl_own_t3 (a integer NOT NULL);\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            for label, change in (("a schema owned by dbo", "ALTER AUTHORIZATION ON SCHEMA::awl_own3 TO awl_agents;"),
+                                  ("a table of dbo", "ALTER AUTHORIZATION ON OBJECT::dbo.awl_own_t3 TO awl_agents;")):
+                with self.subTest(taken=label):
+                    code, text = live_admin(use + as_agents + change + "\nGO\n")
+                    self.assertNotEqual(code, 0, f"the agents' login took {label}: " + text[:300])
+                    self.assertIn("Msg 15151", text)
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_denies_create_schema_and_ddl_triggers_to_the_agents_login(self):
+        self.install_sql_denies_create_schema_and_ddl_triggers(INSTALL_SQL)
+
+    def install_sql_denies_create_schema_and_ddl_triggers(self, install_sql):
+        """#391 round 2 (field-2, High 1): with CREATE SCHEMA the agents' login makes a schema that it owns, a table in it, moves the storage of dbo.Posts
+        into it with ALTER TABLE ... SWITCH, changes rows there with the owner's rights and moves the storage back, with the hobt_id and the row count of
+        dbo.Posts as before. After the install the same text stops at CREATE SCHEMA (Msg 15247), and the admin reads the same count of rows with
+        Score <= 0 before and after. The agents' login also fails to make a database DDL trigger. The DENY of an earlier install is lifted first, so
+        that a planted install with no DENY leaves the right in place: the text then stops at its first SWITCH, with error 50014 of the trigger of the install
+        and not with Msg 15247 (the scores are put back in the teardown, which also drops the twin)."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        as_agents = "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
+        low = use + "SET NOCOUNT ON;\nSELECT CONCAT(N'low|', COUNT_BIG(*)) FROM dbo.Posts AS p WHERE p.Score <= 0;\nGO\n"
+        trigger = use + "SET NOCOUNT ON;\nSELECT CONCAT(N'triggers|', COUNT_BIG(*)) FROM sys.triggers AS tr WHERE tr.parent_class = 0 AND tr.name = N'awl_f2_trg';\nGO\n"
+        trip = (use + as_agents + "CREATE SCHEMA f2own AUTHORIZATION awl_agents;\nGO\n"
+                "SELECT TOP (0) p.* INTO f2own.posts_out FROM dbo.Posts AS p;\n"
+                "ALTER TABLE f2own.posts_out ADD CONSTRAINT PK_f2own_posts_out PRIMARY KEY CLUSTERED (Id);\n"
+                "ALTER TABLE dbo.Posts SWITCH TO f2own.posts_out;\n"
+                "UPDATE po SET po.Score = ISNULL(ABS(po.Score) + 1, 0) FROM f2own.posts_out AS po;\n"
+                "ALTER TABLE f2own.posts_out SWITCH TO dbo.Posts;\n"
+                "DROP TABLE f2own.posts_out;\nGO\nDROP SCHEMA f2own;\nGO\n")
+        teardown = (use + "DROP TRIGGER IF EXISTS awl_f2_trg ON DATABASE;\nGO\n"
+                    "IF OBJECT_ID(N'f2own.posts_out', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE f2own.posts_out;\nEND;\n"
+                    "IF SCHEMA_ID(N'f2own') IS NOT NULL\nBEGIN\n    DROP SCHEMA f2own;\nEND;\n"
+                    "IF OBJECT_ID(N'dbo.awl_f2_save', N'U') IS NOT NULL\nBEGIN\n"
+                    "    UPDATE p SET p.Score = sv.Score FROM dbo.Posts AS p JOIN dbo.awl_f2_save AS sv ON sv.Id = p.Id;\n    DROP TABLE dbo.awl_f2_save;\nEND;\nGO\n")
+        try:
+            code, text = live_admin(teardown)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + "SELECT p.Id, p.Score INTO dbo.awl_f2_save FROM dbo.Posts AS p;\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + "REVOKE CREATE SCHEMA FROM [awl_agents];\nREVOKE ALTER ANY DATABASE DDL TRIGGER FROM [awl_agents];\nGO\n")
+            self.assertEqual(code, 0, "the DENY of an earlier install could not be lifted: " + text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertEqual(code, 0, "the install failed: " + text[:600])
+            code, before = live_admin(low)
+            self.assertEqual(code, 0, before[:300])
+            code, text = live_admin(trip)
+            self.assertNotEqual(code, 0, "the round trip of the agents' login ran: " + text[:300])
+            self.assertIn("Msg 15247", text, "the round trip did not stop at CREATE SCHEMA: " + text[:300])
+            code, after = live_admin(low)
+            self.assertEqual(code, 0, after[:300])
+            self.assertEqual(re.search(r"low\|(\d+)", before).group(1), re.search(r"low\|(\d+)", after).group(1), "the rows of dbo.Posts changed")
+            code, text = live_admin(use + as_agents + "CREATE TRIGGER awl_f2_trg ON DATABASE FOR DROP_SYNONYM AS RETURN;\nGO\n")
+            self.assertNotEqual(code, 0, "the agents' login made a database DDL trigger: " + text[:300])
+            self.assertIn("Msg 2104", text)
+            code, text = live_admin(trigger)
+            self.assertIn("triggers|0", text, "a database DDL trigger was made")
+        finally:
+            code, text = live_admin(teardown)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_refuses_every_switch_so_that_a_twin_of_dbo_cannot_be_rewritten_and_switched_back(self):
+        self.install_sql_refuses_every_switch(INSTALL_SQL)
+
+    def install_sql_refuses_every_switch(self, install_sql):
+        """#391 round 2 (the twin in dbo): the agents' login makes an empty twin of a table of the snapshot in dbo (SELECT INTO and a key), moves the storage
+        of the table into it with ALTER TABLE ... SWITCH, rewrites the column b there with DDL alone (ADD b2 with a default, DROP the default, DROP COLUMN b,
+        sp_rename b2 to b), moves the storage back and drops the twin: the sum of b changes with no write of a row, and the object_id, create_date, hobt_id
+        and row count read as before. After the install the same text stops at its first SWITCH with error 50014 of the trigger fix_test_no_switch (so the
+        SWITCH fires ALTER_TABLE), the admin reads the same count and sum of b before and after, and the step passes before and after. The trigger of an
+        earlier install is dropped first, so that a planted install that makes none (or one that never fires) leaves the twin open and the text runs."""
+        database = SETTINGS["database"]
+        use = f"USE [{database}];\nGO\n"
+        values = use + "SET NOCOUNT ON;\nSELECT CONCAT(N'vals|', COUNT_BIG(*), N'|', SUM(CONVERT(bigint, x.b))) FROM dbo.awl_tw_k AS x;\nGO\n"
+        probe = (use + "EXECUTE AS LOGIN = N'awl_agents';\nGO\n"
+                 "SELECT TOP (0) a = x.a, b = x.b INTO dbo.awl_tw_out FROM dbo.awl_tw_k AS x;\nALTER TABLE dbo.awl_tw_out ADD CONSTRAINT awl_tw_outpk PRIMARY KEY (a);\n"
+                 "ALTER TABLE dbo.awl_tw_k SWITCH TO dbo.awl_tw_out;\nGO\n"
+                 "ALTER TABLE dbo.awl_tw_out ADD b2 integer NOT NULL CONSTRAINT awl_tw_df DEFAULT (99);\nALTER TABLE dbo.awl_tw_out DROP CONSTRAINT awl_tw_df;\n"
+                 "ALTER TABLE dbo.awl_tw_out DROP COLUMN b;\nEXECUTE sys.sp_rename N'dbo.awl_tw_out.b2', N'b', N'COLUMN';\nGO\n"
+                 "ALTER TABLE dbo.awl_tw_out SWITCH TO dbo.awl_tw_k;\nGO\nDROP TABLE dbo.awl_tw_out;\nGO\nREVERT;\nGO\n")
+        drop = (use + "IF OBJECT_ID(N'dbo.awl_tw_out', N'U') IS NOT NULL\nBEGIN\n    DROP TABLE dbo.awl_tw_out;\nEND;\nDROP TABLE IF EXISTS dbo.awl_tw_k;\nGO\n")
+        variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50}, {"variant_id": 2, "variant_name": "same rows", "variant_sql": TOP50}]
+
+        def passes(label):
+            out = live_run(SETTINGS, variants, "live-switch-" + label)
+            self.assertEqual((out["status"], out["matching"], out["reasons"]), ("ok", [2], []), f"{label}: {out}")
+
+        def read_values():
+            code, text = live_admin(values)
+            self.assertEqual(code, 0, text[:300])
+            found = re.search(r"vals\|(\d+)\|(-?\d+)", text)
+            self.assertTrue(found, "the values of dbo.awl_tw_k were not read: " + text[:300])
+            return found.groups()
+
+        LEGACY_RETAKE[0] = False
+        try:
+            code, text = live_admin(drop + use + "DROP TRIGGER IF EXISTS fix_test_no_switch ON DATABASE;\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertEqual(code, 0, "the install failed: " + text[:600])
+            code, text = live_admin(use + "CREATE TABLE dbo.awl_tw_k (a integer NOT NULL CONSTRAINT awl_tw_kpk PRIMARY KEY, b integer NOT NULL);\n"
+                                    "INSERT dbo.awl_tw_k (a, b) VALUES (1, 1), (2, 2), (3, 3);\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + retake_as_fix_test())
+            self.assertEqual(code, 0, text[:300])
+            passes("before")
+            before = read_values()
+            code, text = live_admin(probe)
+            after = read_values()
+            self.assertNotEqual(code, 0, f"the twin of dbo.awl_tw_k was rewritten and switched back (the sum of b was {before[1]}, it is {after[1]}): " + text[:300])
+            self.assertIn("Msg 50014", text, "the first SWITCH of the agents' login was not refused by the trigger of the install: " + text[:300])
+            self.assertEqual(after, before, "the rows or the values of dbo.awl_tw_k changed")
+            code, text = live_admin(drop.replace("DROP TABLE IF EXISTS dbo.awl_tw_k;\n", ""))
+            self.assertEqual(code, 0, "the twin that the agents made before the stop was not dropped: " + text[:300])
+            passes("after")
+        finally:
+            LEGACY_RETAKE[0] = True
+            live_admin(drop)
+            code, text = self.run_install_sql(retake=1)
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_stops_when_the_agents_user_or_a_role_of_it_owns_a_schema_or_an_object(self):
+        self.install_sql_proof_stops_for_an_owned_schema_and_object(INSTALL_SQL)
+
+    def install_sql_proof_stops_for_an_owned_schema_and_object(self, install_sql):
+        """#391 round 2: a DENY of CREATE SCHEMA does not take a schema that was made before it. The install stops with error 50013 and names the
+        schema when the agents' user owns one, when a role that it is a member of (not a fixed role) owns one, and the table when the agents' user owns
+        a table. The clean install passes after each is dropped."""
+        use = f"USE [{SETTINGS['database']}];\nGO\n"
+        drop = (use + "DROP TABLE IF EXISTS dbo.awl_own_t;\nIF SCHEMA_ID(N'awl_own1') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_own1;\nEND;\n"
+                "IF SCHEMA_ID(N'awl_own2') IS NOT NULL\nBEGIN\n    DROP SCHEMA awl_own2;\nEND;\n"
+                "IF DATABASE_PRINCIPAL_ID(N'awl_role_o') IS NOT NULL\nBEGIN\n    ALTER ROLE awl_role_o DROP MEMBER [awl_agents];\n    DROP ROLE awl_role_o;\nEND;\nGO\n")
+        shapes = (("a schema of the agents' user", "CREATE SCHEMA awl_own1 AUTHORIZATION awl_agents;\nGO\n", "awl_own1 (owner awl_agents)"),
+                  ("a schema of a role that the agents' user is a member of",
+                   "CREATE ROLE awl_role_o;\nGO\nALTER ROLE awl_role_o ADD MEMBER awl_agents;\nGO\nCREATE SCHEMA awl_own2 AUTHORIZATION awl_role_o;\nGO\n", "awl_own2 (owner awl_role_o)"),
+                  ("a table that the agents' user owns", "CREATE TABLE dbo.awl_own_t (a integer NOT NULL);\nGO\nALTER AUTHORIZATION ON OBJECT::dbo.awl_own_t TO awl_agents;\nGO\n",
+                   "dbo.awl_own_t (owner awl_agents)"))
+        try:
+            for label, make, found in shapes:
+                with self.subTest(owned=label):
+                    code, text = live_admin(drop)
+                    self.assertEqual(code, 0, text[:300])
+                    code, text = live_admin(use + make)
+                    self.assertEqual(code, 0, text[:300])
+                    code, text = self.run_install_sql(install_sql)
+                    self.assertNotEqual(code, 0, f"the install passed with {label}: " + text[:600])
+                    self.assertIn(found, text)
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_stops_for_a_database_ddl_trigger_that_is_in_the_copy_before_it_runs(self):
+        self.install_sql_stops_for_a_stray_trigger(INSTALL_SQL)
+
+    def install_sql_stops_for_a_stray_trigger(self, install_sql):
+        """#391 round 2 (the owner's High at 06b2ab1d): a database DDL trigger that is in the copy before install.sql runs fires on the install's own DENY, GRANT
+        and CREATE TRIGGER as the admin. The admin makes one FOR DDL_DATABASE_LEVEL_EVENTS (standing in for the agents before the deny) that writes
+        SUSER_SNAME() and the event data to a log table that the admin made. The install stops with error 50015 naming the trigger, and the log table is still
+        empty, which proves that the stop came before any statement of the install fired it. A disabled trigger stops it too. The trigger and the table are
+        dropped, and the clean install passes."""
+        use = f"USE [{SETTINGS['database']}];\nGO\n"
+        count = use + "SET NOCOUNT ON;\nSELECT CONCAT(N'log|', COUNT_BIG(*)) FROM dbo.awl_stray_log AS l;\nGO\n"
+        drop = use + "DROP TRIGGER IF EXISTS awl_stray_trg ON DATABASE;\nGO\nDROP TABLE IF EXISTS dbo.awl_stray_log;\nGO\n"
+        make = (use + "CREATE TABLE dbo.awl_stray_log (login_name sysname NULL, event_data nvarchar(max) NULL);\nGO\n"
+                "CREATE TRIGGER awl_stray_trg ON DATABASE FOR DDL_DATABASE_LEVEL_EVENTS AS\nBEGIN\n"
+                "    INSERT dbo.awl_stray_log (login_name, event_data) VALUES (SUSER_SNAME(), LEFT(CONVERT(nvarchar(max), EVENTDATA()), 4000));\nEND;\nGO\n")
+        try:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(make)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(count)
+            self.assertIn("log|0", text, "the log table was not empty before the install: " + text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertNotEqual(code, 0, "the install passed with a database DDL trigger in the copy: " + text[:600])
+            self.assertIn("Msg 50015", text, "the install did not stop with error 50015: " + text[:600])
+            self.assertIn("awl_stray_trg (enabled)", text)
+            code, text = live_admin(count)
+            self.assertIn("log|0", text, "the stray trigger fired on a statement of the install, so the stop came after it: " + text[:300])
+            code, text = live_admin(use + "DISABLE TRIGGER awl_stray_trg ON DATABASE;\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertNotEqual(code, 0, "the install passed with a disabled database DDL trigger in the copy: " + text[:600])
+            self.assertIn("Msg 50015", text, "the install did not stop with error 50015 for the disabled trigger: " + text[:600])
+            self.assertIn("awl_stray_trg (disabled)", text)
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_install_sql_stops_for_the_trigger_name_with_other_text_and_a_rerun_over_its_own_passes(self):
+        self.install_sql_stops_for_other_text_under_the_name(INSTALL_SQL)
+
+    def install_sql_stops_for_other_text_under_the_name(self, install_sql):
+        """#391 round 2 (the owner's High at 06b2ab1d): a trigger can be made under the name fix_test_no_switch before the first install, so the proof compares
+        the hash of the definition. A rerun over the trigger that the install made passes twice (the copy holds the trigger of an earlier install, and then
+        the one of this run). A trigger of that name whose body tests for switchx stops the install with error 50015. It is dropped, and the clean install,
+        with the snapshot taken again, passes."""
+        use = f"USE [{SETTINGS['database']}];\nGO\n"
+        drop = use + "DROP TRIGGER IF EXISTS fix_test_no_switch ON DATABASE;\nGO\n"
+        found = re.search(r"@no_switch nvarchar\(max\) = N'((?:[^']|'')*)'", INSTALL_TEXT)
+        self.assertTrue(found, "the text of the trigger is not in install.sql")
+        text_of_trigger = found.group(1).replace("''", "'")
+        self.assertEqual(text_of_trigger.count("N'switch'"), 1)
+        other = text_of_trigger.replace("N'switch'", "N'switchx'")
+        try:
+            for label in ("over the trigger of an earlier install", "a second time"):
+                code, text = self.run_install_sql(install_sql)
+                self.assertEqual(code, 0, f"the install {label} failed: " + text[:600])
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + other + "\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertNotEqual(code, 0, "the install passed over a trigger named fix_test_no_switch with other text: " + text[:600])
+            self.assertIn("Msg 50015", text, "the install did not stop with error 50015: " + text[:600])
+            self.assertIn("fix_test_no_switch (enabled)", text)
+        finally:
+            code, text = live_admin(drop)
+            self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+            code, text = self.run_install_sql(retake=1)
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no right can be made")
     def test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy(self):
         self.install_sql_proof_stops_for_create_synonym(INSTALL_SQL)
@@ -6805,7 +7352,7 @@ class LiveTests(unittest.TestCase):
             code, text = self.run_install_sql(install_sql)
             self.assertNotEqual(code, 0, "the install passed with the agents' login in sysadmin: " + text[:600])
             self.assertIn("holds a right that the DENY does not remove", text)
-            self.assertIn(f"in {database}: CREATE SYNONYM 1)", text)
+            self.assertIn(f"in {database}: CREATE SYNONYM 1, CREATE SCHEMA 1, ALTER ANY DATABASE DDL TRIGGER 1)", text)
         finally:
             code, text = live_admin(USE_MASTER + "IF IS_SRVROLEMEMBER(N'sysadmin', N'awl_agents') = 1\nBEGIN\n    ALTER SERVER ROLE sysadmin DROP MEMBER [awl_agents];\nEND;\nGO\n")
             self.assertEqual(code, 0, "the login could not be taken out of sysadmin: " + text[:300])
@@ -6827,7 +7374,7 @@ class LiveTests(unittest.TestCase):
         code, text = live_admin(USE_MASTER + "SELECT\n    CONCAT(N'grant|', p.permission_name, N'|', p.state_desc)\nFROM sys.database_permissions AS p\n"
                                 "JOIN sys.database_principals AS u\n  ON u.principal_id = p.grantee_principal_id\nWHERE u.name = N'fix_test'\nAND   p.state_desc IN (N'GRANT', N'GRANT_WITH_GRANT_OPTION');\nGO\n")
         self.assertEqual(code, 0, text[:300])
-        self.assertEqual(sorted(re.findall(r"grant\|([A-Z ]+)\|", text)), ["CONNECT", "EXECUTE", "VIEW DEFINITION"], "fix_test holds other grants in master: " + text[:300])
+        self.assertEqual(sorted(re.findall(r"grant\|([A-Z ]+)\|", text)), ["CONNECT", "EXECUTE", "SELECT", "VIEW DEFINITION"], "fix_test holds other grants in master: " + text[:300])
         first = live_run(SETTINGS, variants, "live-master-rights-first")
         self.assertEqual((first["status"], first["reasons"], first["matching"]), ("ok", [], [2]), first)
         extras = (("a member of db_datawriter of master", "ALTER ROLE db_datawriter ADD MEMBER [fix_test];\n", "ALTER ROLE db_datawriter DROP MEMBER [fix_test];\n", 3),
@@ -6845,6 +7392,660 @@ class LiveTests(unittest.TestCase):
                 self.assertEqual(code, 0, "the revoke failed: " + text[:300])
             again = live_run(SETTINGS, variants, "live-master-rights-after")
             self.assertEqual((again["status"], again["reasons"]), ("ok", []), label + ": " + str(again))
+    # #391 part 1: the snapshot of the catalog of the copy, master.dbo.fix_test_copy_catalog. Each case drops the table first, so that an install that
+    # no longer makes it, grants it or fills it shows, and puts the real install back when it ends (a clean install, which takes the snapshot again).
+    def snapshot_install_from_scratch(self, install_sql):
+        code, text = live_admin(USE_MASTER + "DROP TABLE IF EXISTS dbo.fix_test_copy_catalog;\nGO\n")
+        self.assertEqual(code, 0, text[:300])
+        return self.run_install_sql(install_sql)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_the_snapshot_table_exists_after_the_install_and_only_fix_test_can_read_it(self):
+        self.install_sql_makes_the_snapshot_table(INSTALL_SQL)
+
+    def install_sql_makes_the_snapshot_table(self, install_sql):
+        """#391: after the install the table is in master, fix_test's user can SELECT it, and the agents' login has no SELECT, INSERT, UPDATE, DELETE, ALTER
+        or CONTROL on it (HAS_PERMS_BY_NAME as that login)."""
+        what = "N'master.dbo.fix_test_copy_catalog', N'OBJECT'"
+        read = (USE_MASTER + f"SELECT\n    CONCAT(N'tab|', ISNULL(OBJECT_ID(N'master.dbo.fix_test_copy_catalog', N'U'), 0));\nGO\n"
+                f"EXECUTE AS USER = N'fix_test';\nGO\nSELECT\n    CONCAT(N'fix|', ISNULL(HAS_PERMS_BY_NAME({what}, N'SELECT'), -1));\nGO\nREVERT;\nGO\n"
+                f"EXECUTE AS LOGIN = N'awl_agents';\nGO\nSELECT\n    CONCAT(N'agents|', ISNULL(HAS_PERMS_BY_NAME({what}, N'SELECT'), -1), N'|', "
+                f"ISNULL(HAS_PERMS_BY_NAME({what}, N'INSERT'), -1), N'|', ISNULL(HAS_PERMS_BY_NAME({what}, N'UPDATE'), -1), N'|', "
+                f"ISNULL(HAS_PERMS_BY_NAME({what}, N'DELETE'), -1), N'|', ISNULL(HAS_PERMS_BY_NAME({what}, N'ALTER'), -1), N'|', "
+                f"ISNULL(HAS_PERMS_BY_NAME({what}, N'CONTROL'), -1));\nGO\nREVERT;\nGO\n")
+        try:
+            code, text = self.snapshot_install_from_scratch(install_sql)
+            self.assertEqual(code, 0, "the install failed: " + text[:600])
+            code, text = live_admin(read)
+            self.assertEqual(code, 0, text[:300])
+            found = re.search(r"tab\|(\d+)", text)
+            self.assertTrue(found and found.group(1) != "0", "the table is not in master after the install: " + text[:300])
+            self.assertIn("fix|1", text, "fix_test cannot SELECT the table")
+            agents = re.search(r"agents\|(-?\d)\|(-?\d)\|(-?\d)\|(-?\d)\|(-?\d)\|(-?\d)", text)
+            self.assertIsNotNone(agents, text[:300])
+            self.assertEqual(agents.groups(), ("0",) * 6, "the agents' login holds SELECT, INSERT, UPDATE, DELETE, ALTER or CONTROL on the table")
+        finally:
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no grant can be made")
+    def test_install_sql_stops_when_the_agents_login_holds_a_write_right_on_the_snapshot_table(self):
+        self.install_sql_proof_stops_for_the_snapshot_table(INSTALL_SQL)
+
+    def install_sql_proof_stops_for_the_snapshot_table(self, install_sql):
+        """#391: the agents' login is given each of INSERT, UPDATE, DELETE, ALTER and CONTROL on the table in turn (the install made its user in master).
+        The install under test must stop in its proof (error 50012) for each, and the clean install passes once they are taken away."""
+        rights = ("INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL")
+        revoke = USE_MASTER + "".join(f"REVOKE {right} ON dbo.fix_test_copy_catalog FROM [awl_agents];\nGO\n" for right in rights)
+        try:
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+            for right in rights:
+                with self.subTest(right=right):
+                    code, text = live_admin(USE_MASTER + f"GRANT {right} ON dbo.fix_test_copy_catalog TO [awl_agents];\nGO\n")
+                    self.assertEqual(code, 0, text[:300])
+                    code, text = self.run_install_sql(install_sql)
+                    self.assertNotEqual(code, 0, f"the install passed with {right} on the snapshot table granted to the agents' login: " + text[:600])
+                    self.assertIn("holds a right on master.dbo.fix_test_copy_catalog", text)
+                    self.assertIn(f"{right} 1", text)
+                    code, text = live_admin(USE_MASTER + f"REVOKE {right} ON dbo.fix_test_copy_catalog FROM [awl_agents];\nGO\n")
+                    self.assertEqual(code, 0, text[:300])
+        finally:
+            live_admin(revoke)
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    SNAPSHOT_CLEANUP = (
+        "IF OBJECT_ID(N'awl_snap.awl_p', N'P') IS NOT NULL DROP PROCEDURE awl_snap.awl_p;\n"
+        "IF OBJECT_ID(N'awl_snap.awl_v', N'V') IS NOT NULL DROP VIEW awl_snap.awl_v;\n"
+        "IF OBJECT_ID(N'awl_snap.awl_tab', N'U') IS NOT NULL DROP TABLE awl_snap.awl_tab;\n"
+        "IF OBJECT_ID(N'awl_snap.awl_syn', N'SN') IS NOT NULL DROP SYNONYM awl_snap.awl_syn;\n"
+        "IF OBJECT_ID(N'awl_snap.awl_q', N'SO') IS NOT NULL DROP SEQUENCE awl_snap.awl_q;\n"
+        "IF EXISTS (SELECT 1/0 FROM sys.extended_properties AS e WHERE e.class = 1 AND e.major_id = OBJECT_ID(N'dbo.Posts') AND e.name = N'awl_ep')\n"
+        "    EXECUTE sys.sp_dropextendedproperty @name = N'awl_ep', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'Posts';\n"
+        "IF EXISTS (SELECT 1/0 FROM sys.partition_schemes AS s WHERE s.name = N'awl_ps') DROP PARTITION SCHEME awl_ps;\n"
+        "IF EXISTS (SELECT 1/0 FROM sys.partition_functions AS f WHERE f.name = N'awl_pf') DROP PARTITION FUNCTION awl_pf;\n"
+        "IF EXISTS (SELECT 1/0 FROM sys.xml_schema_collections AS x WHERE x.name = N'awl_x') DROP XML SCHEMA COLLECTION awl_snap.awl_x;\n"
+        "DROP TYPE IF EXISTS awl_snap.awl_t;\n"
+        "DROP SCHEMA IF EXISTS awl_snap;\n"
+        "DROP TABLE IF EXISTS dbo.awl_after;\n"
+        "GO\n")
+    SNAPSHOT_SETUP = (
+        "CREATE SCHEMA awl_snap;\nGO\n"
+        "CREATE TYPE awl_snap.awl_t FROM varchar(20) NOT NULL;\nGO\n"
+        "CREATE XML SCHEMA COLLECTION awl_snap.awl_x AS N'<xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\"><xsd:element name=\"r\" type=\"xsd:string\"/></xsd:schema>';\nGO\n"
+        "CREATE PARTITION FUNCTION awl_pf (integer) AS RANGE LEFT FOR VALUES (10, 20);\nGO\n"
+        "CREATE PARTITION SCHEME awl_ps AS PARTITION awl_pf ALL TO ([PRIMARY]);\nGO\n"
+        "CREATE SEQUENCE awl_snap.awl_q AS integer START WITH 1;\nGO\n"
+        "CREATE SYNONYM awl_snap.awl_syn FOR dbo.Posts;\nGO\n"
+        "EXECUTE sys.sp_addextendedproperty @name = N'awl_ep', @value = N'v1', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'Posts';\nGO\n"
+        "CREATE TABLE awl_snap.awl_tab (a integer NOT NULL, b integer NOT NULL, c AS (a + b));\nGO\n"
+        "CREATE VIEW awl_snap.awl_v AS SELECT a = t.a FROM awl_snap.awl_tab AS t;\nGO\n"
+        "CREATE PROCEDURE awl_snap.awl_p AS SELECT 1;\nGO\n")
+
+    def snapshot_checks(self):
+        """(label, condition) pairs: each is 1 when master.dbo.fix_test_copy_catalog holds the row, with the value, that the catalog of the copy gives."""
+        db = SETTINGS["database"]
+        key = (f"c.copy_name = N'{db}' AND c.copy_create_date = (SELECT d.create_date FROM sys.databases AS d WHERE d.name = N'{db}')")
+
+        def row(kind, schema, name, extra=""):
+            return f"EXISTS (SELECT 1/0 FROM dbo.fix_test_copy_catalog AS c WHERE {key} AND c.kind = N'{kind}' AND c.schema_name = N'{schema}' AND c.object_name = N'{name}' {extra})"
+
+        def oid(name):
+            return f"OBJECT_ID(N'[{db}].{name}')"
+
+        def module(name):
+            return (f"CONVERT(varchar(64), HASHBYTES('SHA2_256', (SELECT m.definition FROM [{db}].sys.sql_modules AS m WHERE m.object_id = {oid(name)})), 2)")
+
+        def hobts(name):
+            return (f"(SELECT STRING_AGG(CONVERT(nvarchar(max), q.hobt_id), N',') WITHIN GROUP (ORDER BY q.partition_number) "
+                    f"FROM [{db}].sys.partitions AS q WHERE q.object_id = {oid(name)} AND q.index_id IN (0, 1))")
+
+        posts_columns = f"(SELECT COUNT(*) FROM [{db}].sys.columns AS k WHERE k.object_id = {oid('dbo.Posts')})"
+        return [
+            ("key", f"EXISTS (SELECT 1/0 FROM dbo.fix_test_copy_catalog AS c WHERE {key})"),
+            ("posts object", row("object", "dbo", "Posts", f"AND c.object_type = N'U' AND c.object_id = {oid('dbo.Posts')} AND c.create_date = (SELECT o.create_date FROM [{db}].sys.objects AS o WHERE o.object_id = {oid('dbo.Posts')})")),
+            ("posts columns", row("columns", "dbo", "Posts", f"AND c.value LIKE N'1:Id:%' AND LEN(c.value) - LEN(REPLACE(c.value, N',', N'')) + 1 = {posts_columns} "
+                                  f"AND NOT EXISTS (SELECT 1/0 FROM [{db}].sys.columns AS k WHERE k.object_id = {oid('dbo.Posts')} AND c.value NOT LIKE N'%:' + k.name + N':%')")),
+            ("posts row count", row("row_count", "dbo", "Posts", f"AND c.value = CONVERT(nvarchar(30), (SELECT COUNT_BIG(*) FROM [{db}].dbo.Posts)) + N':' + {hobts('dbo.Posts')}")),
+            ("table object", row("object", "awl_snap", "awl_tab", f"AND c.object_type = N'U' AND c.object_id = {oid('awl_snap.awl_tab')}")),
+            ("table computed column", row("columns", "awl_snap", "awl_tab", f"AND c.value LIKE N'%:c:%' AND c.value LIKE N'%' + CONVERT(varchar(64), HASHBYTES('SHA2_256', "
+                                                                           f"(SELECT cc.definition FROM [{db}].sys.computed_columns AS cc WHERE cc.object_id = {oid('awl_snap.awl_tab')})), 2) + N'%'")),
+            ("table row count", row("row_count", "awl_snap", "awl_tab", f"AND c.value = N'0:' + {hobts('awl_snap.awl_tab')}")),
+            ("view columns", row("columns", "awl_snap", "awl_v")),
+            ("view module", row("module", "awl_snap", "awl_v", f"AND c.value = {module('awl_snap.awl_v')} AND c.object_id = {oid('awl_snap.awl_v')}")),
+            ("procedure module", row("module", "awl_snap", "awl_p", f"AND c.value = {module('awl_snap.awl_p')}")),
+            ("schema", row("schema", "awl_snap", "", "AND c.value IS NOT NULL")),
+            ("type", row("type", "awl_snap", "awl_t")),
+            ("xml schema collection", row("xml_schema_collection", "awl_snap", "awl_x")),
+            ("partition function", row("partition_function", "", "awl_pf", "AND c.value LIKE N'%:10,20'")),
+            ("partition scheme", row("partition_scheme", "", "awl_ps")),
+            ("sequence", row("sequence", "awl_snap", "awl_q", f"AND c.object_id = {oid('awl_snap.awl_q')}")),
+            ("synonym", row("synonym", "awl_snap", "awl_syn", "AND c.value = N'[dbo].[Posts]'")),
+            ("extended property", row("extended_property", "dbo", "Posts", "AND c.value = N'awl_ep|' + CONVERT(varchar(64), HASHBYTES('SHA2_256', N'v1'), 2)")),
+            ("marker property", row("extended_property", "", "", "AND c.value LIKE N'agent_workflows_copy|%'")),
+            ("ddl trigger", row("database_ddl_trigger", "", "fix_test_no_switch", f"AND c.object_id = (SELECT tr.object_id FROM [{db}].sys.triggers AS tr WHERE tr.parent_class = 0 AND tr.name = N'fix_test_no_switch') "
+                                                                              "AND c.value LIKE N'0|%'")),
+        ]
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_the_snapshot_rows_of_the_copy_hold_each_kind_of_item_and_dbo_posts_with_its_columns_and_row_count(self):
+        self.install_sql_takes_the_snapshot(INSTALL_SQL)
+
+    def install_sql_takes_the_snapshot(self, install_sql):
+        """#391: one of each kind is made in the copy as the admin, the table is dropped, and the install under test takes the snapshot. Each row is read
+        back against the catalog of the copy; dbo.Posts has its columns (all of them, by name) and its row count. fix_test also sees what only VIEW
+        DEFINITION on the copy shows (a user type, an XML schema collection, a sequence, a procedure, a module's definition)."""
+        db = SETTINGS["database"]
+        use = f"USE [{db}];\nGO\n"
+        checks = self.snapshot_checks()
+        read = USE_MASTER + "".join(f"SELECT\n    CONCAT(N'ok|{label}|', CASE WHEN {condition} THEN 1 ELSE 0 END);\nGO\n" for label, condition in checks)
+        sees = (use + "EXECUTE AS USER = N'fix_test';\nGO\nSELECT\n    CONCAT(N'sees|', (SELECT COUNT(*) FROM sys.types AS x WHERE x.name = N'awl_t' AND x.is_user_defined = 1), N'|', "
+                "(SELECT COUNT(*) FROM sys.xml_schema_collections AS x WHERE x.name = N'awl_x'), N'|', (SELECT COUNT(*) FROM sys.sequences AS x WHERE x.name = N'awl_q'), N'|', "
+                "(SELECT COUNT(*) FROM sys.procedures AS x WHERE x.name = N'awl_p'), N'|', "
+                "(SELECT COUNT(*) FROM sys.sql_modules AS x WHERE x.object_id = OBJECT_ID(N'awl_snap.awl_p') AND x.definition IS NOT NULL));\nGO\nREVERT;\nGO\n")
+        try:
+            code, text = live_admin(use + self.SNAPSHOT_CLEANUP)
+            self.assertEqual(code, 0, text[:300])
+            code, text = live_admin(use + self.SNAPSHOT_SETUP)
+            self.assertEqual(code, 0, text[:600])
+            # fix_test holds VIEW DEFINITION from an earlier install, so it is taken away here: only the install under test can give it back
+            code, text = live_admin(use + "REVOKE VIEW DEFINITION FROM [fix_test];\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.snapshot_install_from_scratch(install_sql)
+            self.assertEqual(code, 0, "the install failed: " + text[:600])
+            code, text = live_admin(read)
+            self.assertEqual(code, 0, text[:300])
+            found = dict(re.findall(r"ok\|([a-z ]+)\|(\d)", text))
+            missing = [label for label, _ in checks if found.get(label) != "1"]
+            self.assertEqual(missing, [], "the snapshot does not hold: " + ", ".join(missing))
+            code, text = live_admin(sees)
+            self.assertEqual(code, 0, text[:300])
+            self.assertIn("sees|1|1|1|1|1", text, "fix_test does not see a kind of object that the snapshot holds")
+        finally:
+            live_admin(use + self.SNAPSHOT_CLEANUP)
+            code, text = self.snapshot_install_from_scratch(INSTALL_SQL)
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    SNAPSHOT_STATE = ("SELECT\n    CONCAT(N'state|', COUNT(*), N'|', CHECKSUM_AGG(CHECKSUM(c.kind, c.schema_name, c.object_name, c.object_type, c.object_id, c.create_date, c.value)), N'|', "
+                      "SUM(CASE WHEN c.object_name = N'awl_after' THEN 1 ELSE 0 END), N'|', SUM(CASE WHEN c.kind = N'object' AND c.object_name = N'Posts' THEN 1 ELSE 0 END))\n"
+                      "FROM dbo.fix_test_copy_catalog AS c\nWHERE c.copy_name = N'{db}';\nGO\n")
+
+    def snapshot_state(self):
+        code, text = live_admin(USE_MASTER + self.SNAPSHOT_STATE.format(db=SETTINGS["database"]))
+        self.assertEqual(code, 0, text[:300])
+        found = re.search(r"state\|(\d+)\|(-?\d+|NULL)\|(\d+)\|(\d+)", text)
+        self.assertIsNotNone(found, text[:300])
+        return found.groups()
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_a_second_install_leaves_the_snapshot_as_it_was(self):
+        self.install_sql_does_not_take_the_snapshot_again(INSTALL_SQL)
+
+    def install_sql_does_not_take_the_snapshot_again(self, install_sql):
+        """#391: the table is taken once. A table that the agents make afterwards is not in the snapshot of a second install (retake_snapshot=0)."""
+        db = SETTINGS["database"]
+        use = f"USE [{db}];\nGO\n"
+        try:
+            code, text = self.snapshot_install_from_scratch(INSTALL_SQL)
+            self.assertEqual(code, 0, "the first install failed: " + text[:600])
+            before = self.snapshot_state()
+            self.assertEqual(before[2], "0")
+            code, text = live_admin(use + "CREATE TABLE dbo.awl_after (a integer NOT NULL);\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql)
+            self.assertEqual(code, 0, "the second install failed: " + text[:600])
+            self.assertEqual(self.snapshot_state(), before, "the second install changed the snapshot")
+        finally:
+            live_admin(use + "DROP TABLE IF EXISTS dbo.awl_after;\nGO\n")
+            code, text = self.run_install_sql(retake=1)
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
+    def test_retake_snapshot_takes_the_snapshot_again_and_replaces_its_rows(self):
+        self.install_sql_takes_the_snapshot_again(INSTALL_SQL)
+
+    def install_sql_takes_the_snapshot_again(self, install_sql):
+        """#391: with retake_snapshot=1 the table that the agents made since is in the snapshot, and no row of the first one is left twice."""
+        db = SETTINGS["database"]
+        use = f"USE [{db}];\nGO\n"
+        try:
+            code, text = self.snapshot_install_from_scratch(INSTALL_SQL)
+            self.assertEqual(code, 0, "the first install failed: " + text[:600])
+            before = self.snapshot_state()
+            code, text = live_admin(use + "CREATE TABLE dbo.awl_after (a integer NOT NULL);\nGO\n")
+            self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql(install_sql, retake=1)
+            self.assertEqual(code, 0, "the install with retake_snapshot=1 failed: " + text[:600])
+            after = self.snapshot_state()
+            self.assertEqual(before[2:], ("0", "1"))
+            self.assertNotEqual(after[2], "0", "the snapshot taken again does not hold the table that was made since the first one")
+            self.assertEqual(after[3], "1", "dbo.Posts is in the snapshot " + after[3] + " times, so the rows of the first snapshot were not replaced")
+        finally:
+            live_admin(use + "DROP TABLE IF EXISTS dbo.awl_after;\nGO\n")
+            code, text = self.run_install_sql(retake=1)
+            self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+
+# #391, part 2a: the compare of the catalog before the variants. A live case that changes the copy and then runs the step would be refused by it,
+# so the step is given a snapshot that the admin takes just before each batch of checks, as fix_test sees the copy (the snapshot that the install
+# takes is the admin's view). The cases of the compare switch it off: they take the snapshot themselves.
+LEGACY_RETAKE = [True]
+
+
+def retake_as_fix_test():
+    """The T-SQL that the admin runs to take the snapshot as fix_test sees the copy, with the SELECT of the step as it is now (a plant changes it)."""
+    return (
+    "SET NOCOUNT ON;\nSET QUOTED_IDENTIFIER ON;\nSET ARITHABORT ON;\n"
+    "IF OBJECT_ID(N'master.dbo.fix_test_copy_catalog', N'U') IS NOT NULL AND USER_ID(N'fix_test') IS NOT NULL\nBEGIN\n    BEGIN TRY\n"
+    "        DECLARE @d datetime = (SELECT d.create_date FROM sys.databases AS d WHERE d.database_id = DB_ID());\n"
+    "        EXECUTE AS USER = N'fix_test';\n        SELECT s.* INTO #awl_snapshot FROM (\n" + fix_test.CATALOG_SELECT + "\n        ) AS s;\n        REVERT;\n"
+    "        DELETE c FROM master.dbo.fix_test_copy_catalog AS c WHERE c.copy_name = DB_NAME();\n"
+    "        INSERT master.dbo.fix_test_copy_catalog (copy_name, copy_create_date, kind, schema_name, object_name, object_type, object_id, create_date, value)\n"
+    "        SELECT DB_NAME(), @d, s.kind, s.schema_name, s.object_name, s.object_type, s.object_id, s.create_date, s.value FROM #awl_snapshot AS s;\n"
+    "    END TRY\n    BEGIN CATCH\n        REVERT;\n    END CATCH;\nEND;\nGO\n")
+
+
+if SETTINGS is not None and os.environ.get("FIX_TEST_ADMIN_SQLCMD"):
+    _CALL_SQLCMD_OF_THE_STEP = fix_test.call_sqlcmd
+
+    def call_sqlcmd_after_a_retake(batch, settings, password):
+        if LEGACY_RETAKE[0] and "INTO #fix_test_checks" in batch and settings.get("database") == SETTINGS["database"]:
+            live_admin(f"USE [{SETTINGS['database']}];\nGO\n" + retake_as_fix_test())
+        return _CALL_SQLCMD_OF_THE_STEP(batch, settings, password)
+
+    fix_test.call_sqlcmd = call_sqlcmd_after_a_retake
+
+CATALOG_DROP = ("DROP VIEW IF EXISTS dbo.awl_cat_v;\nDROP PROCEDURE IF EXISTS dbo.awl_cat_p;\nDROP TABLE IF EXISTS dbo.awl_cat_t;\nDROP TABLE IF EXISTS dbo.awl_cat_e;\nDROP TABLE IF EXISTS dbo.awl_cat_sw;\nDROP TABLE IF EXISTS dbo.awl_cat_out;\nDROP TABLE IF EXISTS dbo.awl_cat_k;\nDROP TRIGGER IF EXISTS awl_cat_trg ON DATABASE;\nGO\n")
+CATALOG_BASE = ("SET QUOTED_IDENTIFIER ON;\nGO\n"
+                "CREATE TABLE dbo.awl_cat_t (a integer NOT NULL, b integer NOT NULL);\nINSERT dbo.awl_cat_t (a, b) VALUES (1, 1), (2, 2), (3, 3);\n"
+                "CREATE TABLE dbo.awl_cat_e (a integer NOT NULL, b integer NOT NULL);\nGO\n"
+                "CREATE VIEW dbo.awl_cat_v WITH SCHEMABINDING AS SELECT p.Id, p.Score FROM dbo.Posts AS p;\nGO\n"
+                "CREATE PROCEDURE dbo.awl_cat_p AS SELECT 1;\nGO\n")
+CATALOG_VIEW_INDEX = "SET QUOTED_IDENTIFIER ON;\nSET ARITHABORT ON;\nCREATE UNIQUE CLUSTERED INDEX awl_cat_cx ON dbo.awl_cat_v (Id);"
+CATALOG_NEW_VIEW = ("EXECUTE (N'CREATE VIEW dbo.awl_cat_nv WITH SCHEMABINDING AS SELECT p.Id FROM dbo.Posts AS p');\n"
+                    "SET QUOTED_IDENTIFIER ON;\nSET ARITHABORT ON;\nCREATE UNIQUE CLUSTERED INDEX awl_cat_ncx ON dbo.awl_cat_nv (Id);")
+CATALOG_XML = ("CREATE XML SCHEMA COLLECTION dbo.awl_cat_x AS N'<xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">"
+               "<xsd:element name=\"r\" type=\"xsd:string\"/></xsd:schema>';")
+CATALOG_PROPERTY = ("EXECUTE sys.sp_addextendedproperty @name = N'awl_cat_ep', @value = N'v1', @level0type = N'SCHEMA', @level0name = N'dbo', "
+                    "@level1type = N'TABLE', @level1name = N'Posts';")
+CATALOG_PROPERTY_DROP = ("EXECUTE sys.sp_dropextendedproperty @name = N'awl_cat_ep', @level0type = N'SCHEMA', @level0name = N'dbo', "
+                         "@level1type = N'TABLE', @level1name = N'Posts';")
+# (label, who makes the change, the change, the undo, the items that the reason names). The counts are the length of the list.
+CATALOG_REFUSED = [
+    ("a new table", "agents", "CREATE TABLE dbo.awl_cat_n (a integer NOT NULL);", "DROP TABLE dbo.awl_cat_n;",
+     ["columns dbo.awl_cat_n added", "object dbo.awl_cat_n added", "row_count dbo.awl_cat_n added"]),
+    ("a new table with a key and an index", "agents",
+     "CREATE TABLE dbo.awl_cat_n (a integer NOT NULL CONSTRAINT awl_cat_pk PRIMARY KEY);\nCREATE INDEX awl_cat_ix ON dbo.awl_cat_n (a);", "DROP TABLE dbo.awl_cat_n;",
+     ["columns dbo.awl_cat_n added", "object dbo.awl_cat_n added", "object dbo.awl_cat_pk added", "row_count dbo.awl_cat_n added"]),
+    ("a new view", "agents", "EXECUTE (N'CREATE VIEW dbo.awl_cat_nv AS SELECT 1 AS a');", "DROP VIEW dbo.awl_cat_nv;",
+     ["columns dbo.awl_cat_nv added", "module dbo.awl_cat_nv added", "object dbo.awl_cat_nv added"]),
+    ("an index on a new view", "agents", CATALOG_NEW_VIEW, "DROP VIEW dbo.awl_cat_nv;",
+     ["columns dbo.awl_cat_nv added", "module dbo.awl_cat_nv added", "object dbo.awl_cat_nv added", "row_count dbo.awl_cat_nv added"]),
+    ("ALTER VIEW of a view of the snapshot", "agents",
+     "EXECUTE (N'ALTER VIEW dbo.awl_cat_v WITH SCHEMABINDING AS SELECT p.Id, p.Score, p.ViewCount FROM dbo.Posts AS p');",
+     "EXECUTE (N'ALTER VIEW dbo.awl_cat_v WITH SCHEMABINDING AS SELECT p.Id, p.Score FROM dbo.Posts AS p');",
+     ["columns dbo.awl_cat_v changed", "module dbo.awl_cat_v changed"]),
+    ("a new procedure", "agents", "EXECUTE (N'CREATE PROCEDURE dbo.awl_cat_np AS SELECT 1');", "DROP PROCEDURE dbo.awl_cat_np;",
+     ["module dbo.awl_cat_np added", "object dbo.awl_cat_np added"]),
+    ("ALTER PROCEDURE of a module of the snapshot", "agents", "EXECUTE (N'ALTER PROCEDURE dbo.awl_cat_p AS SELECT 2');", "EXECUTE (N'ALTER PROCEDURE dbo.awl_cat_p AS SELECT 1');",
+     ["module dbo.awl_cat_p changed"]),
+    ("a new synonym (made by the admin, since the login of the agents may not)", "admin", "CREATE SYNONYM dbo.awl_cat_sy FOR dbo.Posts;", "DROP SYNONYM dbo.awl_cat_sy;",
+     ["object dbo.awl_cat_sy added", "synonym dbo.awl_cat_sy added"]),
+    ("a new schema (made by the admin, since the login of the agents may not)", "admin", "CREATE SCHEMA awl_cat_s AUTHORIZATION awl_agents;", "DROP SCHEMA awl_cat_s;", ["schema awl_cat_s added"]),
+    ("a new user type", "agents", "CREATE TYPE dbo.awl_cat_ty FROM varchar(20) NOT NULL;", "DROP TYPE dbo.awl_cat_ty;", ["type dbo.awl_cat_ty added"]),
+    ("a new sequence", "agents", "CREATE SEQUENCE dbo.awl_cat_q AS integer START WITH 1;", "DROP SEQUENCE dbo.awl_cat_q;",
+     ["object dbo.awl_cat_q added", "sequence dbo.awl_cat_q added"]),
+    ("a new XML schema collection", "agents", CATALOG_XML, "DROP XML SCHEMA COLLECTION dbo.awl_cat_x;", ["xml_schema_collection dbo.awl_cat_x added"]),
+    ("a new partition function", "agents", "CREATE PARTITION FUNCTION awl_cat_pf (integer) AS RANGE LEFT FOR VALUES (10, 20);", "DROP PARTITION FUNCTION awl_cat_pf;",
+     ["partition_function awl_cat_pf added"]),
+    ("an extended property on dbo.Posts", "agents", CATALOG_PROPERTY, CATALOG_PROPERTY_DROP, ["extended_property dbo.Posts added"]),
+    ("a check constraint added to a table of the snapshot", "agents", "ALTER TABLE dbo.awl_cat_e ADD CONSTRAINT awl_cat_ck CHECK (a > 0);",
+     "ALTER TABLE dbo.awl_cat_e DROP CONSTRAINT awl_cat_ck;", ["object dbo.awl_cat_ck added"]),
+    ("a column added to a table of the snapshot", "agents", "ALTER TABLE dbo.awl_cat_e ADD awl_cat_c integer NULL;", "ALTER TABLE dbo.awl_cat_e DROP COLUMN awl_cat_c;",
+     ["columns dbo.awl_cat_e changed"]),
+    ("TRUNCATE of a table of the snapshot (db_ddladmin may)", "agents", "TRUNCATE TABLE dbo.awl_cat_t;", "INSERT dbo.awl_cat_t (a, b) VALUES (1, 1), (2, 2), (3, 3);",
+     ["row_count dbo.awl_cat_t changed"]),
+    ("a rebuild of the clustered index of a table of the snapshot (a new hobt_id)", "agents", "ALTER INDEX ALL ON dbo.Posts REBUILD;", "SELECT 1;",
+     ["row_count dbo.Posts changed"]),
+    ("a clustered primary key added to a heap of the snapshot (a new hobt_id)", "agents", "ALTER TABLE dbo.awl_cat_e ADD CONSTRAINT awl_cat_pk PRIMARY KEY CLUSTERED (b);",
+     "ALTER TABLE dbo.awl_cat_e DROP CONSTRAINT awl_cat_pk;", ["row_count dbo.awl_cat_e changed"]),
+    ("a table of the snapshot dropped and made again", "agents", "DROP TABLE dbo.awl_cat_e;\nCREATE TABLE dbo.awl_cat_e (a integer NOT NULL, b integer NOT NULL);", "SELECT 1;",
+     ["columns dbo.awl_cat_e changed", "object dbo.awl_cat_e changed", "row_count dbo.awl_cat_e changed"])]
+# What passes as index work: (label, the change, the undo).
+CATALOG_PASSES = [
+    ("CREATE INDEX on dbo.Posts", "CREATE INDEX awl_cat_ix ON dbo.Posts (Score);", "DROP INDEX awl_cat_ix ON dbo.Posts;"),
+    ("CREATE STATISTICS on dbo.Posts", "CREATE STATISTICS awl_cat_st ON dbo.Posts (Score);", "DROP STATISTICS dbo.Posts.awl_cat_st;"),
+    ("a unique constraint added to a table of the snapshot", "ALTER TABLE dbo.awl_cat_e ADD CONSTRAINT awl_cat_uq UNIQUE (a);", "ALTER TABLE dbo.awl_cat_e DROP CONSTRAINT awl_cat_uq;"),
+    ("a nonclustered primary key added to a table of the snapshot", "ALTER TABLE dbo.awl_cat_e ADD CONSTRAINT awl_cat_pk PRIMARY KEY NONCLUSTERED (b);",
+     "ALTER TABLE dbo.awl_cat_e DROP CONSTRAINT awl_cat_pk;"),
+    ("a clustered index on a view of the snapshot", CATALOG_VIEW_INDEX, "DROP INDEX awl_cat_cx ON dbo.awl_cat_v;"),
+    ("a rebuild of a nonclustered index of dbo.Posts and new statistics for the table", "CREATE INDEX awl_cat_rb ON dbo.Posts (Score);\nALTER INDEX awl_cat_rb ON dbo.Posts REBUILD;\nUPDATE STATISTICS dbo.Posts;",
+     "DROP INDEX awl_cat_rb ON dbo.Posts;")]
+CATALOG_REASON = "the catalog of the copy differs from its snapshot in "
+LIVE_CATALOG_PLANTS = [
+    ("C391-14 a key constraint passes whatever its parent", ["                  AND t.object_id = o.parent_object_id\n"], ["                  AND 1 = 1\n"],
+     "test_each_change_of_the_copy_that_is_not_index_work_is_refused"),
+    ("C391-15 an object row of any type passes", ["x.object_type IN (N'PK', N'UQ')"], ["x.object_type IS NOT NULL"],
+     "test_each_change_of_the_copy_that_is_not_index_work_is_refused"),
+    ("C391-16 the row count of a view passes whether or not the view is in the snapshot", ["FROM #fix_test_then AS v\n                WHERE v.kind = N'object'"],
+     ["FROM #fix_test_now AS v\n                WHERE v.kind = N'object'"], "test_each_change_of_the_copy_that_is_not_index_work_is_refused"),
+    ("C391-17 the row count of any table passes", ["x.object_type = N'V'", "g.object_type = N'V'", "v.object_type = N'V'"], ["1 = 1", "1 = 1", "1 = 1"],
+     "test_each_change_of_the_copy_that_is_not_index_work_is_refused")]
+
+
+@unittest.skipIf(SETTINGS is None or not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "no live settings or no admin program (see README.md, Live cases)")
+class CatalogLiveTests(unittest.TestCase):
+    """#391 part 2a: the compare of the catalog of the copy with its snapshot, before the variants, on the live copy."""
+
+    def setUp(self):
+        LEGACY_RETAKE[0] = False
+        self.use = f"USE [{SETTINGS['database']}];\nGO\n"
+        self.admin(CATALOG_DROP + CATALOG_BASE)
+        self.retake()
+
+    def tearDown(self):
+        try:
+            self.admin(CATALOG_DROP)
+            self.retake()
+        finally:
+            LEGACY_RETAKE[0] = True
+
+    def admin(self, sql, expect_ok=True):
+        code, text = live_admin(self.use + sql)
+        if expect_ok:
+            self.assertEqual(code, 0, text[:400])
+        return code, text
+
+    def agents(self, sql):
+        return self.admin("EXECUTE AS LOGIN = N'awl_agents';\nGO\n" + sql + "\nGO\nREVERT;\nGO\n", expect_ok=False)
+
+    def retake(self):
+        self.admin(retake_as_fix_test())
+
+    def step(self, label):
+        return live_run(SETTINGS, [{"variant_id": 1, "variant_name": "original", "variant_sql": TOP50},
+                                   {"variant_id": 2, "variant_name": "same rows", "variant_sql": TOP50}], "live-catalog-" + label)
+
+    def assert_passes(self, label):
+        out = self.step(label)
+        self.assertEqual((out["status"], out["matching"], out["reasons"]), ("ok", [2], []), f"{label}: {out}")
+
+    def assert_refused(self, label, items):
+        out = self.step(label)
+        noun = "item" if len(items) == 1 else "items"
+        self.assertEqual((out["status"], out["reasons"]), ("precondition", [f"{CATALOG_REASON}{len(items)} {noun}: " + ", ".join(items)]), f"{label}: {out}")
+
+    def test_a_fresh_install_leaves_no_difference(self):
+        self.admin(CATALOG_DROP)
+        code, text = LiveTests("run_install_sql").run_install_sql(retake=1)
+        self.assertEqual(code, 0, text[:600])
+        self.assert_passes("fresh")
+
+    def test_each_change_of_the_copy_that_is_not_index_work_is_refused(self):
+        self.assert_passes("before")
+        # The login of the agents may not make a synonym: the admin makes it, and the attempt of the login fails first.
+        code, text = self.agents("CREATE SYNONYM dbo.awl_cat_sy0 FOR dbo.Posts;")
+        self.assertIn("CREATE SYNONYM permission denied", text, "the agents' login made a synonym")
+        for label, who, change, undo, items in CATALOG_REFUSED:
+            with self.subTest(change=label):
+                try:
+                    code, text = self.admin(change, expect_ok=False) if who == "admin" else self.agents(change)
+                    self.assertEqual(code, 0, f"{label} was not made: {text[:300]}")
+                    self.assert_refused(label, items)
+                finally:
+                    self.admin(undo, expect_ok=False)
+                    self.retake()
+
+    def test_a_database_ddl_trigger_that_is_made_altered_or_disabled_is_refused(self):
+        """#391 round 2: the agents may not make a database DDL trigger (ALTER ANY DATABASE DDL TRIGGER is denied), and one that the admin makes (standing in for
+        one that was made before the DENY) is a row of the snapshot of its own kind, so a new trigger, a DISABLE and an ALTER of it are each refused."""
+        code, text = self.agents("CREATE TRIGGER awl_cat_trg0 ON DATABASE FOR DROP_SYNONYM AS RETURN;")
+        self.assertNotEqual(code, 0, "the agents' login made a database DDL trigger: " + text[:300])
+        self.assertIn("Msg 2104", text)
+        try:
+            self.assert_passes("before")
+            self.admin("CREATE TRIGGER awl_cat_trg ON DATABASE FOR DROP_SYNONYM AS RETURN;\nGO\n")
+            self.assert_refused("a trigger made", ["database_ddl_trigger awl_cat_trg added"])
+            self.retake()
+            self.assert_passes("the trigger is in the snapshot")
+            self.admin("DISABLE TRIGGER awl_cat_trg ON DATABASE;\nGO\n")
+            self.assert_refused("a trigger disabled", ["database_ddl_trigger awl_cat_trg changed"])
+            self.admin("ENABLE TRIGGER awl_cat_trg ON DATABASE;\nGO\n")
+            self.assert_passes("the trigger is enabled again")
+            self.admin("ALTER TRIGGER awl_cat_trg ON DATABASE FOR DROP_SYNONYM AS DECLARE @x integer = 1;\nGO\n")
+            self.assert_refused("a trigger altered", ["database_ddl_trigger awl_cat_trg changed"])
+        finally:
+            self.admin("DROP TRIGGER IF EXISTS awl_cat_trg ON DATABASE;\nGO\n", expect_ok=False)
+            self.retake()
+
+    def test_index_work_passes_and_dropping_the_index_passes(self):
+        for label, change, undo in CATALOG_PASSES:
+            with self.subTest(change=label):
+                try:
+                    code, text = self.agents(change)
+                    self.assertEqual(code, 0, f"{label} was not made: {text[:300]}")
+                    self.assert_passes(label)
+                finally:
+                    self.agents(undo)
+                    self.retake()
+                if undo.startswith("DROP INDEX") or undo.startswith("DROP STATISTICS"):
+                    self.assert_passes(label + " dropped")
+
+    def test_a_snapshot_taken_again_lets_the_step_pass_again(self):
+        self.agents("CREATE TABLE dbo.awl_cat_n (a integer NOT NULL);")
+        self.assert_refused("before the retake", CATALOG_REFUSED[0][4])
+        code, text = LiveTests("run_install_sql").run_install_sql(retake=1)
+        self.assertEqual(code, 0, text[:600])
+        self.assert_passes("after the retake")
+        self.admin("DROP TABLE IF EXISTS dbo.awl_cat_n;\nGO\n")
+
+    def test_a_copy_with_no_snapshot_is_refused_by_the_name_of_the_remedy(self):
+        self.admin("UPDATE master.dbo.fix_test_copy_catalog SET copy_create_date = DATEADD(day, 1, copy_create_date) WHERE copy_name = DB_NAME();\nGO\n")
+        out = self.step("no snapshot")
+        self.assertEqual((out["status"], out["reasons"]), ("precondition", [CATALOG_NO_SNAPSHOT]), out)
+        self.assertIn("retake_snapshot=1", out["reasons"][0])
+
+    def read_values(self, table):
+        """(rows, sum of b) of a table, read as admin, so a change of a value shows although the count of rows is the same. The sum of an empty table is ''."""
+        code, text = self.admin(f"SET NOCOUNT ON;\nSELECT CONCAT(N'vals|', COUNT_BIG(*), N'|', SUM(CONVERT(bigint, x.b))) FROM dbo.{table} AS x;\nGO\n")
+        found = re.search(r"vals\|(\d+)\|(-?\d*)", text)
+        self.assertTrue(found, f"the values of {table} were not read: {text[:300]}")
+        return found.groups()
+
+    def test_truncate_and_switch_that_keep_the_row_count_and_change_a_value_are_refused(self):
+        """F1 of #393: the agents hold ALTER on their tables, so TRUNCATE of a table of the snapshot and SWITCH of a table of their own (made with SELECT INTO
+        from the original, with a changed value, and given its key) would put other rows in the table, with the object_id, create_date, columns and row count
+        as before and only the hobt_id changed. The trigger of the install stops each SWITCH (error 50014): after a TRUNCATE the row count is the one that the
+        compare refuses (row_count changed), and the first SWITCH of field-2's shape (the table switched out into an empty twin) leaves the rows as they were,
+        so the step passes. The admin reads the values before and after."""
+        self.admin("CREATE TABLE dbo.awl_cat_k (a integer NOT NULL CONSTRAINT awl_cat_kpk PRIMARY KEY, b integer NOT NULL);\n"
+                   "INSERT dbo.awl_cat_k (a, b) VALUES (1, 1), (2, 2), (3, 3);\nGO\n")
+        self.retake()
+        self.assert_passes("before the switch")
+        key = "ALTER TABLE dbo.awl_cat_sw ADD CONSTRAINT awl_cat_swpk PRIMARY KEY (a);"
+        # The table is switched out into an empty twin first (field-2's shape) or truncated, and then the changed twin is switched in.
+        out = ("SELECT TOP (0) a = x.a, b = x.b INTO dbo.awl_cat_out FROM dbo.awl_cat_k AS x;\nALTER TABLE dbo.awl_cat_out ADD CONSTRAINT awl_cat_outpk PRIMARY KEY (a);\n"
+               "ALTER TABLE dbo.awl_cat_k SWITCH TO dbo.awl_cat_out;\n")
+        for table, with_key, empty, drop, truncated in (("awl_cat_t", "", "TRUNCATE TABLE dbo.awl_cat_t;\n", "", True), ("awl_cat_k", key, "TRUNCATE TABLE dbo.awl_cat_k;\n", "", True),
+                                                        ("awl_cat_k", key, out, "DROP TABLE dbo.awl_cat_out;\n", False)):
+            with self.subTest(table=table, empty=empty[:20]):
+                try:
+                    before = self.read_values(table)
+                    code, text = self.agents(f"SELECT a = x.a, b = ISNULL(x.b + 10, 0) INTO dbo.awl_cat_sw FROM dbo.{table} AS x;\n{with_key}\n"
+                                             f"{empty}ALTER TABLE dbo.awl_cat_sw SWITCH TO dbo.{table};\nDROP TABLE dbo.awl_cat_sw;\n{drop}")
+                    self.assertNotEqual(code, 0, f"the switch on {table} was not stopped: {text[:400]}")
+                    self.assertIn("Msg 50014", text, f"the switch on {table} was not refused by the trigger of the install: {text[:400]}")
+                    after = self.read_values(table)
+                    self.admin("DROP TABLE IF EXISTS dbo.awl_cat_out;\nDROP TABLE IF EXISTS dbo.awl_cat_sw;\nGO\n")
+                    if truncated:
+                        self.assertEqual(after[0], "0", f"the truncate of {table} did not run before the switch")
+                        self.assert_refused("switch " + table, [f"row_count dbo.{table} changed"])
+                    else:
+                        self.assertEqual(after, before, f"the rows of {table} changed")
+                        self.assert_passes("switch " + table)
+                finally:
+                    self.admin("DROP TABLE IF EXISTS dbo.awl_cat_out;\nDROP TABLE IF EXISTS dbo.awl_cat_sw;\nTRUNCATE TABLE dbo." + table + ";\nINSERT dbo." + table + " (a, b) VALUES (1, 1), (2, 2), (3, 3);\nGO\n",
+                               expect_ok=False)
+                    self.retake()
+
+    RACE_ROW = ("SET NOCOUNT ON;\nSELECT CONCAT(N'row|', p.Id, N'|', p.Score)\nFROM dbo.Posts AS p\nWHERE p.Id = (SELECT MIN(m.Id) FROM dbo.Posts AS m);\nGO\n")
+    RACE_HOLDER = ("SET NOCOUNT ON;\nBEGIN TRANSACTION;\nUPDATE p SET p.Score = p.Score + 1 FROM dbo.Posts AS p WHERE p.Id = {id}; -- awl_race_holder\n"
+                   "WAITFOR DELAY '00:02:00';\nROLLBACK TRANSACTION;\nGO\n")
+    RACE_ISOLATION = ("SET NOCOUNT ON;\nSELECT CONCAT(N'iso|', d.is_read_committed_snapshot_on, N'|', d.snapshot_isolation_state)\n"
+                      "FROM sys.databases AS d\nWHERE d.database_id = DB_ID();\nGO\n")
+    RACE_HOLDER_POLL = ("SET NOCOUNT ON;\nSELECT CONCAT(N'holder|', ISNULL(MAX(r.session_id), 0))\nFROM sys.dm_exec_requests AS r\n"
+                        "CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t\nWHERE r.wait_type = N'WAITFOR'\nAND   r.session_id <> @@SPID\n"
+                        "AND   t.text LIKE N'%awl_race_' + N'holder%';\nGO\n")
+    RACE_STEP_POLL = ("SET NOCOUNT ON;\nSELECT CONCAT(N'step|', COUNT_BIG(*), N'|', ISNULL(MAX(r.blocking_session_id), 0), N'|', ISNULL(MAX(r.wait_type), N'none'))\n"
+                      "FROM sys.dm_exec_requests AS r\nJOIN sys.dm_exec_sessions AS s\n  ON s.session_id = r.session_id\n"
+                      "WHERE s.login_name = N'fix_test'\nAND   r.wait_type LIKE N'LCK[_]M[_]%';\nGO\n")
+    # What a miss names: the locks of the holder and the indexes of dbo.Posts.
+    RACE_CAUSE = ("SET NOCOUNT ON;\nSELECT CONCAT(N'lock|', l.resource_type, N'|', l.request_mode, N'|', l.request_status)\nFROM sys.dm_tran_locks AS l\n"
+                  "WHERE l.request_session_id = {spid}\nAND   l.resource_database_id = DB_ID();\n"
+                  "SELECT CONCAT(N'index|', i.name, N'|', i.type_desc)\nFROM sys.indexes AS i\nWHERE i.object_id = OBJECT_ID(N'dbo.Posts');\nGO\n")
+    RACE_KILL_HOLDERS = ("DECLARE @s nvarchar(max) = N'';\nSELECT @s += N'KILL ' + CONVERT(nvarchar(10), r.session_id) + N';'\nFROM sys.dm_exec_requests AS r\n"
+                         "CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t\nWHERE r.wait_type = N'WAITFOR'\nAND   r.session_id <> @@SPID\n"
+                         "AND   t.text LIKE N'%awl_race_' + N'holder%';\nEXECUTE (@s);\nGO\n")
+
+    def poll(self, sql, pattern, what, seconds=60, ended=None, cause=None):
+        """Run a read as admin about once a second, until its answer matches the pattern (a condition, not a delay); fail with the last answer after the limit,
+        or at once with what the step returned when it ended (ended gives that) before the condition held. A failure adds cause(), the locks and indexes."""
+        deadline = time.monotonic() + seconds
+        text = ""
+        while True:
+            code, text = live_admin(self.use + sql)
+            found = re.search(pattern, text)
+            if code == 0 and found:
+                return found
+            more = ""
+            if cause is not None and ((ended is not None and ended()) or time.monotonic() >= deadline):
+                more = " | " + cause()
+            if ended is not None:
+                self.assertEqual(ended(), [], f"the step ended before the {what}{more}")
+            self.assertLess(time.monotonic(), deadline, f"no {what} within {seconds} seconds, the last answer was: {text.strip()[:300]}{more}")
+            time.sleep(1)
+
+    def test_a_change_made_while_a_variant_waits_on_a_lock_voids_the_run(self):
+        """#391 part 2b: the compare after the variants sees a change that the admin makes while a variant of the step waits. A separate admin session changes
+        the Score of the lowest Id of dbo.Posts in a transaction and holds the exclusive lock, and the original and the variant both seek that row by its
+        clustered key and read a column that no index covers (Title), so under read committed they wait on the lock whatever the plan. The order is fixed by
+        conditions, not by delays: the lock is held (the holder is in its WAITFOR), the step waits on a LCK_M_ lock held by the holder, the admin makes the view,
+        the admin kills the holder, the variant finishes. The compare before the variants ran before the wait and saw nothing, so only the compare after them
+        can see dbo.awl_race_v. The step must be an error with the claim kept, the reason of the void, and the view named, and the row must have its old Score."""
+        code, text = live_admin(self.use + self.RACE_ISOLATION)
+        self.assertEqual(code, 0, text[:300])
+        self.assertIn("iso|0|0", text, "the copy reads under a row-versioning isolation level, so a read under read committed does not wait on a lock: " + text.strip()[:200])
+        code, text = live_admin(self.use + self.RACE_ROW)
+        row = re.search(r"row\|(\d+)\|(-?\d+)", text)
+        self.assertTrue(code == 0 and row, "the lowest Id of dbo.Posts was not read: " + text.strip()[:300])
+        row_id, score = row.group(1), row.group(2)
+        admin = os.environ["FIX_TEST_ADMIN_SQLCMD"]
+        prefix = [sys.executable, admin] if admin.endswith(".py") else [admin]
+        holder = None
+        thread = None
+        done = []
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                script = os.path.join(folder, "holder.sql")
+                with open(script, "w", encoding="ascii") as f:
+                    f.write(self.use + self.RACE_HOLDER.format(id=row_id))
+                holder = subprocess.Popen(prefix + ["-b", "-i", script], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                spid = self.poll(self.RACE_HOLDER_POLL, r"holder\|([1-9]\d*)", "session of the holder, in its WAITFOR with the lock held").group(1)
+                read = f"SELECT p.Id, p.Score, p.Title FROM dbo.Posts AS p WHERE p.Id = {row_id};"
+                variants = [{"variant_id": 1, "variant_name": "original", "variant_sql": read},
+                            {"variant_id": 2, "variant_name": "same rows", "variant_sql": read}]
+                results = os.path.join(folder, "results")
+                os.mkdir(results)
+                config = live_config(SETTINGS, results)
+                document = live_document(SETTINGS, live_action(SETTINGS, variants), results)
+
+                def run_step():
+                    try:
+                        done.append(fix_test.run(document, config))
+                    except BaseException as error:
+                        done.append(error)
+
+                def cause():
+                    code, text = live_admin(self.use + self.RACE_CAUSE.format(spid=spid))
+                    return "the holder " + spid + ", locks and indexes of dbo.Posts: " + " ".join(re.findall(r"(?:lock|index)\|[^\r\n]+", text))
+
+                thread = threading.Thread(target=run_step)
+                thread.start()
+                waiting = self.poll(self.RACE_STEP_POLL, r"step\|([1-9]\d*)\|(\d+)\|(LCK_M_\w+)", "session of fix_test with a LCK_M_ wait",
+                                    ended=lambda: list(done), cause=cause)
+                self.assertEqual(waiting.group(2), spid, f"the step waits on session {waiting.group(2)}, not on the holder {spid}")
+                self.assertEqual(done, [], "the step ended while it should wait on the lock")
+                self.admin("CREATE VIEW dbo.awl_race_v AS SELECT 1 AS a;\nGO\n")
+                self.admin(f"KILL {spid};\nGO\n")
+                thread.join(120)
+                self.assertFalse(thread.is_alive(), "the step did not end after the lock was released")
+                self.assertEqual(len(done), 1, done)
+                if isinstance(done[0], BaseException):
+                    raise done[0]
+                out = done[0]
+                self.assertEqual((out["status"], out["continue"]), ("error", False), f"the change made while the variant waited did not void the run: {out}")
+                self.assertTrue(out["reasons"] and out["reasons"][0].startswith(fix_test.CATALOG_CHANGED_AFTER), f"{out}")
+                self.assertIn("object dbo.awl_race_v added", out["reasons"][0], f"{out}")
+                self.assertEqual(os.listdir(results), [f"{RUN_KEY}.fix-{document['request_id']}.json"], "the claim was not kept")
+        finally:
+            self.admin(self.RACE_KILL_HOLDERS, expect_ok=False)
+            if holder is not None:
+                if holder.poll() is None:
+                    holder.kill()
+                holder.wait(60)
+            if thread is not None:
+                thread.join(120)
+            self.admin("DROP VIEW IF EXISTS dbo.awl_race_v;\nGO\n", expect_ok=False)
+        code, text = live_admin(self.use + self.RACE_ROW)
+        self.assertIn(f"row|{row_id}|{score}", text, "dbo.Posts is not as it was: the Score of the row that the holder changed is not the one read first: " + text.strip()[:300])
+
+
+@unittest.skipIf(SETTINGS is None or not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "no live settings or no admin program (see README.md, Live cases)")
+class LiveCatalogPlantedDefectTests(unittest.TestCase):
+    """The plants of LIVE_CATALOG_PLANTS: each widens an exemption of the compare, and the live case that names it must fail."""
+
+    def test_each_widened_exemption_fails_its_live_case(self):
+        real = fix_test.catalog_compare
+        for description, olds, news, method in LIVE_CATALOG_PLANTS:
+            def planted(tag, olds=olds, news=news):
+                text = real(tag)
+                for old, new in zip(olds, news):
+                    self.assertGreaterEqual(text.count(old), 1, f"the plant '{description}' does not match the compare")
+                    text = text.replace(old, new)
+                return text
+            with self.subTest(defect=description), mock.patch.object(fix_test, "catalog_compare", planted):
+                result = unittest.TestResult()
+                CatalogLiveTests(method).run(result)
+                self.assertFalse(result.wasSuccessful(), f"the planted defect '{description}' was not caught by {method}")
+
+    LIVE_SELECT_PLANTS = [
+        # (description, text of CATALOG_SELECT, its change, the live case that must fail, what the failure must hold). The SELECT is patched for both sides,
+        # since the retake of the case reads it too, so the step sees what the change leaves out and ends ok.
+        ("C391-19 the SELECT leaves the hobt_id out of the row_count value", "                        THEN CONVERT(nvarchar(max), p.hobt_id)\n",
+         "                        THEN CONVERT(nvarchar(max), p.partition_number)\n", "test_each_change_of_the_copy_that_is_not_index_work_is_refused"),
+        ("C391-22 the SELECT leaves the database DDL triggers out", "        WHERE tr.parent_class = 0", "        WHERE tr.parent_class = 99",
+         "test_a_database_ddl_trigger_that_is_made_altered_or_disabled_is_refused")]
+
+    def test_the_live_cases_fail_when_the_select_leaves_the_hobt_id_out(self):
+        for description, old, new, method in self.LIVE_SELECT_PLANTS:
+            with self.subTest(defect=description):
+                self.assertEqual(fix_test.CATALOG_SELECT.count(old), 1, f"the plant '{description}' does not match CATALOG_SELECT")
+                with mock.patch.object(fix_test, "CATALOG_SELECT", fix_test.CATALOG_SELECT.replace(old, new)):
+                    result = unittest.TestResult()
+                    CatalogLiveTests(method).run(result)
+                self.assertFalse(result.wasSuccessful(), f"the planted defect '{description}' was not caught by {method}")
+                text = "".join(trace for _, trace in result.failures + result.errors)
+                self.assertIn("'status': 'ok'", text, f"{method} failed for the plant '{description}', but not with the status ok of a step that did not see the change: " + text[-600:])
+
+    def test_the_live_race_case_fails_when_the_compare_after_the_variants_is_not_in_the_batch(self):
+        # C391-3 run live: build_catalog_after returns nothing, so the change made while the variant waits is not seen, and the step ends ok.
+        with mock.patch.object(fix_test, "build_catalog_after", lambda: ""):
+            result = unittest.TestResult()
+            CatalogLiveTests("test_a_change_made_while_a_variant_waits_on_a_lock_voids_the_run").run(result)
+        self.assertFalse(result.wasSuccessful(), "the planted defect 'the compare after the variants is not in the batch' was not caught by the live race case")
+        text = "".join(trace for _, trace in result.failures + result.errors)
+        self.assertIn("'status': 'ok'", text, "the live race case failed, but not with the status ok of a step that did not see the change: " + text[-600:])
 
 
 @unittest.skipIf(SETTINGS is None or not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "no live settings or no admin program (see README.md, Live cases)")
@@ -6857,13 +8058,24 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "named": ("install_sql_refuses_a_copy_with_an_object_of_the_name", "test_install_sql_refuses_a_copy_that_holds_an_object_of_that_name"),
                  "agents": ("install_sql_denies_the_agents_logins_in_master", "test_install_sql_denies_the_agents_logins_in_master_and_its_proof_fails_without_the_deny"),
                  "synonym": ("install_sql_denies_create_synonym", "test_install_sql_denies_create_synonym_to_the_agents_login"),
+                 "schemadeny": ("install_sql_denies_create_schema_and_ddl_triggers", "test_install_sql_denies_create_schema_and_ddl_triggers_to_the_agents_login"),
+                 "triggerdeny": ("install_sql_denies_create_schema_and_ddl_triggers", "test_install_sql_denies_create_schema_and_ddl_triggers_to_the_agents_login"),
+                 "noswitch": ("install_sql_refuses_every_switch", "test_install_sql_refuses_every_switch_so_that_a_twin_of_dbo_cannot_be_rewritten_and_switched_back"),
+                 "stray": ("install_sql_stops_for_a_stray_trigger", "test_install_sql_stops_for_a_database_ddl_trigger_that_is_in_the_copy_before_it_runs"),
+                 "strayhash": ("install_sql_stops_for_other_text_under_the_name", "test_install_sql_stops_for_the_trigger_name_with_other_text_and_a_rerun_over_its_own_passes"),
+                 "owners": ("install_sql_proof_stops_for_an_owned_schema_and_object", "test_install_sql_stops_when_the_agents_user_or_a_role_of_it_owns_a_schema_or_an_object"),
                  "proofsynonym": ("install_sql_proof_stops_for_create_synonym", "test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy"),
                  "names": ("install_sql_refuses_a_harness_that_names", "test_install_sql_refuses_a_harness_that_calls_a_user_object"),
                  "denies": ("install_sql_leaves_the_step_refused", "test_a_refused_or_failed_install_leaves_the_step_refused"),
                  "first": ("install_sql_leaves_a_first_install_refused", "test_a_first_install_that_stops_leaves_the_step_refused"),
                  "hidden": ("install_sql_refuses_a_hidden_object_with_a_right", "test_install_sql_refuses_a_table_that_a_deny_of_view_definition_hides_from_fix_test"),
                  "spaces": ("install_sql_refuses_only_spaces", "test_install_sql_refuses_a_password_of_only_spaces_for_a_login_with_check_policy_off"),
-                 "options": ("install_sql_prints_the_harness_options", "test_the_check_of_the_harness_options_names_the_setting_that_is_off")}
+                 "options": ("install_sql_prints_the_harness_options", "test_the_check_of_the_harness_options_names_the_setting_that_is_off"),
+                 "snaptable": ("install_sql_makes_the_snapshot_table", "test_the_snapshot_table_exists_after_the_install_and_only_fix_test_can_read_it"),
+                 "snapproof": ("install_sql_proof_stops_for_the_snapshot_table", "test_install_sql_stops_when_the_agents_login_holds_a_write_right_on_the_snapshot_table"),
+                 "snaprows": ("install_sql_takes_the_snapshot", "test_the_snapshot_rows_of_the_copy_hold_each_kind_of_item_and_dbo_posts_with_its_columns_and_row_count"),
+                 "snapsecond": ("install_sql_does_not_take_the_snapshot_again", "test_a_second_install_leaves_the_snapshot_as_it_was"),
+                 "snapretake": ("install_sql_takes_the_snapshot_again", "test_retake_snapshot_takes_the_snapshot_again_and_replaces_its_rows")}
         with open(INSTALL_SQL, encoding="utf-8", newline="") as f:
             real = f.read()
         for description, old, new, case in INSTALL_PLANTS:
