@@ -2757,24 +2757,6 @@ BEGIN
                     PRINT N'fix-test twin: ' + @mod_schema + N'.' + @mod_name + N' (WITH SCHEMABINDING on ' + @schema + N'.' + @table + N') could not be made again: Msg ' + CONVERT(nvarchar(20), ERROR_NUMBER()) + N', ' + LEFT(ERROR_MESSAGE(), 400);
                 END CATCH;
             END;
-
-            IF @session_qi = 1
-            BEGIN
-                SET QUOTED_IDENTIFIER ON;
-            END;
-            ELSE
-            BEGIN
-                SET QUOTED_IDENTIFIER OFF;
-            END;
-
-            IF @session_an = 1
-            BEGIN
-                SET ANSI_NULLS ON;
-            END;
-            ELSE
-            BEGIN
-                SET ANSI_NULLS OFF;
-            END;
         END;
     END;
 END;
