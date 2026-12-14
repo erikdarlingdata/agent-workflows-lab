@@ -1481,7 +1481,9 @@ DYNAMIC_WORDS = ("exec", "execute", "sp_executesql")
 # ends it, and the SET of an UPDATE is allowed by inner_word_allowed.
 STATEMENT_WORDS = ("select", "insert", "update", "delete", "merge", "declare", "set", "exec", "execute", "drop", "create", "alter", "truncate", "if",
                    "while", "begin", "waitfor", "print", "throw")
-# the statement words that a first word's own statement holds once at depth 0: the first SELECT of an INSERT, the first SET of an UPDATE
+# the statement words that a first word's own statement holds once at depth 0: the first SELECT of an INSERT, the first SET of an UPDATE. The allowance of an
+# INSERT is used up at a VALUES or a DEFAULT at depth 0 (INSERT ... VALUES (...) and INSERT ... DEFAULT VALUES have no SELECT of their own), and at an EXEC,
+# which is a statement word that no allowance holds, so a SELECT after them is a statement of its own.
 FIRST_INNER_WORDS = {"insert": ("select",), "update": ("set",)}
 FROM_LIST_ENDS = ("where", "group", "having", "order", "union", "except", "intersect", "option", "select")
 
@@ -1664,6 +1666,8 @@ def objects_read(sql):
                     started, allow = low, set(FIRST_INNER_WORDS.get(low, ()))
                 elif not inner_word_allowed(started, allow, low, before[1].lower() if before[0] == "word" else ""):
                     end_cte_scope(ctes)
+            elif low in ("values", "default") and started == "insert":
+                allow.clear()
             elif low == "go":
                 end_cte_scope(ctes)
                 listing, naming, started, allow = False, False, "", set()
