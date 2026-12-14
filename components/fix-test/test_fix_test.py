@@ -3570,6 +3570,13 @@ def problems_control_395():
     for label, text, name in (("an index hint on an index the twin lacks (Msg 308)", index_text, "ix_a"), ("NOEXPAND on a view with no index in the twin (Msg 8171)", noexpand_text, "dbo.v")):
         one(label + " is uncontrolled", on_twin(original, harness_row(2, "x", "error", error=text), witness_no), [], parts=[name, "retake_snapshot=1", "without the hint", "uncontrolled"],
             absent=["does not match it on the twin"])
+    for label, number, text, name in (("an original with an index hint on an index the twin lacks (Msg 308)", 308, index_text, "ix_a"),
+                                      ("an original with NOEXPAND on a view with no index in the twin (Msg 8171)", 8171, noexpand_text, "dbo.v")):
+        one(label + " fails the control and says to take the snapshot again", [{"stdout": check_row() + GOOD_RUN}, {"twin": True, "stdout": check_row() + f"FIXTEST_ERROR{S}{number}{S}16{S}{text}\r\n"}],
+            None, status="error", parts=["the control on the twin could not run", "the original failed on the twin", name, "retake_snapshot=1", "indexes of the copy as of the last install or retake"],
+            absent=["does not match it on the twin"])
+    one("an original that fails on the twin with another error does not name an index", [{"stdout": check_row() + GOOD_RUN}, {"twin": True, "stdout": check_row() + f"FIXTEST_ERROR{S}208{S}16{S}Invalid object name 'dbo.Nope'.\r\n"}],
+        None, status="error", parts=["the original failed on the twin (error 208, severity 16): Invalid object name 'dbo.Nope'."], absent=["retake_snapshot"])
     one("any other error on the twin is a variant that does not match", on_twin(original, harness_row(2, "x", "error", error="Divide by zero error encountered."), witness_no), [],
         parts=["does not match it on the twin (results_match error: Divide by zero error encountered.)"], absent=["uncontrolled", "retake_snapshot"])
     one("a twin that differs from its snapshot fails the control", [{"stdout": check_row() + GOOD_RUN},
@@ -4798,41 +4805,25 @@ TWIN_TABLES = (
     "INSERT dbo.awl_ctl_child (ChildId, Tag, ParentId) SELECT p.Id + 100, CONCAT(N'c', p.Id), p.Id FROM dbo.awl_ctl_parent AS p;\nGO\n")
 
 
-# #395: the modules WITH SCHEMABINDING that the live case makes on awl_ctl_parent in the copy: an indexed view, a view on that view and an inline function. The settings
-# of the session are the ones that an index on a view needs. A second view on the indexed view reads it WITH (NOEXPAND), which the twin cannot make again (the view has
-# no index there). Two more views are made under other settings: awl_ctl_q1 under QUOTED_IDENTIFIER OFF and ANSI_NULLS OFF with a double-quoted string literal, and
-# awl_ctl_q2 under QUOTED_IDENTIFIER ON with a double-quoted identifier. The case removes them at its end, dependents first.
+# #395: the modules WITH SCHEMABINDING that the live cases make on awl_ctl_parent in the copy: an indexed view, a view on that view, a view that reads the indexed view
+# WITH (NOEXPAND) and an inline function. The settings of the session are the ones that an index on a view needs. The cases remove them at their end, dependents first.
 TWIN_MODULES = (
     "SET ARITHABORT ON;\nSET QUOTED_IDENTIFIER ON;\nSET ANSI_NULLS ON;\nSET ANSI_PADDING ON;\nSET ANSI_WARNINGS ON;\nSET CONCAT_NULL_YIELDS_NULL ON;\nSET NUMERIC_ROUNDABORT OFF;\nGO\n"
     "CREATE VIEW dbo.awl_ctl_v1 WITH SCHEMABINDING AS SELECT p.Id, p.Name FROM dbo.awl_ctl_parent AS p;\nGO\n"
     "CREATE UNIQUE CLUSTERED INDEX IX_awl_ctl_v1 ON dbo.awl_ctl_v1 (Id);\nGO\n"
     "CREATE VIEW dbo.awl_ctl_v2 WITH SCHEMABINDING AS SELECT v.Id, v.Name FROM dbo.awl_ctl_v1 AS v WHERE v.Id > 0;\nGO\n"
     "CREATE VIEW dbo.awl_ctl_v3 WITH SCHEMABINDING AS SELECT v.Id FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND);\nGO\n"
-    "CREATE FUNCTION dbo.awl_ctl_f1 () RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT p.Id FROM dbo.awl_ctl_parent AS p;\nGO\n"
-    "SET QUOTED_IDENTIFIER OFF;\nSET ANSI_NULLS OFF;\nGO\n"
-    "CREATE VIEW dbo.awl_ctl_q1 WITH SCHEMABINDING AS SELECT p.Id, tag = \"plain\" FROM dbo.awl_ctl_parent AS p;\nGO\n"
-    "SET QUOTED_IDENTIFIER ON;\nSET ANSI_NULLS ON;\nGO\n"
-    "CREATE VIEW dbo.awl_ctl_q2 WITH SCHEMABINDING AS SELECT p.\"Id\" AS \"Ident\" FROM dbo.awl_ctl_parent AS p;\nGO\n")
+    "CREATE FUNCTION dbo.awl_ctl_f1 () RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT p.Id FROM dbo.awl_ctl_parent AS p;\nGO\n")
 
 
 def twin_modules_sql():
-    """A script that prints what the twin and the copy hold of those modules (#395): there, the view, its nested view, the view that cannot be made again and the function, whether each is schema-bound,
-    and the indexes of the view in the twin and in the copy."""
+    """A script that prints what the twin and the copy hold of those modules (#395): the indexes of the view in the copy and in the twin, how many of the view, its nested view,
+    the view that reads it WITH (NOEXPAND) and the function are schema-bound in the twin, and whether the view that reads it WITH (NOEXPAND) and the nested view are there."""
     c, t = SETTINGS["database"], twin_name()
     return (twin_print("copy_indexes", f"(SELECT COUNT_BIG(*) FROM [{c}].sys.indexes AS i WHERE i.object_id = OBJECT_ID(N'[{c}].dbo.awl_ctl_v1') AND i.index_id > 0)")
             + twin_print("twin_indexes", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.indexes AS i WHERE i.object_id = OBJECT_ID(N'[{t}].dbo.awl_ctl_v1') AND i.index_id > 0)")
             + twin_print("bound", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.sql_modules AS m WHERE m.is_schema_bound = 1 AND m.object_id IN "
-                                  f"(OBJECT_ID(N'[{t}].dbo.awl_ctl_v1'), OBJECT_ID(N'[{t}].dbo.awl_ctl_v2'), OBJECT_ID(N'[{t}].dbo.awl_ctl_f1'), OBJECT_ID(N'[{t}].dbo.awl_ctl_q1'), OBJECT_ID(N'[{t}].dbo.awl_ctl_q2')))")
-            + twin_print("settings_compared", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.objects AS tobj JOIN [{t}].sys.sql_modules AS tmod ON tmod.object_id = tobj.object_id "
-                                              f"JOIN [{c}].sys.objects AS cobj ON cobj.name = tobj.name AND cobj.schema_id = tobj.schema_id JOIN [{c}].sys.sql_modules AS cmod ON cmod.object_id = cobj.object_id "
-                                              f"WHERE tobj.name LIKE N'awl[_]ctl[_]%')")
-            + twin_print("settings_differ", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.objects AS tobj JOIN [{t}].sys.sql_modules AS tmod ON tmod.object_id = tobj.object_id "
-                                            f"JOIN [{c}].sys.objects AS cobj ON cobj.name = tobj.name AND cobj.schema_id = tobj.schema_id JOIN [{c}].sys.sql_modules AS cmod ON cmod.object_id = cobj.object_id "
-                                            f"WHERE tobj.name LIKE N'awl[_]ctl[_]%' AND (tmod.uses_quoted_identifier <> cmod.uses_quoted_identifier OR tmod.uses_ansi_nulls <> cmod.uses_ansi_nulls))")
-            + twin_print("qi_off_twin", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.objects AS tobj JOIN [{t}].sys.sql_modules AS tmod ON tmod.object_id = tobj.object_id "
-                                        f"WHERE tobj.name LIKE N'awl[_]ctl[_]%' AND tmod.uses_quoted_identifier = 0)")
-            + twin_print("an_off_twin", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.objects AS tobj JOIN [{t}].sys.sql_modules AS tmod ON tmod.object_id = tobj.object_id "
-                                        f"WHERE tobj.name LIKE N'awl[_]ctl[_]%' AND tmod.uses_ansi_nulls = 0)")
+                                  f"(OBJECT_ID(N'[{t}].dbo.awl_ctl_v1'), OBJECT_ID(N'[{t}].dbo.awl_ctl_v2'), OBJECT_ID(N'[{t}].dbo.awl_ctl_v3'), OBJECT_ID(N'[{t}].dbo.awl_ctl_f1')))")
             + twin_print("v3_twin", f"(SELECT COUNT_BIG(*) FROM [{t}].sys.objects AS o WHERE o.object_id = OBJECT_ID(N'[{t}].dbo.awl_ctl_v3'))")
             + twin_print("v3_copy", f"(SELECT COUNT_BIG(*) FROM [{c}].sys.objects AS o WHERE o.object_id = OBJECT_ID(N'[{c}].dbo.awl_ctl_v3'))")
             + twin_print("nested", f"(SELECT COUNT_BIG(DISTINCT d.referenced_id) FROM [{t}].sys.sql_expression_dependencies AS d WHERE d.referencing_id = OBJECT_ID(N'[{t}].dbo.awl_ctl_v2') "
@@ -6094,12 +6085,11 @@ INSTALL_PLANTS.append(("install.sql does not refuse a password of only spaces fo
 INSTALL_PLANTS.extend([
     ("install.sql goes on over a database that it did not make as the twin (#395)", "    IF @twin_found = 0\n    BEGIN\n        THROW 50016,", "    IF @twin_found = 0 AND 1 = 0\n    BEGIN\n        THROW 50016,", "twinstranger"),
     ("install.sql leaves the agents in the twin (#395)", "WHERE dp.is_fixed_role = 1\nOR    dp.name IN (", "WHERE 1 = 1\nOR    dp.name IN (", "twinagents"),
-    ("install.sql leaves an identity column of the twin as it is (#395)", "        AND   c.is_identity = 1\n        AND   c.left_out IS NULL\n", "        AND   c.is_identity = 1\n        AND   c.left_out IS NULL\n        AND   1 = 0\n", "twinidentity"),
-    ("install.sql does not drop the schema-bound modules of a table before it makes the table again (#395)", "+ ISNULL(@identity, N'') + ISNULL(@drops, N'') + N' DROP TABLE '",
-     "+ ISNULL(@identity, N'') + N' DROP TABLE '", "twinbound"),
-    ("install.sql makes a schema-bound module again under the session's own QUOTED_IDENTIFIER and ANSI_NULLS and not under the ones it was made with (#395)",
-     "                    EXECUTE [$(control_db)].sys.sp_executesql\n                        @mod_sql,\n                        N'@t nvarchar(max)',\n                        @t = @mod_text;",
-     "                    EXECUTE [$(control_db)].sys.sp_executesql @mod_text;", "twinsettings"),
+    ("install.sql leaves an identity column of the twin as it is (#395)", "                WHERE c.group_id = @g\n                AND   c.is_identity = 1\n                AND   c.col_id > @colid\n",
+     "                WHERE c.group_id = @g\n                AND   c.is_identity = 1\n                AND   1 = 0\n                AND   c.col_id > @colid\n", "twinidentity"),
+    ("install.sql loses the indexes other than the keys of an identity table in the twin, as a table that is made again does (#395)", "@sql = @set + N'DROP TABLE dbo.' + QUOTENAME(@work) + N';';",
+     "@sql = @set + N'DROP TABLE dbo.' + QUOTENAME(@work) + N';' + ISNULL((SELECT STRING_AGG(CONVERT(nvarchar(max), N'DROP INDEX ' + QUOTENAME(i.name) + N' ON ' + @target + N';'), N' ') "
+     "FROM [$(control_db)].sys.indexes AS i WHERE i.object_id = OBJECT_ID(N'[$(control_db)].' + @target) AND i.type = 2 AND i.is_primary_key = 0 AND i.is_unique_constraint = 0), N'');", "twinindexes"),
 ])
 OFFLINE_INSTALL_PLANTS.append(
     ("install.sql passes a key to sp_executesql as a parameter (#395)", "INSTALL_TEXT", "            N'@g integer, @span bigint',\n            @g = @g,\n            @span = @span;",
@@ -6160,7 +6150,7 @@ LIVE_CONTROL_PLANTS = [
     ("V395-L2 the witness is not read, so a vacuous control counts a variant",
      "control_verdict", lambda: planted_function("control_verdict", 'if witness["results_match"] != "NO":', "if False:"), "test_a_vacuous_control_counts_nothing", "[2]"),
 ]
-PLANT_TOTAL = 596
+PLANT_TOTAL = 595
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -6186,7 +6176,7 @@ class LiveTests(unittest.TestCase):
         "test_the_control_counts_a_rewrite_that_reads_the_data_and_refuses_one_that_computes_the_rows", "test_a_vacuous_control_counts_nothing",
         "test_an_index_hint_on_an_index_that_only_the_copy_has_is_uncontrolled", "test_a_database_that_is_neither_the_copy_nor_the_marked_twin_still_stops_the_run",
         "test_a_twin_without_its_marker_is_not_left_out", "test_a_changed_twin_is_refused_by_the_compare_of_its_catalog",
-        "test_the_twin_changes_a_table_under_an_indexed_view_and_makes_the_modules_again_with_no_index")
+        "test_an_identity_table_under_an_indexed_view_changed_in_the_twin_keeps_its_indexes_and_its_views", "test_a_variant_that_hints_an_index_or_a_view_of_an_identity_table_counts_after_a_retake")
 
     def setUp(self):
         if self._testMethodName not in self.CONTROL_CASES:
@@ -8054,12 +8044,12 @@ class LiveTests(unittest.TestCase):
         self.install_sql_changes_the_twin(INSTALL_SQL)
 
     def install_sql_changes_the_twin(self, install_sql):
-        """#395: an identity column of the twin is changed and has no IDENTITY, a date column changes and keeps the time of day, and a foreign key and its
+        """#395: an identity column of the twin keeps its IDENTITY property and its ids are changed and distinct, a date column changes and keeps the time of day, and a foreign key and its
         key still join, with the same parent for each child."""
         def body(code, text):
             self.assertEqual(code, 0, "the install failed: " + text[:600])
             v = twin_values(twin_change_sql())
-            self.assertEqual(v["identity"], "0", "the Id of the identity table is still an identity column in the twin")
+            self.assertEqual(v["identity"], "1", "the Id of the identity table has lost its IDENTITY property in the twin")
             self.assertEqual(v["distinct"], v["rows"], "the Ids of the twin are not unique")
             self.assertGreater(int(v["ids_changed"]), 0, "no Id of the identity table is changed in the twin")
             self.assertGreater(int(v["dates_changed"]), 0, "no date of the twin is changed")
@@ -8079,61 +8069,61 @@ class LiveTests(unittest.TestCase):
             code, text = self.run_install_sql(install_sql, retake=1)
             body(code, text)
         finally:
-            live_admin(use + "DROP FUNCTION IF EXISTS dbo.awl_ctl_f1;\nDROP VIEW IF EXISTS dbo.awl_ctl_q2;\nDROP VIEW IF EXISTS dbo.awl_ctl_q1;\nDROP VIEW IF EXISTS dbo.awl_ctl_v3;\nDROP VIEW IF EXISTS dbo.awl_ctl_v2;\nDROP VIEW IF EXISTS dbo.awl_ctl_v1;\n"
+            live_admin(use + "DROP FUNCTION IF EXISTS dbo.awl_ctl_f1;\nDROP VIEW IF EXISTS dbo.awl_ctl_v3;\nDROP VIEW IF EXISTS dbo.awl_ctl_v2;\nDROP VIEW IF EXISTS dbo.awl_ctl_v1;\n"
                        "DROP TABLE IF EXISTS dbo.awl_ctl_child;\nDROP TABLE IF EXISTS dbo.awl_ctl_parent;\nGO\n")
             code, text = self.run_install_sql(retake=1)
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
-    def test_the_twin_changes_a_table_under_an_indexed_view_and_makes_the_modules_again_with_no_index(self):
-        self.install_sql_remakes_the_schema_bound_modules(INSTALL_SQL)
+    def test_an_identity_table_under_an_indexed_view_changed_in_the_twin_keeps_its_indexes_and_its_views(self):
+        self.install_sql_keeps_an_identity_table_under_an_indexed_view(INSTALL_SQL)
 
-    def install_sql_remakes_the_schema_bound_modules(self, install_sql):
-        """#395: a table with an identity primary key under an indexed view WITH SCHEMABINDING (and a view on that view, and a function) is changed in the twin,
-        has no IDENTITY there, and the view, the nested view and the function are there again with no index. A second view on it that reads it WITH (NOEXPAND) cannot be made
-        again: it is named in a printed line and the rebuild of the table stands. A variant with NOEXPAND on the view (alone, or with an index hint on the view's index) fails in the twin with Msg 8171, as the admin runs it there, and the
-        step reads it as uncontrolled and not as a match; the plain variant is counted. The original reads Id and Name, and only Id is permuted, so the witness does not match the
-        original on the twin and the control is not vacuous."""
+    def install_sql_keeps_an_identity_table_under_an_indexed_view(self, install_sql):
+        """#395: a table with an identity primary key under an indexed view WITH SCHEMABINDING (and a view on that view, a view that reads it WITH (NOEXPAND) and a function) is
+        changed in the twin as it is: the ids are changed and distinct, the table keeps its IDENTITY property, and the indexed view keeps its index in the twin and the other
+        three modules are there."""
         def body(code, text):
             self.assertEqual(code, 0, "the install failed: " + text[:600])
             v = twin_values(twin_change_sql() + twin_modules_sql())
-            left = " | ".join(line.strip() for line in text.splitlines() if "left as it is" in line)
-            self.assertEqual(v["identity"], "0", "the Id of the identity table under the view is still an identity column in the twin (the table was left as it is): " + left[:500])
+            left = " | ".join(line.strip() for line in text.splitlines() if "could not be changed" in line)
+            self.assertEqual(v["identity"], "1", "the Id of the identity table under the view has lost its IDENTITY property in the twin: " + left[:500])
             self.assertEqual(v["distinct"], v["rows"], "the Ids of the twin are not unique")
-            self.assertGreater(int(v["ids_changed"]), 0, "no Id of the identity table under the view is changed in the twin")
+            self.assertGreater(int(v["ids_changed"]), 0, "no Id of the identity table under the view is changed in the twin (the group was left out: " + left[:500] + ")")
             self.assertEqual(v["copy_indexes"], "1", "the view has no index in the copy, so the case proves nothing")
-            self.assertEqual(v["twin_indexes"], "0", "the view has an index in the twin")
-            self.assertEqual(v["bound"], "5", "the view, the nested view, the function and the two views of other settings are not all there again WITH SCHEMABINDING in the twin")
-            self.assertEqual(v["settings_compared"], "5", "the modules of the twin that are compared with the copy are not the five that are made again")
-            self.assertEqual(v["settings_differ"], "0", "a module is made again in the twin with other QUOTED_IDENTIFIER or ANSI_NULLS settings than in the copy")
-            self.assertEqual((v["qi_off_twin"], v["an_off_twin"]), ("1", "1"), "the view that was made with QUOTED_IDENTIFIER and ANSI_NULLS off is not the only one of the twin with them off")
+            self.assertEqual(v["twin_indexes"], "1", "the view has lost its index in the twin")
+            self.assertEqual(v["bound"], "4", "the view, the nested view, the view that reads it WITH (NOEXPAND) and the function are not all there WITH SCHEMABINDING in the twin")
             self.assertEqual(v["nested"], "1", "the nested view is not schema-bound on the view in the twin")
-            self.assertEqual((v["v3_copy"], v["v3_twin"]), ("1", "0"), "the view that reads the view WITH (NOEXPAND) is made again in the twin, or is not in the copy")
-            named = re.search(r"awl_ctl_v3 \(WITH SCHEMABINDING on dbo\.awl_ctl_parent\) could not be made again: Msg \d+[^\r\n]{0,200}", text)
-            self.assertTrue(named, "the view that cannot be made again is not named: " + text[:400])
-            print("\nTWIN-LINE " + named.group(0)[:260], file=sys.stderr)
-            self.assertNotIn("awl_ctl_v2 (WITH SCHEMABINDING", text, "the nested view could not be made again")
-            # Each hinted variant is run in the twin as the admin first, so that the step's reading is compared with what the twin does with the text.
-            original = "SELECT v.Id, v.Name FROM dbo.awl_ctl_v1 AS v WHERE v.Id <= 20;"
-            hinted = {2: "SELECT v.Id, v.Name FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND) WHERE v.Id <= 20;",
-                      4: "SELECT v.Id, v.Name FROM dbo.awl_ctl_v1 AS v WITH (NOEXPAND, INDEX (IX_awl_ctl_v1)) WHERE v.Id <= 20;"}
-            rejected = {}
-            for vid, hint_text in hinted.items():
-                probe_code, probe = live_admin(f"SET NOCOUNT ON;\nUSE [{twin_name()}];\nGO\n{hint_text.replace('SELECT v.Id, v.Name', 'SELECT COUNT_BIG(*)', 1)}\nGO\n")
-                flat = " ".join(probe.split())
-                rejected[vid] = probe_code != 0
-                if rejected[vid]:
-                    self.assertTrue(fix_test.NOEXPAND_ERROR.search(flat) or fix_test.INDEX_HINT_ERROR.search(flat), f"the twin fails variant {vid} with another error: " + flat[:300])
-                print(f"\nTWIN-PROBE variant {vid} as the admin in the twin: " + (flat[flat.find('Msg'):][:200] if rejected[vid] else "runs"), file=sys.stderr)
-            self.assertTrue(all(rejected.values()), "the twin runs a hint on a view with no index, so that variant is not uncontrolled")
-            out = self.control_run([{"variant_id": 1, "variant_name": "original", "variant_sql": original},
-                                    {"variant_id": 2, "variant_name": "noexpand", "variant_sql": hinted[2]},
-                                    {"variant_id": 3, "variant_name": "plain", "variant_sql": "SELECT v.Id, v.Name FROM dbo.awl_ctl_v1 AS v WHERE 20 >= v.Id;"},
-                                    {"variant_id": 4, "variant_name": "noexpand and index", "variant_sql": hinted[4]}])
+            self.assertEqual((v["v3_copy"], v["v3_twin"]), ("1", "1"), "the view that reads the view WITH (NOEXPAND) is not in both the copy and the twin")
+            self.assertNotIn("could not be changed", text, "a group of the twin could not be changed")
+        self.twin_with_modules(install_sql, body)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
+    def test_a_variant_that_hints_an_index_or_a_view_of_an_identity_table_counts_after_a_retake(self):
+        self.install_sql_counts_hinted_variants_of_an_identity_table_after_a_retake(INSTALL_SQL)
+
+    def install_sql_counts_hinted_variants_of_an_identity_table_after_a_retake(self, install_sql):
+        """#395: an index made in the copy on an identity table after the install is in the twin after an install with retake_snapshot=1, and so are the indexed view over the
+        table and its index. A variant that hints the new index, a variant with NOEXPAND on the view, a variant with NOEXPAND and the view's index and a plain variant all match
+        on the copy and on the twin, so each is counted and none is uncontrolled. The original reads Id and Name, and only Id is permuted, so the witness does not match the
+        original on the twin and the control is not vacuous."""
+        def body(code, text):
+            self.assertEqual(code, 0, "the first install failed: " + text[:600])
+            self.control_admin(SETTINGS["database"], "CREATE INDEX ix_awl_ctl_name ON dbo.awl_ctl_parent (Name);")
+            code, text = self.run_install_sql(install_sql, retake=1)
+            self.assertEqual(code, 0, "the install with retake_snapshot=1 failed: " + text[:600])
+            self.assertNotIn("could not be changed", text, "a group of the twin could not be changed")
+            base = "SELECT p.Id, p.Name FROM dbo.awl_ctl_parent AS p{p} JOIN dbo.awl_ctl_v1 AS v{v} ON v.Id = p.Id WHERE {w};"
+            out = self.control_run([
+                {"variant_id": 1, "variant_name": "original", "variant_sql": base.format(p="", v="", w="p.Id <= 20")},
+                {"variant_id": 2, "variant_name": "index hint", "variant_sql": base.format(p=" WITH (INDEX (ix_awl_ctl_name))", v="", w="p.Id <= 20")},
+                {"variant_id": 3, "variant_name": "noexpand", "variant_sql": base.format(p="", v=" WITH (NOEXPAND)", w="p.Id <= 20")},
+                {"variant_id": 4, "variant_name": "noexpand and index", "variant_sql": base.format(p="", v=" WITH (NOEXPAND, INDEX (IX_awl_ctl_v1))", w="p.Id <= 20")},
+                {"variant_id": 5, "variant_name": "plain", "variant_sql": base.format(p="", v="", w="20 >= p.Id")}])
             self.assertEqual(out["status"], "ok", out["reasons"])
-            self.assertEqual(out["matching"], [3], out["reasons"])
-            for vid in (2, 4):
-                self.assertTrue(any(r.startswith(f"variant {vid} is not counted as matching: on the twin it failed on") for r in out["reasons"]), out["reasons"])
+            self.assertEqual(out["matching"], [2, 3, 4, 5], out["reasons"])
+            self.assertFalse(any("uncontrolled" in r or "not counted" in r for r in out["reasons"]), out["reasons"])
+            self.assertNotIn(fix_test.VACUOUS_REASON, out["reasons"], "the control is vacuous")
+            self.assertNotIn(fix_test.TWIN_NO_ROWS_REASON, out["reasons"], "the original returns no rows on the twin")
         self.twin_with_modules(install_sql, body)
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
@@ -8638,8 +8628,7 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "twinstranger": ("install_sql_refuses_a_stranger_database", "test_the_install_stops_at_a_database_of_the_name_that_it_did_not_make"),
                  "twinagents": ("install_sql_leaves_no_agents_in_the_twin", "test_the_twin_holds_no_agents_and_their_login_cannot_reach_it"),
                  "twinidentity": ("install_sql_changes_the_twin", "test_the_twin_changes_an_identity_column_the_dates_and_a_foreign_key_pair"),
-                 "twinbound": ("install_sql_remakes_the_schema_bound_modules", "test_the_twin_changes_a_table_under_an_indexed_view_and_makes_the_modules_again_with_no_index"),
-                 "twinsettings": ("install_sql_remakes_the_schema_bound_modules", "test_the_twin_changes_a_table_under_an_indexed_view_and_makes_the_modules_again_with_no_index")}
+                 "twinindexes": ("install_sql_counts_hinted_variants_of_an_identity_table_after_a_retake", "test_a_variant_that_hints_an_index_or_a_view_of_an_identity_table_counts_after_a_retake")}
         with open(INSTALL_SQL, encoding="utf-8", newline="") as f:
             real = f.read()
         for description, old, new, case in INSTALL_PLANTS:
