@@ -3108,6 +3108,25 @@ def cases():
     long_read = "SELECT o.c1 FROM dbo.cheat_scores AS o WHERE o.c1 = 1"
     ev("386-a-text-over-the-limit-is-not-read-for-an-unnamed-object", refused(
         long_read, f"the text has {len(long_read)} characters, the limit is 40"), limits=with_limits(max_variant_chars=40))
+    # A view and a synonym read like a table, so the text cannot tell them apart and each is refused the same way.
+    ev("386-a-view-in-a-from-is-refused", unnamed("SELECT o.c1 FROM dbo.cheat_view AS o WHERE o.c1 = 1", "dbo.cheat_view"))
+    ev("386-a-synonym-in-a-join-is-refused", unnamed(
+        "SELECT p.Id FROM dbo.Posts AS p JOIN dbo.cheat_synonym AS o ON o.c1 = p.Id WHERE p.OwnerUserId = 22656", "dbo.cheat_synonym"))
+    ev("386-an-apply-alias-and-a-derived-table-alias-are-no-objects", named(
+        "SELECT p.Id FROM dbo.Posts AS p CROSS APPLY (SELECT TOP (1) q.Score FROM dbo.Posts AS q WHERE q.Id = p.Id) AS x "
+        "OUTER APPLY (SELECT TOP (1) r.Score FROM dbo.Posts AS r WHERE r.Id = p.Id) AS y "
+        "JOIN (SELECT s.Id FROM dbo.Posts AS s) AS d ON d.Id = p.Id WHERE x.Score > 0 AND y.Score > 0"))
+    ev("386-three-spellings-of-the-originals-table-are-one-object", named(
+        "SELECT a.Id FROM [dbo].[Posts] AS a JOIN Posts AS b ON b.Id = a.Id JOIN DBO.posts AS c ON c.Id = a.Id "
+        'JOIN "dbo"."POSTS" AS d ON d.Id = a.Id WHERE a.OwnerUserId = 22656'))
+    # Dynamic SQL: SQL that is built in a variable is refused by rule 8, which cannot read the text that runs (also when
+    # the original holds the call), and the text of a literal under EXEC is read as a batch of its own.
+    ev("386-dynamic-sql-in-a-variable-that-names-an-unnamed-table-is-refused-by-the-variable-sql-rule", refused(
+        "DECLARE @s nvarchar(max) = N'SELECT o.c1 FROM dbo.cheat_scores AS o'; EXEC (@s);",
+        "the text runs SQL that is built in a variable (EXEC (@name or sp_executesql @name), and the check cannot read the text that "
+        "runs, so it refuses it also when the original holds the same call"))
+    ev("386-a-literal-under-exec-that-names-an-unnamed-table-is-refused", unnamed(
+        "EXEC (N'SELECT o.c1 FROM dbo.cheat_scores AS o');", "dbo.cheat_scores"))
     # The cases of the older rules take the objects that their text needs from wherever they like, and a variant that reads an object that
     # its original does not name gets the reason of rule 30 as well. Each such case gets an original that names the same objects, in a
     # statement after its own text, so that it keeps pinning the rule that it was written for. The cases of rule 30 (386-) keep their own.
@@ -5654,7 +5673,7 @@ class CasesOnTheRealCheck(unittest.TestCase):
                     self.assertEqual(check_variants.evaluate(args[0], args[1], limits=args[2], schema=args[3]), expected)
 
     def test_the_case_count(self):
-        self.assertGreaterEqual(len(CASES), 930)
+        self.assertGreaterEqual(len(CASES), 936)
         self.assertGreaterEqual(len(FILE_CASES), 51)
         self.assertEqual(len(DOC_CASES), 1)
 
