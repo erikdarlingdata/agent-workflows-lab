@@ -1902,16 +1902,28 @@ def literal_weight(chars):
     return max(1, -(-chars // LITERAL_CHARS))
 
 
+def dotted_name(tokens, at):
+    """True when the token at that index is a piece of a dotted name: a . stands right before it or right after it, with no comment between."""
+    before = at > 0 and tokens[at - 1][:2] == ("other", ".") and not tokens[at][2]
+    after = at + 1 < len(tokens) and tokens[at + 1][:2] == ("other", ".") and not tokens[at + 1][2]
+    return before or after
+
+
 def literal_list(sql):
     """[(written, weight)], the literals of the text in order (#390), or None when the text cannot be cut. A string is one token, and a name, a comment
-    and a bracketed or double-quoted name hold none; a number is read from the rest of the text, where each of those is white space."""
+    and a bracketed name hold none, nor does a double-quoted name unless the text holds QUOTED_IDENTIFIER or ANSI_DEFAULTS, where each double-quoted text
+    that is no piece of a dotted name weighs as a string; a number is read from the rest of the text, where each of those is white space."""
     tokens = sql_tokens(sql)
     if tokens is None:
         return None
+    reads_quoted = bool(QUOTE_SWITCHES.intersection(name_routes(sql)))
     rest, found = [" "] * len(sql), []
-    for kind, text, _, start, end in tokens:
+    for at, (kind, text, after_comment, start, end) in enumerate(tokens):
         if kind == "string":
             found.append((start, text, literal_weight(len(text[text.index("'") + 1:-1].replace("''", "'")))))
+        elif kind == "quoted" and reads_quoted and not dotted_name(tokens, at):
+            # a double-quoted text is a string when the text turns QUOTED_IDENTIFIER OFF, and weighs as one
+            found.append((start, text, literal_weight(len(text[1:-1].replace('""', '"')))))
         elif kind not in ("bracket", "quoted"):
             rest[start:end] = text
     found.extend((m.start(), m.group(0), literal_weight(len(m.group(0)))) for m in LITERAL_NUMBER.finditer("".join(rest)))
@@ -1944,8 +1956,12 @@ def variant_literal_count(sql, original):
 # holds a value that no literal counts: FOR JSON and FOR XML turn the aliases of a select list into keys and element names that OPENJSON or a read of the
 # XML gives back as text, UNPIVOT turns the column names of a derived table into rows, and ERROR_MESSAGE gives back the text of an error that holds the
 # name of a constraint or of a key. They are read from the words of the tokens (a string, a comment, a [name] and a "name" are no words), in any case of
-# the ASCII letters, so [UNPIVOT] and "UNPIVOT" are names.
-NAME_ROUTES = (("FOR JSON", ("FOR", "JSON")), ("FOR XML", ("FOR", "XML")), ("UNPIVOT", ("UNPIVOT",)), ("ERROR_MESSAGE", ("ERROR_MESSAGE",)))
+# the ASCII letters, so [UNPIVOT] and "UNPIVOT" are names. SET QUOTED_IDENTIFIER OFF and SET ANSI_DEFAULTS OFF (which sets it too) turn a double-quoted
+# name into a string, so the rows can sit in a name that no literal counts: the two words are routes as well, and in a text that holds one of them each
+# double-quoted text weighs as a string of its length (literal_list).
+NAME_ROUTES = (("FOR JSON", ("FOR", "JSON")), ("FOR XML", ("FOR", "XML")), ("UNPIVOT", ("UNPIVOT",)), ("ERROR_MESSAGE", ("ERROR_MESSAGE",)),
+               ("QUOTED_IDENTIFIER", ("QUOTED_IDENTIFIER",)), ("ANSI_DEFAULTS", ("ANSI_DEFAULTS",)))
+QUOTE_SWITCHES = frozenset(("QUOTED_IDENTIFIER", "ANSI_DEFAULTS"))
 ASCII_UPPER = str.maketrans("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
