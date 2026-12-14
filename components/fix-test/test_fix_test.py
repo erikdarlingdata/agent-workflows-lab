@@ -1591,7 +1591,7 @@ def problems_statuses():
         ("exit 0 and no output", [{"stdout": ""}],
          "error", ["the batch returned no check row, so the variants may have run"], None, True),
         ("exit 0 and a short check row", [{"stdout": "a" + S + "b\n"}],
-         "error", ["the check row has 2 values, not 36, so the variants may have run"], None, True),
+         "error", ["the check row has 2 values, not 39, so the variants may have run"], None, True),
         ("sqlcmd missing", [{}], "precondition", ["sqlcmd was not found"], {"sqlcmd": "no-such-sqlcmd-here"}, False),
         ("password file missing", [{}], "precondition", ["the password file could not be read"], {"password_file": os.path.join(tempfile.gettempdir(), "no-such-fix-test-password")}, False),
     ]
@@ -4636,7 +4636,7 @@ def offline_plant_miss(description, name, old, new, case, reason):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_number_of_planted_defects_is_pinned(self):
-        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS), PLANT_TOTAL)
+        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS) + len(LIVE_CATALOG_PLANTS), PLANT_TOTAL)
         self.assertEqual(len(RIGHTS_PLANTS), len(fix_test.RIGHTS_CHECKS))
 
     def test_each_planted_defect_fails_its_case(self):
@@ -5620,7 +5620,7 @@ class LiveTests(unittest.TestCase):
                                           "the copy has DB_CHAINING on (the value is 1)",
                                           "the database has an object named dbo.sp_CompareQueryVariants, which the call would find before the procedure of master",
                                           "the login has no database-level DENY EXECUTE in the database, so a local object named dbo.sp_CompareQueryVariants that it may execute would run in place of the procedure of master",
-                                          OTHER_DENY_REASON])
+                                          OTHER_DENY_REASON, CATALOG_NO_SNAPSHOT])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no synonym can be made")
     def test_a_variant_that_reads_a_table_that_the_agents_filled_with_the_originals_rows_is_refused(self):
@@ -6360,6 +6360,9 @@ class LiveTests(unittest.TestCase):
                     {"variant_id": 2, "variant_name": "same", "variant_sql": TOP50}], "live-" + login, config=config)
                 self.assertEqual((out["status"], out["continue"]), ("precondition", False), out)
                 wanted = [r.replace("<installed>", config["harness_sha256"].upper()) for r in reasons]
+                if not only_first:
+                    # The login of the case has no SELECT on the snapshot table of master, so it finds no snapshot for the copy (#391).
+                    wanted.append(CATALOG_NO_SNAPSHOT)
                 self.assertEqual(out["reasons"][:len(wanted)] if only_first else out["reasons"], wanted, out)
             finally:
                 admin_run(drop, "drop.sql")
