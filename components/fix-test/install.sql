@@ -574,7 +574,8 @@ GO
 /*
 The proof: each of those logins asks for its own rights on the procedure in master, as itself. Any 1, or no answer, stops the install with
 error 50011 before the GRANT of the last batch: a login that is a sysadmin, or one whose rights come in a way that a DENY to its
-user does not reach.
+user does not reach. A DENY on the procedure lowers the three rights on it to 0 even for a member of db_owner of master, so the login
+also reads CONTROL on master itself, which a DENY on the procedure does not touch and which db_owner and sysadmin hold.
 */
 DECLARE
     @i integer = 1,
@@ -583,6 +584,7 @@ DECLARE
     @alter integer,
     @control integer,
     @take integer,
+    @master_control integer,
     @message nvarchar(2048);
 
 WHILE @i <= @max
@@ -597,7 +599,8 @@ BEGIN
     SELECT
         @alter = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'ALTER'), 1),
         @control = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'CONTROL'), 1),
-        @take = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'TAKE OWNERSHIP'), 1);
+        @take = ISNULL(HAS_PERMS_BY_NAME(N'master.dbo.sp_CompareQueryVariants', N'OBJECT', N'TAKE OWNERSHIP'), 1),
+        @master_control = ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL'), 1);
 
     REVERT;
 
@@ -610,12 +613,12 @@ BEGIN
     FROM #fix_test_agents AS a
     WHERE a.id = @i;
 
-    IF @alter + @control + @take > 0
+    IF @alter + @control + @take + @master_control > 0
     BEGIN
         SELECT
             @message = N'The login ' + @login + N', which maps to $(agents_principal), holds a right on sp_CompareQueryVariants in master that the DENY does not remove (ALTER '
                      + CONVERT(nvarchar(1), @alter) + N', CONTROL ' + CONVERT(nvarchar(1), @control) + N', TAKE OWNERSHIP ' + CONVERT(nvarchar(1), @take)
-                     + N'). It could replace the procedure. Take the right from that login (a sysadmin passes every DENY) and run this again.';
+                     + N', CONTROL on master ' + CONVERT(nvarchar(1), @master_control) + N'). It could replace the procedure. Take the right from that login (a sysadmin passes every DENY) and run this again.';
 
         THROW 50011, @message, 1;
     END;

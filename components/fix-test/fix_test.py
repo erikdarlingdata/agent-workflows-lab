@@ -95,14 +95,18 @@ OPENSSL_TIMEOUT_SECONDS = 30
 START_UP_MARGIN_SECONDS = 15
 # The columns of the one result set of sp_CompareQueryVariants, in its order.
 COLUMNS = ["variant_id", "variant_name", "results_match", "types_match", "type_differences", "control_caught", "result_rows",
-           "missing_rows", "extra_rows", "counts_differ", "cpu_ms_avg", "cpu_ms_min", "cpu_ms_median", "cpu_ms_max", "duration_ms_avg",
+           "missing_rows", "extra_rows", "counts_differ", "order_matches", "cpu_ms_avg", "cpu_ms_min", "cpu_ms_median", "cpu_ms_max", "duration_ms_avg",
            "duration_ms_min", "duration_ms_median", "duration_ms_max", "duration_vs_original", "error_message"]
 INTEGER_COLUMNS = ("result_rows", "missing_rows", "extra_rows", "counts_differ")
 # The cpu and duration columns are decimals (sqlcmd prints .50, .000 and 4.057), and so is duration_vs_original.
 DECIMAL_COLUMNS = ("cpu_ms_avg", "cpu_ms_min", "cpu_ms_median", "cpu_ms_max", "duration_ms_avg", "duration_ms_min", "duration_ms_median",
                    "duration_ms_max", "duration_vs_original")
-RESULTS_MATCH = ("original", "yes", "NO", "types differ", "untrusted", "error")
+# order differs: the rows are the same and in another order, which the procedure reports only with @check_order = 1. The step does not pass it, so the
+# value is read to refuse a procedure that gives it anyway, and it never matches.
+RESULTS_MATCH = ("original", "yes", "NO", "types differ", "order differs", "untrusted", "error")
 TYPES_MATCH = ("original", "yes", "NO", "not checked")
+# The column order_matches is returned whatever @check_order is: not checked for a variant when it is 0.
+ORDER_MATCHES = ("original", "yes", "NO", "not checked")
 CONTROL_CAUGHT = ("yes", "NO", "could not run")
 # The refusals of the procedure for its input, with the text it raises (RAISERROR, severity 11, error 50000), before any variant runs. The failure
 # of the original (its shape cannot be worked out, error 50000 too, with the error of SQL Server in the text) is not one of them.
@@ -115,6 +119,12 @@ HARNESS_REFUSALS = (
     "variant_id has to be different in every row of #variants. The lowest one is the original, and two rows with it would both run as the original.",
     "#variants is empty, or the original has no SQL in it.",
     "The original returns no columns. Pass the columns in @result_columns instead.",
+    "Couldn't build the capture tables from the result columns. Check @result_columns: it has to be a column list for a table definition, "
+    "e.g. N'user_id integer NULL, display_name nvarchar(40) NULL'.",
+)
+# The refusal that has the name of a column in its text (RAISERROR with %s), matched whole.
+HARNESS_REFUSAL_PATTERNS = (
+    re.compile(r"Column .+ in @result_columns is NOT NULL\. Every column has to allow NULL, because the check on the comparison sets a value to NULL\."),
 )
 # sqlcmd's own line when the login did not finish in -l seconds: the run never logged in, so nothing ran. Only the whole line counts, as
 # for QUERY_TIMEOUT. A network error alone is not this line: with -l 5 a client that is still running at the step's limit got past the
@@ -452,6 +462,48 @@ CHECKS = (
                 (ISNULL(HAS_PERMS_BY_NAME(N'master', N'DATABASE', N'CONTROL'), 1))
         ) AS r (held)
     )""", "0"),
+    # The agents' user holds db_ddladmin, so it can make a synonym with a temp table as its base object (CREATE SYNONYM dbo.x FOR tempdb.dbo.#cqv_original_results
+    # stores [#cqv_original_results], and a name that a variant reads finds the temp table of the session, which is the session of the harness). Neither
+    # text check of a variant sees it, as the name that a variant holds is an ordinary two-part name. PARSENAME gives the last part, whatever the part count,
+    # and a # in front is a temp table, also a global one. A synonym that fix_test cannot see is the next check's.
+    ("no_temp_synonym", """CASE
+        WHEN EXISTS
+             (
+                 SELECT
+                     1/0
+                 FROM sys.synonyms AS s
+                 WHERE PARSENAME(s.base_object_name, 1) LIKE N'#%'
+             )
+        THEN 0
+        ELSE 1
+    END""", "1"),
+    # A DENY VIEW DEFINITION on a schema that the agents' user owns (or on an object of it) to fix_test, to public or to a role of fix_test hides what is in it
+    # from sys.synonyms and OBJECT_ID, while a read of it still works, and a DENY that is made after install.sql ran does the same. fix_test sees the DENY rows
+    # of its own, of public and of the roles it is in (a fixed role takes no DENY: error 4617), so any such row other than the database-level DENY EXECUTE that
+    # install.sql makes is a refusal. A DENY row to a principal that fix_test cannot name counts as present: it could be a role that fix_test is in.
+    ("no_other_deny", """CASE
+        WHEN EXISTS
+             (
+                 SELECT
+                     1/0
+                 FROM sys.database_permissions AS dp
+                 WHERE dp.state = 'D'
+                 AND   NOT
+                       (
+                           dp.class = 0
+                           AND dp.permission_name = N'EXECUTE'
+                           AND dp.grantee_principal_id = DATABASE_PRINCIPAL_ID()
+                       )
+                 AND   (
+                           dp.grantee_principal_id = DATABASE_PRINCIPAL_ID()
+                           OR dp.grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public')
+                           OR USER_NAME(dp.grantee_principal_id) IS NULL
+                           OR IS_MEMBER(USER_NAME(dp.grantee_principal_id)) = 1
+                       )
+             )
+        THEN 0
+        ELSE 1
+    END""", "1"),
 )
 CHECK_COLUMNS = tuple(name for name, _, _ in CHECKS)
 
@@ -631,6 +683,9 @@ def check_input(document):
             continue
         if isinstance(sql, str) and names_harness_temp_table(sql):
             reasons.append(f"{where} variant_sql names a temp table of the harness ({HARNESS_TEMP_PREFIX}), which a variant must not read or write")
+        if isinstance(sql, str) and names_odd_temp_table(sql):
+            reasons.append(f"{where} variant_sql has a # name with a character outside ASCII, which the copy's collation can read as a letter of a temp "
+                           f"table of the harness ({HARNESS_TEMP_PREFIX}), so a variant must not hold one")
         for field, text in (("variant_name", name), ("variant_sql", sql), ("result_columns", columns)):
             try:
                 if isinstance(text, str):
@@ -1255,6 +1310,12 @@ RIGHTS_CHECKS = (
     flag_check("master_changing_rights", lambda cells, settings:
                f"the login holds {cells['master_changing_rights']} rights in master that change something (ALTER, CONTROL or TAKE OWNERSHIP on "
                f"{HARNESS}, or ALTER, INSERT, UPDATE, DELETE or CONTROL on master)"),
+    flag_check("no_temp_synonym", lambda cells, settings:
+               "the database has a synonym whose base object is a temp table, which a variant could read from the session of the harness "
+               "(the temp tables of the harness hold the rows of the original)"),
+    flag_check("no_other_deny", lambda cells, settings:
+               "the database has a DENY for the login, for public or for a role of the login other than the database-level DENY EXECUTE of the login, "
+               "which can hide a synonym or another object from the checks of this step"),
 )
 
 
@@ -1332,6 +1393,8 @@ def row_reasons(variants):
         label = f"variant {v['variant_id']}"
         if v["results_match"] == "types differ":
             reasons.append(f"{label} has results_match types differ ({v['type_differences']}), so it is not counted as matching")
+        elif v["results_match"] == "order differs":
+            reasons.append(f"{label} has results_match order differs: its rows are the original's in another order, so it is not counted as matching")
         elif v["results_match"] == "untrusted":
             reasons.append(f"{label} has results_match untrusted: the check on the comparison failed, so it is not counted as matching")
         elif v["results_match"] != "yes" or empty:
@@ -1359,6 +1422,19 @@ def names_harness_temp_table(sql):
     return HARNESS_TEMP_PREFIX in sql.lower()
 
 
+# A # name as SQL Server reads it: the # and the ASCII letters, digits and _ $ # @ after it, up to the first character outside them. A character outside
+# ASCII there ends the ASCII run, so this finds the first one. The name run of query-variants rule 25 (odd_temp_name_characters) takes every
+# character outside ASCII as part of the name, and this reads the same text. No fold is made: an accent-insensitive collation folds more letters
+# than any fold in Python (a fullwidth c, a dotless i, a letter with a mark), so the text is refused whatever the letter would fold to.
+ODD_TEMP_NAME = re.compile(r"#[A-Za-z0-9_$#@]*[^\x00-\x7f]")
+
+
+def names_odd_temp_table(sql):
+    """True when a # name in the text holds a character outside ASCII. Under the default collation of the copy, a fullwidth c (U+FF43) after the # is
+    a c, so #, U+FF43 and qv_original_results find the temp table #cqv_original_results, which names_harness_temp_table does not see."""
+    return ODD_TEMP_NAME.search(sql) is not None
+
+
 def is_execute_denied(number, text):
     """The call itself failed with 229 on the procedure's name: the database-level DENY stopped a local object of that name before anything ran."""
     return number == "229" and text.startswith("The EXECUTE permission was denied on the object 'sp_CompareQueryVariants'")
@@ -1368,7 +1444,7 @@ def is_harness_refusal(number, severity, text):
     """The procedure refuses its own input with RAISERROR at severity 11 (error 50000) and one of its fixed texts, before any variant runs. The
     original failing is 50000 and 11 too, with `Couldn't work out the result shape of the original:` and the error in the text, so the text
     decides (the failure of a variant that is not the original comes back in its row). Any other text is the original failing."""
-    return number == "50000" and severity == "11" and text in HARNESS_REFUSALS
+    return number == "50000" and severity == "11" and (text in HARNESS_REFUSALS or any(p.fullmatch(text) for p in HARNESS_REFUSAL_PATTERNS))
 
 
 def parse_variants(stdout, names):
@@ -1390,7 +1466,7 @@ def parse_variants(stdout, names):
         cells = {name: (None if value == "NULL" else value) for name, value in zip(COLUMNS, row)}
         if cells["variant_id"] is None or not re.fullmatch(r"-?\d+", cells["variant_id"]):
             raise ValueError(f"row {number} has no whole-number variant_id")
-        for name, allowed in (("results_match", RESULTS_MATCH), ("types_match", TYPES_MATCH), ("control_caught", CONTROL_CAUGHT)):
+        for name, allowed in (("results_match", RESULTS_MATCH), ("types_match", TYPES_MATCH), ("order_matches", ORDER_MATCHES), ("control_caught", CONTROL_CAUGHT)):
             if cells[name] not in allowed:
                 raise ValueError(f"row {number} has a {name} that the harness does not give")
         for name in INTEGER_COLUMNS:
