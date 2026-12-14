@@ -6410,10 +6410,13 @@ class LiveTests(unittest.TestCase):
                 code, text = self.run_install_sql(without)
                 self.assertNotEqual(code, 0, "an install with no DENY for the agents' logins was not stopped by its proof: " + text[:600])
                 self.assertIn("holds a right that the DENY does not remove", text)
+                # the proof of the snapshot table comes after it and finds the same login, so a proof that only prints must show in a later stop
+                self.assertNotIn("holds a right on master.dbo.fix_test_copy_catalog", text)
             self.assertEqual(rights(), ("1", "1", "1"), "the failed proof changed the rights")
             code, text = self.run_install_sql(install_sql)
             self.assertNotEqual(code, 0, "the install passed with the login in db_owner of master: " + text[:600])
             self.assertIn("holds a right that the DENY does not remove", text)
+            self.assertNotIn("holds a right on master.dbo.fix_test_copy_catalog", text)
             self.assertIn("CONTROL on master 1", text)
             self.assertEqual(rights(), ("0", "0", "0"), "the DENY of the install does not lower the rights on the procedure for a member of db_owner of master")
         finally:
