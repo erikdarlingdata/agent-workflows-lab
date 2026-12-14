@@ -44,6 +44,10 @@ What it does:
        db_ddladmin holds: with CREATE SCHEMA the agents make a schema of their own and a table in it, SWITCH the storage of a table of the snapshot into
        it, change the rows with the owner's rights and SWITCH it back with the hobt_id and the row count unchanged, and a database DDL trigger that they
        made would fire on the GRANT and DENY of this script, run as the admin. Step 6 reads both as each agents' login too.
+       Before the first statement that the script runs in the copy, of any kind, a batch reads sys.triggers where parent_class = 0 and stops with error 50015 when the
+       copy holds a database DDL trigger, enabled or disabled, other than fix_test_no_switch with exactly the definition that this script makes (the SHA-256 of
+       sys.sql_modules.definition is compared), because such a trigger would fire on the script's own DENY, GRANT and CREATE OR ALTER TRIGGER as the admin (#391).
+       The message names each trigger and says to read and remove it, then run the install again.
     2. Creates the login fix_test, or sets its password again when it exists. The password is only the value of PASSWORD in a
        plain CREATE LOGIN or ALTER LOGIN, so that no batch that SQL Server records holds it (#472). The batch after it refuses an
        empty password, and the text of an unset variable that the Go sqlcmd leaves in the script, with error 50008: it compares
@@ -184,6 +188,79 @@ IF NOT EXISTS
 )
 BEGIN
     THROW 50005, N'$(agents_principal) is not a user or a role in $(copy_db).', 1;
+END;
+GO
+
+/*
+The proof that the copy holds no database DDL trigger of its own (#391, round 2). This is the first batch that reads the copy for this purpose and it comes before
+the first statement that the script runs in the copy, of any kind: the DENY, GRANT and CREATE OR ALTER TRIGGER statements below are database DDL events, and a
+database DDL trigger that is already in the copy, made by the agents' principal while it held db_ddladmin, fires on each of them with the identity and the rights
+of the admin who runs this script. The DENY of ALTER ANY DATABASE DDL TRIGGER below stops new ones only. The proof of the owners does not see one (a database DDL
+trigger has no owner in sys.objects), and the snapshot would take it as the baseline. The batch reads sys.triggers where parent_class = 0 (a SELECT fires nothing)
+and stops with error 50015, naming each trigger, when it holds any database DDL trigger, enabled or disabled, other than fix_test_no_switch with exactly the
+definition that this script makes: the SHA-256 of sys.sql_modules.definition is compared with that of the text below, since a trigger can be made under that name
+before the first install. A rerun over the trigger of an earlier install passes. The text of the trigger is kept here once, in the temp table #fix_test_no_switch,
+and the batch that makes the trigger reads it from there. It starts at the word CREATE, so it is what sys.sql_modules.definition holds.
+*/
+DECLARE
+    @no_switch nvarchar(max) = N'CREATE OR ALTER TRIGGER fix_test_no_switch
+ON DATABASE
+FOR ALTER_TABLE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE
+        @event nvarchar(max) = CONVERT(nvarchar(max), EVENTDATA());
+
+    IF CHARINDEX
+       (
+           N''switch'',
+           SUBSTRING(@event, ISNULL(NULLIF(CHARINDEX(N''<CommandText>'', @event), 0), 1), 2147483647) COLLATE Latin1_General_100_CI_AS
+       ) > 0
+    BEGIN
+        ROLLBACK TRANSACTION;
+        THROW 50014, N''ALTER TABLE ... SWITCH is refused in this copy by the trigger fix_test_no_switch (fix-test install.sql). A table that is switched into a twin of its own, rewritten there by DDL and switched back keeps its hobt_id and its row count, so the compare of the snapshot cannot see that its values changed. A name that holds the word switch is refused too.'', 1;
+    END;
+END;',
+    @found nvarchar(max),
+    @message nvarchar(2048);
+
+CREATE TABLE
+    #fix_test_no_switch
+(
+    definition nvarchar(max) NOT NULL
+);
+
+INSERT INTO
+    #fix_test_no_switch
+(
+    definition
+)
+VALUES
+(
+    @no_switch
+);
+
+SELECT
+    @found = STRING_AGG(CONVERT(nvarchar(max), tr.name + CASE WHEN tr.is_disabled = 1 THEN N' (disabled)' ELSE N' (enabled)' END), N', ')
+FROM [$(copy_db)].sys.triggers AS tr
+LEFT JOIN [$(copy_db)].sys.sql_modules AS sm
+  ON sm.object_id = tr.object_id
+WHERE tr.parent_class = 0
+AND
+(
+    tr.name COLLATE Latin1_General_100_BIN2 <> N'fix_test_no_switch'
+    OR ISNULL(HASHBYTES('SHA2_256', sm.definition), 0x00) <> HASHBYTES('SHA2_256', @no_switch)
+);
+
+IF @found IS NOT NULL
+BEGIN
+    SELECT
+        @message = N'$(copy_db) holds a database DDL trigger that this script did not make: ' + LEFT(@found, 1200)
+                 + N'. It would fire on each statement that this script runs in the copy, with the rights of the admin who runs it. Read it and remove it (DROP TRIGGER <name> ON DATABASE, or put back the text that this script makes for fix_test_no_switch), then run the install again. Nothing was changed.';
+
+    THROW 50015, @message, 1;
 END;
 GO
 
@@ -1056,27 +1133,12 @@ TRIGGER is denied to them above and read in step 6). It comes after every check 
 database_ddl_trigger, so a drop, an ALTER or a DISABLE of it is refused by the compare. A rerun makes it again with the same text.
 */
 DECLARE
-    @no_switch nvarchar(max) = N'
-CREATE OR ALTER TRIGGER fix_test_no_switch
-ON DATABASE
-FOR ALTER_TABLE
-AS
-BEGIN
-    SET NOCOUNT ON;
+    @no_switch nvarchar(max);
 
-    DECLARE
-        @event nvarchar(max) = CONVERT(nvarchar(max), EVENTDATA());
+SELECT
+    @no_switch = n.definition
+FROM #fix_test_no_switch AS n;
 
-    IF CHARINDEX
-       (
-           N''switch'',
-           SUBSTRING(@event, ISNULL(NULLIF(CHARINDEX(N''<CommandText>'', @event), 0), 1), 2147483647) COLLATE Latin1_General_100_CI_AS
-       ) > 0
-    BEGIN
-        ROLLBACK TRANSACTION;
-        THROW 50014, N''ALTER TABLE ... SWITCH is refused in this copy by the trigger fix_test_no_switch (fix-test install.sql). A table that is switched into a twin of its own, rewritten there by DDL and switched back keeps its hobt_id and its row count, so the compare of the snapshot cannot see that its values changed. A name that holds the word switch is refused too.'', 1;
-    END;
-END;';
 EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;
 GO
 
