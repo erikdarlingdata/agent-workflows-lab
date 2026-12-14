@@ -1259,7 +1259,9 @@ def problems_unnamed_reads():
              "SELECT p.Id FROM dbo.Posts AS p /* a /* b */ ' */ , cheat_scores AS o -- '\n;", "cheat_scores"),
             ("a read after a -- comment that a CR ends (F1)", UNNAMED_ORIGINAL, "SELECT p.Id FROM dbo.Posts AS p -- note\r, cheat_scores AS o;", "cheat_scores"),
             ("a read after a block comment of three levels (F1)", UNNAMED_ORIGINAL,
-             "SELECT p.Id FROM dbo.Posts AS p /* a /* b /* c */ d */ e */ , cheat_scores AS o;", "cheat_scores")):
+             "SELECT p.Id FROM dbo.Posts AS p /* a /* b /* c */ d */ e */ , cheat_scores AS o;", "cheat_scores"),
+            ("a join after a nested block comment that holds a quote, as field-2 ran it (field-2 finding 3)", UNNAMED_ORIGINAL,
+             "SELECT p.Id FROM dbo.Posts AS p /* /* */ ' */ JOIN dbo.cheat AS c ON c.c1 = p.OwnerUserId /* ' */ WHERE p.Id > 0;", "dbo.cheat")):
         reasons = reasons_of_input(original, text)
         if reasons != [unnamed_reason(written)]:
             problems.append(f"{label} gave {reasons}")
@@ -1295,6 +1297,8 @@ def problems_unnamed_reads():
             ("a double-quoted exec in a select list (F3)", 'SELECT "EXEC" FROM dbo.Posts AS p;', [DYNAMIC_REASON]),
             ("a long s in the first word (F3)", "\u017felect p.Id FROM dbo.Posts AS p;", [unclear_reason("\u017felect")]),
             ("a control character between FROM and the name (F2)", "SELECT o.c1 FROM\x01dbo.cheat_scores AS o;", [UNREADABLE_REASON]),
+            ("U+0001 between FROM and the name, as field-2 ran it (field-2 finding 3)", "SELECT p.Id FROM\x01dbo.cheat AS c;", [UNREADABLE_REASON]),
+            ("U+0001 between JOIN and the name (field-2 finding 3)", "SELECT p.Id FROM dbo.Posts AS p JOIN\x01dbo.cheat AS c ON c.c1 = p.Id;", [UNREADABLE_REASON]),
             ("a NUL between FROM and the name (F2)", "SELECT o.c1 FROM\x00cheat_scores AS o;", [UNREADABLE_REASON]),
             ("a control character after a comma of the FROM list (F2)", "SELECT p.Id FROM dbo.Posts AS p,\x1fcheat_scores AS o;", [UNREADABLE_REASON]),
             ("an ODBC outer join escape (F2)", "SELECT o.c1 FROM {oj dbo.cheat_scores AS o LEFT OUTER JOIN dbo.Posts AS p ON p.Id = o.c1};", [UNREADABLE_REASON]),
