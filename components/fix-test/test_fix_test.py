@@ -8188,6 +8188,8 @@ class LiveTests(unittest.TestCase):
             code, text = self.run_install_sql(install_sql, retake=1, control_db=stranger)
             self.assertNotEqual(code, 0, "the install went on over a database that it did not make")
             self.assertIn("50016", text)
+            self.assertIn("was not changed", text, "the text of 50016 does not say that the database of that name was not changed")
+            self.assertIn("stays refused until an install ends cleanly", text, "the text of 50016 does not say that the step stays refused until an install ends cleanly")
             v = twin_values(twin_print("kept", f"(SELECT COUNT_BIG(*) FROM [{stranger}].dbo.keepme)"))
             self.assertEqual(v["kept"], "1", "the database that the install did not make was changed")
         finally:
