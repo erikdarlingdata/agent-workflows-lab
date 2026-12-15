@@ -2677,8 +2677,9 @@ def problems_install_twin():
 
 
 def problems_install_twin_reads_a_table_once():
-    """#398: the largest value and the range of days of the columns are read in one statement for each table, in one scan of it. With the comments taken out, the stage
-    holds one temp table #ctl_range, made before the loop, and one EXECUTE of sp_executesql with no parameters. The statement is made for the columns of one table (a filter
+    """#398: the largest value and the range of days of the columns are read in one statement for each table, in one scan of it. The lists of the statement are made
+    with STUFF over FOR XML PATH, TYPE and .value (no STRING_AGG ... WITHIN GROUP, which does not compile at compatibility level 100), in a batch with QUOTED_IDENTIFIER ON.
+    With the comments taken out, the stage holds one temp table #ctl_range, made before the loop, and one EXECUTE of sp_executesql with no parameters. The statement is made for the columns of one table (a filter
     on the object id of the column that the walk reached, and never on the column alone), with a MAX of CONVERT(bigint ...) for the integer columns, a MIN and a MAX of
     CONVERT(date ...) for the date columns, and a CROSS APPLY (VALUES ...) that makes one row for each column. No column is read into a variable, as @mx, @lo or @hi."""
     problems = Problems()
@@ -2693,13 +2694,18 @@ def problems_install_twin_reads_a_table_once():
         problems.append("the stage of the ranges reads a column into a variable (@mx, @lo, @hi or an OUTPUT parameter), which is one scan of the table for each column")
     if len(re.findall(r"(?i)sp_executesql", stage)) != 1 or not re.search(r"EXECUTE \[\$\(control_db\)\]\.sys\.sp_executesql\s+@sql;", stage):
         problems.append("the stage of the ranges does not run one statement with EXECUTE [$(control_db)].sys.sp_executesql @sql; and no parameters")
-    if "WHERE c.object_id = (SELECT x.object_id FROM #ctl_cols AS x WHERE x.col_id = @id)" not in stage or re.search(r"WHERE c\.col_id = @id\b", stage):
+    if "WHERE c.object_id =\n              (\n                  SELECT\n                      x.object_id\n                  FROM #ctl_cols AS x\n                  WHERE x.col_id = @id\n              )" not in stage or re.search(r"WHERE c\.col_id = @id\b", stage):
         problems.append("the statement of the ranges is not made for the columns of one table (c.object_id of the column that the walk reached), but for one column")
     for part in ("MAX(CONVERT(bigint, t.", "MIN(CONVERT(date, t.", "MAX(CONVERT(date, t.", "CROSS APPLY (VALUES "):
         if stage.count(part) != 1:
             problems.append(f"the statement of the ranges does not hold {part} once: {stage.count(part)}")
-    if len(re.findall(r"STRING_AGG", stage)) != 2:
-        problems.append("the statement of the ranges does not join the aggregates and the rows of the columns of a table with two STRING_AGG")
+    if re.search(r"(?i)\bWITHIN\s+GROUP\b|STRING_AGG", stage):
+        problems.append("the statement of the ranges uses STRING_AGG or WITHIN GROUP, which do not compile at compatibility level 100")
+    if len(re.findall(r"FOR XML PATH\(N''\), TYPE", stage)) != 2 or len(re.findall(r"\.value\(N'\./text\(\)\[1\]', N'nvarchar\(max\)'\)", stage)) != 2 or len(re.findall(r"\bSTUFF\b", stage)) != 2:
+        problems.append("the statement of the ranges does not join the aggregates and the rows of the columns of a table with two STUFF over FOR XML PATH(N''), TYPE and .value")
+    batch_start = text.rfind("\nGO\n", 0, start) + 1
+    if "SET QUOTED_IDENTIFIER ON;" not in text[batch_start:start]:
+        problems.append("the batch of the ranges does not set QUOTED_IDENTIFIER ON, which .value on the FOR XML result needs and the session of sqlcmd does not have")
     return problems
 
 
@@ -6199,7 +6205,7 @@ OFFLINE_INSTALL_PLANTS.append(
      "^ x2.r) * CONVERT(bigint, 4597334677))", "problems_install_twin_overflow", "overflows a bigint"))
 OFFLINE_INSTALL_PLANTS.append(
     ("install.sql reads the range of one column at a time again: the statement is made for the column that the walk reached, not for its table, so a table is scanned once for each column (#398)", "INSTALL_TEXT",
-     "WHERE c.object_id = (SELECT x.object_id FROM #ctl_cols AS x WHERE x.col_id = @id)", "WHERE c.col_id = @id", "problems_install_twin_reads_a_table_once", "is not made for the columns of one table"))
+     "WHERE c.object_id =\n              (\n                  SELECT\n                      x.object_id\n                  FROM #ctl_cols AS x\n                  WHERE x.col_id = @id\n              )", "WHERE c.col_id = @id", "problems_install_twin_reads_a_table_once", "is not made for the columns of one table"))
 OFFLINE_INSTALL_PLANTS.append(
     ("install.sql reads each column into a variable again, as the per-column SELECT @mx = MAX(...) did (#398)", "INSTALL_TEXT",
      "THEN N'mx' + CONVERT(nvarchar(20), p.col_id) + N' = MAX(CONVERT(bigint, t.'", "THEN N'@mx = MAX(CONVERT(bigint, t.'", "problems_install_twin_reads_a_table_once", "reads a column into a variable"))

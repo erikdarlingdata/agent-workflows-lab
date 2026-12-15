@@ -2013,6 +2013,8 @@ product is at most 2147483647 * 1103515245 = 2.37e18, the XOR of its remainder (
   with an identity column fails in its group (below: the group is rolled back whole and left out). A column of a primary key or of a unique constraint is not
   left out: a permutation keeps the values distinct. The tables are kept as they are, with their keys, check constraints, indexes and views; the foreign keys are made again.
 */
+SET QUOTED_IDENTIFIER ON;
+
 DECLARE
     @build bit = (SELECT s.build FROM #ctl_state AS s),
     @ms bigint;
@@ -2199,8 +2201,9 @@ BEGIN
     such column of a table in one scan of it (a table of the size of Posts is read once, not once for each of its columns). The statement of a table
     holds one aggregate for each integer column (MAX) and two for each date column (MIN and MAX), and a CROSS APPLY (VALUES ...) turns the one row of
     aggregates into one row for each column in #ctl_range. A table with no row gives NULLs, as one column read alone does. A VALUES list holds at most
-    1000 rows, so a table with more than 500 such columns is read in parts of 500 columns, one scan for each part. #ctl_range is a temp table made
-    before the loop: the statement runs in the twin and sees it by its name.
+    1000 rows, so a table with more than 500 such columns is read in parts of 500 columns, one scan for each part. #ctl_range and #ctl_part are temp
+    tables made before the loop: the statement runs in the twin and sees #ctl_range by its name. #ctl_part holds the columns of the part that the
+    statement reads. The lists of the statement are made with FOR XML PATH and .value, which need QUOTED_IDENTIFIER ON, which the batch sets.
     */
     CREATE TABLE
         #ctl_range
@@ -2209,6 +2212,14 @@ BEGIN
         max_value bigint NULL,
         lo date NULL,
         hi date NULL
+    );
+
+    CREATE TABLE
+        #ctl_part
+    (
+        col_id integer NOT NULL PRIMARY KEY,
+        kind char(1) NOT NULL,
+        column_name sysname NOT NULL
     );
 
     DECLARE
@@ -2236,68 +2247,93 @@ BEGIN
             BREAK;
         END;
 
+        DELETE
+            p
+        FROM #ctl_part AS p;
+
+        INSERT
+            #ctl_part
+        WITH
+            (TABLOCK)
+        (
+            col_id,
+            kind,
+            column_name
+        )
+        SELECT TOP (500)
+            c.col_id,
+            c.kind,
+            c.column_name
+        FROM #ctl_cols AS c
+        WHERE c.object_id =
+              (
+                  SELECT
+                      x.object_id
+                  FROM #ctl_cols AS x
+                  WHERE x.col_id = @id
+              )
+        AND   c.left_out IS NULL
+        AND   NOT EXISTS
+              (
+                  SELECT
+                      1/0
+                  FROM #ctl_range AS r
+                  WHERE r.col_id = c.col_id
+              )
+        ORDER BY
+            c.col_id;
+
         SELECT
             @sql = N'INSERT #ctl_range WITH (TABLOCK) (col_id, max_value, lo, hi) SELECT v.col_id, v.max_value, v.lo, v.hi FROM (SELECT '
-                 + STRING_AGG
+                 + STUFF
                    (
-                       CONVERT
                        (
-                           nvarchar(max),
-                           CASE
-                               WHEN p.kind = 'I'
-                               THEN N'mx' + CONVERT(nvarchar(20), p.col_id) + N' = MAX(CONVERT(bigint, t.' + QUOTENAME(p.column_name) + N'))'
-                               ELSE N'lo' + CONVERT(nvarchar(20), p.col_id) + N' = MIN(CONVERT(date, t.' + QUOTENAME(p.column_name) + N')), '
-                                  + N'hi' + CONVERT(nvarchar(20), p.col_id) + N' = MAX(CONVERT(date, t.' + QUOTENAME(p.column_name) + N'))'
-                           END
-                       ),
-                       N', '
+                           SELECT
+                               N', ' + CONVERT
+                               (
+                                   nvarchar(max),
+                                   CASE
+                                       WHEN p.kind = 'I'
+                                       THEN N'mx' + CONVERT(nvarchar(20), p.col_id) + N' = MAX(CONVERT(bigint, t.' + QUOTENAME(p.column_name) + N'))'
+                                       ELSE N'lo' + CONVERT(nvarchar(20), p.col_id) + N' = MIN(CONVERT(date, t.' + QUOTENAME(p.column_name) + N')), '
+                                          + N'hi' + CONVERT(nvarchar(20), p.col_id) + N' = MAX(CONVERT(date, t.' + QUOTENAME(p.column_name) + N'))'
+                                   END
+                               )
+                           FROM #ctl_part AS p
+                           ORDER BY
+                               p.col_id
+                           FOR XML PATH(N''), TYPE
+                       ).value(N'./text()[1]', N'nvarchar(max)'),
+                       1,
+                       2,
+                       N''
                    )
-                   WITHIN GROUP
+                 + N' FROM ' + QUOTENAME(x.schema_name) + N'.' + QUOTENAME(x.table_name) + N' AS t) AS a CROSS APPLY (VALUES '
+                 + STUFF
                    (
-                       ORDER BY
-                           p.col_id
-                   )
-                 + N' FROM ' + QUOTENAME(MIN(p.schema_name)) + N'.' + QUOTENAME(MIN(p.table_name)) + N' AS t) AS a CROSS APPLY (VALUES '
-                 + STRING_AGG
-                   (
-                       CONVERT
                        (
-                           nvarchar(max),
-                           CASE
-                               WHEN p.kind = 'I'
-                               THEN N'(' + CONVERT(nvarchar(20), p.col_id) + N', a.mx' + CONVERT(nvarchar(20), p.col_id) + N', CONVERT(date, NULL), CONVERT(date, NULL))'
-                               ELSE N'(' + CONVERT(nvarchar(20), p.col_id) + N', CONVERT(bigint, NULL), a.lo' + CONVERT(nvarchar(20), p.col_id) + N', a.hi' + CONVERT(nvarchar(20), p.col_id) + N')'
-                           END
-                       ),
-                       N', '
-                   )
-                   WITHIN GROUP
-                   (
-                       ORDER BY
-                           p.col_id
+                           SELECT
+                               N', ' + CONVERT
+                               (
+                                   nvarchar(max),
+                                   CASE
+                                       WHEN p.kind = 'I'
+                                       THEN N'(' + CONVERT(nvarchar(20), p.col_id) + N', a.mx' + CONVERT(nvarchar(20), p.col_id) + N', CONVERT(date, NULL), CONVERT(date, NULL))'
+                                       ELSE N'(' + CONVERT(nvarchar(20), p.col_id) + N', CONVERT(bigint, NULL), a.lo' + CONVERT(nvarchar(20), p.col_id) + N', a.hi' + CONVERT(nvarchar(20), p.col_id) + N')'
+                                   END
+                               )
+                           FROM #ctl_part AS p
+                           ORDER BY
+                               p.col_id
+                           FOR XML PATH(N''), TYPE
+                       ).value(N'./text()[1]', N'nvarchar(max)'),
+                       1,
+                       2,
+                       N''
                    )
                  + N') AS v (col_id, max_value, lo, hi);'
-        FROM
-        (
-            SELECT TOP (500)
-                c.col_id,
-                c.kind,
-                c.schema_name,
-                c.table_name,
-                c.column_name
-            FROM #ctl_cols AS c
-            WHERE c.object_id = (SELECT x.object_id FROM #ctl_cols AS x WHERE x.col_id = @id)
-            AND   c.left_out IS NULL
-            AND   NOT EXISTS
-                  (
-                      SELECT
-                          1/0
-                      FROM #ctl_range AS r
-                      WHERE r.col_id = c.col_id
-                  )
-            ORDER BY
-                c.col_id
-        ) AS p;
+        FROM #ctl_cols AS x
+        WHERE x.col_id = @id;
 
         EXECUTE [$(control_db)].sys.sp_executesql
             @sql;
@@ -2314,6 +2350,8 @@ BEGIN
       ON r.col_id = c.col_id;
 
     DROP TABLE #ctl_range;
+
+    DROP TABLE #ctl_part;
 
     INSERT
         #ctl_groups
