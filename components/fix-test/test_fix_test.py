@@ -8355,13 +8355,14 @@ class LiveTests(unittest.TestCase):
         "PRINT N'R:identity_tables=' + CONVERT(nvarchar(20), @n);\nPRINT N'R:identity_bad=' + CONVERT(nvarchar(20), @bad);\nPRINT N'R:identity_names=' + ISNULL(@names, N'-');\nGO\n"
         # #405: what the twin holds of awl_ctl_gap: its rows and how many of them have a computed column that is not its expression over the twin's own columns, its CHECK constraints that are
         # enabled and trusted, its persisted computed columns, and whether its CHECK constraint is the copy's.
-        "SET NOCOUNT ON;\nDECLARE\n    @gap_rows bigint,\n    @gap_bad bigint;\n"
+        "SET NOCOUNT ON;\nDECLARE\n    @gap_rows bigint,\n    @gap_copy_rows bigint,\n    @gap_bad bigint,\n    @gap_check bigint,\n    @gap_computed bigint;\n"
         "SELECT\n    @gap_rows = COUNT_BIG(*),\n    @gap_bad = SUM(CASE WHEN g.Id2 = g.Id * 2 THEN 0 ELSE 1 END)\nFROM [$(control_db)].dbo.awl_ctl_gap AS g;\n"
-        "PRINT N'R:gap_rows=' + CONVERT(nvarchar(20), @gap_rows);\nPRINT N'R:gap_copy_rows=' + CONVERT(nvarchar(20), (SELECT COUNT_BIG(*) FROM [$(copy_db)].dbo.awl_ctl_gap AS g));\n"
-        "PRINT N'R:gap_bad=' + CONVERT(nvarchar(20), @gap_bad);\n"
-        "PRINT N'R:gap_check=' + CONVERT(nvarchar(20), (SELECT COUNT_BIG(*) FROM [$(control_db)].sys.check_constraints AS cc WHERE cc.parent_object_id = OBJECT_ID(N'[$(control_db)].dbo.awl_ctl_gap') "
-        "AND cc.is_disabled = 0 AND cc.is_not_trusted = 0 AND cc.definition = (SELECT x.definition FROM [$(copy_db)].sys.check_constraints AS x WHERE x.parent_object_id = OBJECT_ID(N'[$(copy_db)].dbo.awl_ctl_gap'))));\n"
-        "PRINT N'R:gap_computed=' + CONVERT(nvarchar(20), (SELECT COUNT_BIG(*) FROM [$(control_db)].sys.computed_columns AS c WHERE c.object_id = OBJECT_ID(N'[$(control_db)].dbo.awl_ctl_gap') AND c.is_persisted = 1)));\nGO\n")
+        "SELECT\n    @gap_copy_rows = COUNT_BIG(*)\nFROM [$(copy_db)].dbo.awl_ctl_gap AS g;\n"
+        "SELECT\n    @gap_check = COUNT_BIG(*)\nFROM [$(control_db)].sys.check_constraints AS cc\nWHERE cc.parent_object_id = OBJECT_ID(N'[$(control_db)].dbo.awl_ctl_gap')\n"
+        "AND   cc.is_disabled = 0\nAND   cc.is_not_trusted = 0\nAND   cc.definition = (SELECT x.definition FROM [$(copy_db)].sys.check_constraints AS x WHERE x.parent_object_id = OBJECT_ID(N'[$(copy_db)].dbo.awl_ctl_gap'));\n"
+        "SELECT\n    @gap_computed = COUNT_BIG(*)\nFROM [$(control_db)].sys.computed_columns AS c\nWHERE c.object_id = OBJECT_ID(N'[$(control_db)].dbo.awl_ctl_gap')\nAND   c.is_persisted = 1;\n"
+        "PRINT N'R:gap_rows=' + CONVERT(nvarchar(20), @gap_rows);\nPRINT N'R:gap_copy_rows=' + CONVERT(nvarchar(20), @gap_copy_rows);\nPRINT N'R:gap_bad=' + CONVERT(nvarchar(20), @gap_bad);\n"
+        "PRINT N'R:gap_check=' + CONVERT(nvarchar(20), @gap_check);\nPRINT N'R:gap_computed=' + CONVERT(nvarchar(20), @gap_computed);\nGO\n")
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
     def test_the_identity_of_each_table_of_the_twin_is_the_copys_after_an_install_and_a_retake(self):
