@@ -1495,7 +1495,7 @@ BEGIN
 
     IF @twin_found = 0
     BEGIN
-        THROW 50016, N'A database named $(control_db) exists and this script did not make it as the twin of $(copy_db) (it has no extended property fix_test_control_twin with the value <this instance>/<the copy>). RESTORE ... WITH REPLACE over it would destroy it, so the database named $(control_db) was not changed. The step stays refused until an install ends cleanly, because the DENY of this script has already run (deny first, grant last). Name another database in control_db, or drop this one if it is yours to drop, and run this again.', 1;
+        THROW 50016, N'A database named $(control_db) exists and this script did not make it as the twin of $(copy_db) (it has no extended property fix_test_control_twin with the value <this instance>/<the copy>). RESTORE ... WITH REPLACE over it would destroy it, so the database named $(control_db) was not changed. The step stays refused until an install ends cleanly, because the DENY of this script has already run. Name another database in control_db, or drop this one if it is yours to drop, and run this again.', 1;
     END;
 END;
 
