@@ -2148,11 +2148,8 @@ BEGIN
     AND   ty.name IN (N'tinyint', N'smallint', N'int', N'bigint', N'date', N'datetime', N'datetime2', N'smalldatetime', N'datetimeoffset');
 
     /*
-    A table with a GENERATED ALWAYS column (a period start or end column, a ledger column) is left out of the change whole, as a temporal table is: an INSERT never
-    takes a value for such a column, so a rewrite gives it a new one, and an UPDATE gives each row that it changes a new period start value, so neither keeps the
-    copy's values. Each column of such a table that is on the list gets its own reason, and a group that has a member in it is left out whole by the update after
-    the foreign key pairs, in every table. The catalog column that tells is new in SQL Server 2016, so it is read in dynamic SQL, behind COL_LENGTH, and the batch
-    compiles on every version. The statement runs in the twin and sees #ctl_cols by its name. The reason is a parameter.
+    A table with a GENERATED ALWAYS column is left out of the change, as a temporal table is: neither a rewrite nor an UPDATE keeps those values.
+    The catalog column is new in SQL Server 2016, so it is read in dynamic SQL behind COL_LENGTH.
     */
     IF COL_LENGTH(N'[$(control_db)].sys.columns', N'generated_always_type') IS NOT NULL
     BEGIN
