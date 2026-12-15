@@ -70,6 +70,7 @@ RSA_MAX_EXPONENT_BITS = 64
 KEY_TOO_SMALL = ("the approver's RSA key is {bits} bits, under the minimum of {minimum} bits for RS256 (RFC 7518 section 3.3), so the "
                  "signature of the token is not checked")
 SETTINGS_TEXT_KEYS = ("server", "database", "copy_of", "login", "password_file", "approver_public_key", "approver_key_owner", "result_dir")
+CONTROL_MARKER = "fix_test_control_twin"  # the extended property that install.sql sets on the twin that it made, with the value <instance>/<the copy>
 HARNESS = "master.dbo.sp_CompareQueryVariants"  # the three-part name every check reads
 # The call is two-part: a procedure named sp_ in master runs in the context of the database it is called from, so the variants run in the
 # copy. The procedure has no database parameter, so a three-part call would run them in master.
@@ -719,6 +720,7 @@ CHECKS = (
         WHERE d.database_id <> DB_ID()
         AND   d.name NOT IN (N'master', N'tempdb', N'msdb')
         AND   HAS_DBACCESS(d.name) = 1
+        AND   NOT ({exempt})
     )""", "0"),
     ("linked_servers", """
     (
@@ -958,6 +960,20 @@ def unusable_character_reason(text):
     return None
 
 
+NO_CONTROL_DATABASE = ("the settings file has no control_database, so nothing is counted as matching: run install.sql with control_db set to the name of the twin "
+                       "of the copy (retake_snapshot as before), and set control_database in the settings file to that name. The twin is what shows that a variant "
+                       "reads the data and does not compute the original's rows")
+
+
+def valid_control_database(name, copy):
+    """The twin's name is text of 1 to 128 characters that SQL Server can hold, and it is not the copy (the step compares the names as the server does, in any case)."""
+    try:
+        hex_of(name)
+    except UnicodeEncodeError:
+        return False
+    return 1 <= len(name) <= 128 and name.casefold() != copy.casefold() if isinstance(copy, str) else 1 <= len(name) <= 128
+
+
 def check_settings(settings):
     """Reasons the settings file cannot be used. Exact and in a fixed order. The file is the one place that names the
     program, the server, the login, the password file, the copy, the approver's key and the result folder."""
@@ -976,6 +992,11 @@ def check_settings(settings):
             reasons.append(f"the settings file's {field} must not start with ~ and a name: only a ~ alone or before a slash is the home folder")
         elif field in ABSOLUTE_SETTINGS and isinstance(value, str) and value.strip() and (reads_an_empty_home(value) or not is_absolute_folder(value)):
             reasons.append(f"the settings file's {field} must be an absolute path")
+    control = settings.get("control_database")
+    if not isinstance(control, str) or not control.strip():
+        reasons.append(NO_CONTROL_DATABASE)
+    elif not valid_control_database(control, settings.get("database")):
+        reasons.append("the settings file's control_database must be the name of the twin: 1 to 128 characters, text that SQL Server can hold, and not the name of the copy")
     timeout = settings.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
     if not is_int(timeout) or not MIN_TIMEOUT_SECONDS <= timeout <= MAX_TIMEOUT_SECONDS:
         reasons.append(f"the settings file's timeout_seconds must be a whole number from {MIN_TIMEOUT_SECONDS} to {MAX_TIMEOUT_SECONDS}")
@@ -1395,17 +1416,47 @@ def check_hash(action, digest):
     return []
 
 
-def build_checks(payload, settings):
+def twin_marker_batch(name):
+    """T-SQL that leaves @fix_test_twin_marked at 1 when the database `name` holds the extended property fix_test_control_twin (class 0) with the
+    value <this instance>/<the database of this session>, which install.sql sets on a twin that it made, and at 0 for anything else, a missing
+    database included. The property is read from the twin's own sys.extended_properties (the login has VIEW DEFINITION there). EXECUTE of a string
+    needs no right, where sys.sp_executesql would hit the DENY EXECUTE of the database."""
+    hexed = hex_of(name)
+    return ("DECLARE @fix_test_twin_marked integer = 0;\n\n"
+            f"IF DB_ID(CONVERT(nvarchar(128), 0x{hexed})) IS NOT NULL\nBEGIN\n    BEGIN TRY\n"
+            "        CREATE TABLE #fix_test_twin (n integer NOT NULL);\n\n"
+            f"        DECLARE @fix_test_twin_sql nvarchar(max) = N'INSERT #fix_test_twin (n) SELECT COUNT_BIG(*) FROM ' + QUOTENAME(CONVERT(nvarchar(128), 0x{hexed})) +\n"
+            f"            N'.sys.extended_properties AS ep WHERE ep.class = 0 AND ep.name = N''{CONTROL_MARKER}'' AND CONVERT(nvarchar(4000), ep.value) COLLATE Latin1_General_100_BIN2 = '\n"
+            "            + N'CONVERT(nvarchar(128), SERVERPROPERTY(N''ServerName'')) + N''/'' + DB_NAME();';\n\n"
+            "        EXECUTE (@fix_test_twin_sql);\n\n"
+            "        SELECT @fix_test_twin_marked = CASE WHEN t.n >= 1 THEN 1 ELSE 0 END FROM #fix_test_twin AS t;\n"
+            "    END TRY\n    BEGIN CATCH\n        SET @fix_test_twin_marked = 0;\n    END CATCH;\nEND;\n\n")
+
+
+def exempt_database(other):
+    """The test of sys.databases `d` for the one database that other_databases leaves out (an `other` of (name, marked), or None for no database). The name is
+    compared in a binary collation, so it leaves out that name and no other. A marked twin is left out only when the marker was read (twin_marker_batch)."""
+    if other is None:
+        return "1 = 0"
+    name, marked = other
+    by_name = f"d.name COLLATE Latin1_General_100_BIN2 = CONVERT(nvarchar(128), 0x{hex_of(name)})"
+    return f"{by_name}\n        AND   @fix_test_twin_marked = 1" if marked else by_name
+
+
+def build_checks(payload, settings, other=None):
     """The check SELECT: one row of named values, kept in #fix_test_checks and returned first. The batch never names a
-    database, so DB_NAME() is the one that sqlcmd -d gave. The expected names and the harness hash are hex, like the variants."""
+    database, so DB_NAME() is the one that sqlcmd -d gave. The expected names and the harness hash are hex, like the variants.
+    `other` is (name, marked) of the one database that other_databases leaves out: in the call on the copy the twin, and only when it holds the marker
+    (marked is true); in the call on the twin the copy, by name."""
     fills = {"database_hex": hex_of(settings["database"]), "source_hex": hex_of(payload["source"]["server"]),
-             "sha_hex": settings["harness_sha256"].upper()}
+             "sha_hex": settings["harness_sha256"].upper(), "exempt": exempt_database(other)}
     columns = ",\n".join(f"    {name} = {sql.format(**fills)}" for name, sql, _ in CHECKS)
     shown = ",\n".join(f"    c.{name}" for name in CHECK_COLUMNS)
+    marker = twin_marker_batch(other[0]) if other is not None and other[1] else "DECLARE @fix_test_twin_marked integer = 0;\n\n"
     # The empty RAISERROR WITH NOWAIT sends the check row to the client now. A small result stays in the server's output buffer
     # until it fills or something flushes it, so without this a call that ends in the variants (the -t limit, a killed client)
     # would show no check row, although the checks had passed and the variants had started.
-    return (OBJECT_MATCHES + catalog_compare("") + f"SELECT\n{columns}\nINTO #fix_test_checks;\n\nSELECT\n{shown}\nFROM #fix_test_checks AS c;\n\n"
+    return (OBJECT_MATCHES + catalog_compare("") + marker + f"SELECT\n{columns}\nINTO #fix_test_checks;\n\nSELECT\n{shown}\nFROM #fix_test_checks AS c;\n\n"
             "RAISERROR(N'', 0, 1) WITH NOWAIT;\n\n")
 
 
@@ -1455,9 +1506,12 @@ def build_catalog_after():
             "END CATCH;\n")
 
 
-def build_run_batch(payload, settings):
+def build_run_batch(payload, settings, other=None):
     """The one batch, pure ASCII. It checks, stops when a check fails, and only then runs the variants, all in one session.
-    Variants are hex, so nothing in them is read as T-SQL, GO or a sqlcmd variable."""
+    Variants are hex, so nothing in them is read as T-SQL, GO or a sqlcmd variable. `other` is as for build_checks; None leaves out the twin
+    of the settings (marked), or no database when the settings name none."""
+    if other is None and isinstance(settings.get("control_database"), str):
+        other = (settings["control_database"], True)
     rows = ",\n".join(
         f"    ({v['variant_id']}, CONVERT(nvarchar(100), 0x{hex_of(v['variant_name'])}), CONVERT(nvarchar(max), 0x{hex_of(v['variant_sql'])}))"
         for v in payload["variants"])
@@ -1465,7 +1519,7 @@ def build_run_batch(payload, settings):
     columns_sql = "NULL" if columns is None else f"CONVERT(nvarchar(max), 0x{hex_of(columns)})"
     # QUOTED_IDENTIFIER is off in sqlcmd, and the .value() calls of the check row fail without it.
     # An error in the harness comes back as one row marked FIXTEST_ERROR, with its number, severity and text.
-    return ("SET NOCOUNT ON;\nSET QUOTED_IDENTIFIER ON;\n\n" + build_checks(payload, settings) + build_gate() +
+    return ("SET NOCOUNT ON;\nSET QUOTED_IDENTIFIER ON;\n\n" + build_checks(payload, settings, other) + build_gate() +
             "CREATE TABLE #variants (variant_id integer NOT NULL, variant_name nvarchar(100) NOT NULL, variant_sql nvarchar(max) NOT NULL);\n"
             f"INSERT #variants WITH (TABLOCK) (variant_id, variant_name, variant_sql) VALUES\n{rows};\n\n"
             f"DECLARE\n    @variants_hash varbinary(32) = {VARIANTS_HASH};\n\n"
@@ -2288,12 +2342,14 @@ def own_or_built_in(key, one_part, call, own):
 # The functions of the metadata, security and cryptographic function lists of SQL Server that take a name or an ID and read a name, a property or the existence of
 # something by it (a name in a string, or a number that a query makes, reaches an object, a schema, a type, a file, a principal or a key that the text does not name:
 # SCHEMA_NAME(n) over the numbers 1 to 40 gives the names of the schemas, and the agents may make schemas whose names hold the original's rows). A call of one is
-# refused by a one-part name in any case, bracketed or double-quoted, wherever it stands, unless the original holds a call of the same function.
+# refused by a one-part name in any case, bracketed or double-quoted, wherever it stands, unless the original holds a call of the same function. A function that
+# names the current database (DB_NAME, DB_ID, ORIGINAL_DB_NAME) lets a variant test which database it runs in, and give typed-out rows on the copy and read the
+# data on the twin, so it is refused too (#395).
 METADATA_FUNCTIONS = ("object_id", "object_name", "object_schema_name", "object_definition", "objectproperty", "objectpropertyex", "col_name", "col_length",
                       "columnproperty", "index_col", "indexproperty", "indexkey_property", "ident_current", "ident_seed", "ident_incr", "type_id",
                       "schema_name", "schema_id", "type_name", "typeproperty", "xml_schema_namespace", "stats_date", "file_id", "file_idex", "file_name",
                       "filegroup_id", "filegroup_name", "fileproperty", "filepropertyex", "filegroupproperty", "fulltextcatalogproperty", "assemblyproperty",
-                      "db_id", "db_name", "databasepropertyex", "applock_mode", "applock_test", "user_name", "user_id", "database_principal_id", "suser_name",
+                      "db_id", "db_name", "original_db_name", "databasepropertyex", "applock_mode", "applock_test", "user_name", "user_id", "database_principal_id", "suser_name",
                       "suser_sname", "suser_id", "suser_sid", "has_perms_by_name", "is_member", "is_rolemember", "is_srvrolemember", "permissions", "cert_id",
                       "certproperty", "certencoded", "key_id", "key_name", "key_guid", "asymkey_id", "asymkeyproperty", "symkeyproperty")
 
@@ -2528,6 +2584,120 @@ def parse_variants(stdout, names):
     return variants, None
 
 
+# ---- the control on the twin (#395) ----
+# The twin is a second database that install.sql makes from the copy, with its integer and date and time columns changed by a keyed permutation. After the
+# compare on the copy, and only when a variant matched there, the step runs the compare again on the twin: the variants that matched, the original, and a
+# witness, which is the original's text with USE [<copy>]; in front of it, so that in the session of the twin it returns the original's rows as they are in
+# the copy. A variant is counted as matching only when it also matches the original on the twin and the witness does not (the change reached the
+# original's results). A variant that computes the original's rows with no literal matches on the copy and not on the twin, and a variant that reads the
+# data matches on both.
+WITNESS_NAME = "witness: the original run in the copy"
+INDEX_HINT_ERROR = re.compile(r"(?i)\bindex '([^']*)' on table '([^']*)' \(specified in the FROM clause\) does not exist")  # Msg 308
+NOEXPAND_ERROR = re.compile(r"(?i)\bhint 'noexpand' on object '([^']*)' is invalid")  # Msg 8171
+UNCONTROLLED_NUMBERS = ("308", "8171")
+VACUOUS_ENDING = ("so the step cannot show that the variants read the data, and no variant is counted as matching. This is not a failure of a variant: "
+                  "the approver's reading of the text is the only check left")
+VACUOUS_REASON = ("the change of the control data did not reach the original's results (the witness, which is the original run in the copy, matches the "
+                  "original on the twin), " + VACUOUS_ENDING)
+TWIN_NO_ROWS_REASON = "the original returns no rows on the twin, so the change of the control data did not reach the original's results, " + VACUOUS_ENDING
+
+
+def uncontrolled_index(message):
+    """What the error of a variant on the twin names when it is Msg 308 (an index hint on an index that does not exist) or Msg 8171 (NOEXPAND on a view
+    with no index in the twin), as text, else None. The compare gives the text of the error and not its number, so the text is what is read."""
+    text = " ".join((message or "").split())
+    found = INDEX_HINT_ERROR.search(text)
+    if found:
+        return f"the index {found.group(1)!r} on {found.group(2)!r}, which the twin does not have"
+    found = NOEXPAND_ERROR.search(text)
+    if found:
+        return f"NOEXPAND on the view {found.group(1)!r}, which has no index in the twin"
+    return None
+
+
+def witness_sql(original, copy):
+    """The original's text with USE [<copy>]; in front of it (the whole wrapper of a wrapped original, #394). The step builds it after check_input, so the
+    refusal of USE in a variant does not meet it."""
+    return f"USE [{copy.replace(']', ']]')}]; {original}"
+
+
+def control_payload(payload, settings, matched):
+    """(payload, witness_id) of the compare on the twin: the original, the variants that matched on the copy, and the witness, with one run. The
+    witness has an id above every other, so the original is still the lowest."""
+    variants = payload["variants"]
+    first = min(v["variant_id"] for v in variants)
+    witness_id = max(v["variant_id"] for v in variants) + 1
+    original = [v for v in variants if v["variant_id"] == first][0]
+    kept = [v for v in variants if v["variant_id"] == first or v["variant_id"] in matched]
+    witness = {"variant_id": witness_id, "variant_name": WITNESS_NAME, "variant_sql": witness_sql(original["variant_sql"], settings["database"])}
+    return dict(payload, runs=1, variants=kept + [witness]), witness_id
+
+
+def control_verdict(matched, twin, witness_id):
+    """(matching, reasons). `matched` are the variants that matched on the copy and `twin` the rows of the compare on the twin. A vacuous control (the
+    original has no rows there, or the witness matches it) counts nothing and says so. A variant that matches the original on the twin is counted. A
+    variant whose error is Msg 308 or Msg 8171 is uncontrolled, and any other variant that does not match is a variant that does not match."""
+    original, by_id = original_of(twin), {v["variant_id"]: v for v in twin}
+    witness = by_id[witness_id]
+    if not original["result_rows"]:
+        return [], [TWIN_NO_ROWS_REASON]
+    if witness["results_match"] != "NO":
+        return [], [VACUOUS_REASON if witness["results_match"] == "yes" else
+                    f"the witness could not be compared with the original on the twin (results_match {witness['results_match']}), so the control shows nothing "
+                    "and no variant is counted as matching"]
+    matching, reasons = [], []
+    for vid in matched:
+        v = by_id[vid]
+        if counts_as_match(v, original):
+            matching.append(vid)
+            continue
+        named = uncontrolled_index(v["error_message"]) if v["results_match"] == "error" else None
+        if named:
+            reasons.append(f"variant {vid} is not counted as matching: on the twin it failed on {named} (the twin holds the indexes of the "
+                           "copy as of the last install or retake), so it is uncontrolled and not wrong. Submit it without the hint (a hint does not change the rows), or run "
+                           "install.sql again with retake_snapshot=1, which makes the twin again with the indexes that the copy holds then")
+        else:
+            why = f"results_match {v['results_match']}" + (f": {' '.join(v['error_message'].split())[:120]}" if v["results_match"] == "error" and v["error_message"] else "")
+            reasons.append(f"variant {vid} matched the original on the copy and does not match it on the twin ({why}), so it may compute the original's rows "
+                           "and not read the data, and it is not counted as matching")
+    return matching, reasons
+
+
+def control_failed(why):
+    """The compare on the twin could not run or could not be read. The variants ran on the copy, so the claim stays and a retry needs a new approval."""
+    return kept_error(f"the control on the twin could not run, so no variant is counted as matching: {why}")
+
+
+def control_run(payload, settings, password, out):
+    """`out` of the compare on the copy, with its matching and reasons settled by the compare on the twin."""
+    twin_payload, witness_id = control_payload(payload, settings, out["matching"])
+    twin_settings = dict(settings, database=settings["control_database"])
+    try:
+        stdout = call_sqlcmd(build_run_batch(twin_payload, twin_settings, (settings["database"], False)), twin_settings, password)
+        cells, stdout = split_check(stdout)
+        reasons = check_rights(cells, twin_settings)
+        if reasons:
+            return control_failed("a check of the twin failed: " + "; ".join(reasons))
+        twin, harness_error = parse_variants(stdout, {v["variant_id"]: v["variant_name"] for v in twin_payload["variants"]})
+    except (Refused, BatchFailed, Unreached, CallFailed, FileNotFoundError, ValueError) as problem:
+        return control_failed(scrub(str(problem), password) or problem.__class__.__name__)
+    if harness_error:
+        number, severity, text = harness_error
+        text = " ".join(text.split())[:300]
+        if number == "tamper":
+            return control_failed("a variant changed the rows of #variants while it ran")
+        if number == "catalog":
+            return control_failed("the catalog of the twin changed while the variants ran: " + (text if severity == "error" else catalog_difference_text(severity, text)))
+        named = uncontrolled_index(text) if str(number) in UNCONTROLLED_NUMBERS else None
+        if named:
+            return control_failed(f"the original failed on the twin (error {number}, severity {severity}) on {named} (the twin holds the indexes "
+                                  "of the copy as of the last install or retake). Run install.sql again with retake_snapshot=1, which makes the twin again with the indexes that the copy "
+                                  "holds then, and submit again")
+        return control_failed(f"the original failed on the twin (error {number}, severity {severity}): {text}")
+    matching, reasons = control_verdict(out["matching"], twin, witness_id)
+    return dict(out, matching=matching, reasons=out["reasons"] + reasons, **{"continue": bool(matching)})
+
+
 def finish(status, variants, **more):
     """An ok run that found no matching variant is a job done, with `continue` false. `reasons` then says which variants
     the harness called yes and were not counted, or that the original returned no rows."""
@@ -2614,7 +2784,10 @@ def run_after_claim(run_key, request_id, action, settings):
             # The call failed on the permission check of the name, before anything ran, so the claim goes, as for a refusal.
             return fail("precondition", [f"the database has an object named {HARNESS_CALL}, which the call would find before the procedure of master"]), False
         return kept_error(f"the original variant failed (error {number}, severity {severity}): {text}"), True
-    return finish("ok", variants), True
+    out = finish("ok", variants)
+    if not out["matching"]:
+        return out, True
+    return control_run(payload, settings, password, out), True
 
 
 def crashed(problem):

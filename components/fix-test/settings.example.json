@@ -5,6 +5,7 @@
   "password_file": "~/.step-runner/fix-test-password",
   "database": "CopyDb",
   "copy_of": "Source",
+  "control_database": "CopyDbTwin",
   "harness_sha256": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
   "approver_public_key": "~/.step-runner/approver.pub.pem",
   "approver_key_owner": "dba.on.call",
