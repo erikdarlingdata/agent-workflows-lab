@@ -2735,6 +2735,27 @@ def problems_install_truncates_by_the_catalog():
     return problems
 
 
+def problems_install_reads_generated_always_in_dynamic_sql():
+    """#407: sys.columns.generated_always_type is new in SQL Server 2016, so the batch compiles on an older version only if it names the column inside a string, in dynamic SQL
+    that runs behind COL_LENGTH of the same column. With the comments taken out and every string literal cut out, the name is nowhere in the text; it is in exactly one string
+    (the statement), that string is the statement of a call of the twin's sp_executesql, and a COL_LENGTH of the column on sys.columns guards the call."""
+    problems = Problems()
+    text = without_comments(INSTALL_TEXT)
+    literals = re.findall(r"N?'(?:[^']|'')*'", text)
+    rest = re.sub(r"N?'(?:[^']|'')*'", "''", text)
+    if "generated_always_type" in rest.lower():
+        problems.append("install.sql names generated_always_type outside a string, so the batch does not compile on a version before SQL Server 2016")
+    holding = [s for s in literals if "generated_always_type" in s.lower()]
+    if len(holding) != 2:
+        problems.append(f"install.sql holds generated_always_type in {len(holding)} strings, not the two of the COL_LENGTH test and the dynamic statement")
+    guard = re.search(r"IF COL_LENGTH\(N'\[\$\(control_db\)\]\.sys\.columns', N'generated_always_type'\) IS NOT NULL\s+BEGIN(.*?)\n    END;", text, re.S)
+    if guard is None:
+        problems.append("install.sql does not run the statement on generated_always_type behind IF COL_LENGTH(N'[$(control_db)].sys.columns', N'generated_always_type') IS NOT NULL")
+    elif not re.search(r"EXECUTE \[\$\(control_db\)\]\.sys\.sp_executesql\s+@ga,", guard.group(1)) or "y.generated_always_type <> 0" not in guard.group(1):
+        problems.append("install.sql does not run the statement on generated_always_type through sp_executesql of the twin inside the COL_LENGTH test")
+    return problems
+
+
 def problems_install_twin_overflow():
     """#398: the round function of the permutation never overflows a bigint. The facts that its bound needs are read from install.sql: a column with a range of 2^40
     or wider is left out (so h is at most 20 and a half is below 2^20), and a key is drawn below 2^31. The three rounds of the statement are then evaluated in
@@ -3840,7 +3861,7 @@ CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, pro
           problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
           problems_input_limits, problems_home_in_settings, problems_install_plants_match_the_text, problems_install_hidden_check_rights,
-          problems_install_stops_at_an_error, problems_no_level_110_forms, problems_install_twin, problems_install_twin_reads_a_table_once, problems_install_truncates_by_the_catalog, problems_install_twin_overflow, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
+          problems_install_stops_at_an_error, problems_no_level_110_forms, problems_install_twin, problems_install_twin_reads_a_table_once, problems_install_truncates_by_the_catalog, problems_install_reads_generated_always_in_dynamic_sql, problems_install_twin_overflow, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
           problems_long_check_values, problems_long_check_value_at_the_limit,
           problems_result_dir_characters, problems_key_reader_minimum_size,
           problems_key_reader_one_block, problems_key_reader_number_sizes]
@@ -6279,6 +6300,8 @@ INSTALL_PLANTS.extend([
      "                                AND   k.is_computed = 0\n                                AND   k.is_column_set = 0\n",
      "                                    N', ' + CONVERT(nvarchar(max), QUOTENAME(k.name))\n                                FROM [$(control_db)].sys.columns AS k\n                                WHERE k.object_id = @objid\n"
      "                                AND   k.is_computed = 0\n", "twincolumnset"),
+    ("install.sql does not leave a table with a GENERATED ALWAYS column out of the change, so the rewrite meets the period columns (#407)",
+     "AND y.generated_always_type <> 0);'", "AND y.generated_always_type < 0);'", "twingenerated"),
 ])
 OFFLINE_INSTALL_PLANTS.append(
     ("install.sql builds the list of the principals to drop with WITHIN GROUP again (issue 399)", "INSTALL_TEXT", "                FOR XML PATH(N''''), TYPE\n",
@@ -6379,7 +6402,7 @@ LIVE_LEVEL_BOTH_FAIL_PLANTS = [
 # The catalog SELECT of the step as it was before the ordered lists were built with FOR XML PATH (issue 399): STRING_AGG ... WITHIN GROUP. The live case that
 # compares it with fix_test.CATALOG_SELECT keeps it as text, so the identical output of the two is proven and not assumed.
 OLD_CATALOG_SELECT = "        SELECT\n            kind = 'object',\n            schema_name = SCHEMA_NAME(o.schema_id),\n            object_name = o.name,\n            object_type = o.type,\n            object_id = o.object_id,\n            create_date = o.create_date,\n            value = CONVERT(nvarchar(max), NULL)\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'columns',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            (\n                SELECT\n                    STRING_AGG\n                    (\n                        CONVERT\n                        (\n                            nvarchar(max),\n                            CONCAT\n                            (\n                                c.column_id, N':', c.name, N':', c.user_type_id, N':', c.max_length, N':', c.precision, N':', c.scale, N':',\n                                c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',\n                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)\n                            )\n                        ),\n                        N','\n                    )\n                    WITHIN GROUP (ORDER BY c.column_id)\n                FROM sys.columns AS c\n                LEFT JOIN sys.computed_columns AS cc\n                  ON  cc.object_id = c.object_id\n                  AND cc.column_id = c.column_id\n                WHERE c.object_id = o.object_id\n            )\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n\n        UNION ALL\n\n        SELECT\n            'module',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)\n        FROM sys.sql_modules AS m\n        JOIN sys.objects AS o\n          ON o.object_id = m.object_id\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'row_count',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(30), SUM(p.rows)),\n                N':' +\n                STRING_AGG\n                (\n                    CASE\n                        WHEN o.type = 'U'\n                        THEN CONVERT(nvarchar(max), p.hobt_id)\n                    END,\n                    N','\n                )\n                WITHIN GROUP (ORDER BY p.partition_number)\n            )\n        FROM sys.objects AS o\n        JOIN sys.partitions AS p\n          ON  p.object_id = o.object_id\n          AND p.index_id IN (0, 1)\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n        GROUP BY\n            o.schema_id,\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date\n\n        UNION ALL\n\n        SELECT\n            'schema',\n            sc.name,\n            N'',\n            N'SCHEMA',\n            NULL,\n            NULL,\n            USER_NAME(sc.principal_id)\n        FROM sys.schemas AS sc\n        WHERE sc.schema_id < 16384\n        AND   sc.name NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest')\n\n        UNION ALL\n\n        SELECT\n            'type',\n            SCHEMA_NAME(t.schema_id),\n            t.name,\n            N'TYPE',\n            NULL,\n            NULL,\n            CONCAT(t.user_type_id, N':', t.system_type_id, N':', t.max_length, N':', t.precision, N':', t.scale, N':', t.is_nullable, N':', t.is_table_type)\n        FROM sys.types AS t\n        WHERE t.is_user_defined = 1\n\n        UNION ALL\n\n        SELECT\n            'xml_schema_collection',\n            SCHEMA_NAME(x.schema_id),\n            x.name,\n            N'XML SCHEMA COLLECTION',\n            NULL,\n            x.create_date,\n            CONVERT(nvarchar(20), x.xml_collection_id)\n        FROM sys.xml_schema_collections AS x\n        WHERE x.schema_id <> SCHEMA_ID(N'sys')\n\n        UNION ALL\n\n        SELECT\n            'partition_function',\n            N'',\n            pf.name,\n            N'PARTITION FUNCTION',\n            NULL,\n            pf.create_date,\n            CONCAT\n            (\n                pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',\n                (\n                    SELECT\n                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)\n                    FROM sys.partition_range_values AS r\n                    WHERE r.function_id = pf.function_id\n                )\n            )\n        FROM sys.partition_functions AS pf\n\n        UNION ALL\n\n        SELECT\n            'partition_scheme',\n            N'',\n            ps.name,\n            N'PARTITION SCHEME',\n            NULL,\n            NULL,\n            CONCAT(ps.data_space_id, N':', ps.function_id)\n        FROM sys.partition_schemes AS ps\n\n        UNION ALL\n\n        SELECT\n            'sequence',\n            SCHEMA_NAME(q.schema_id),\n            q.name,\n            q.type,\n            q.object_id,\n            q.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(100), q.start_value), N':', CONVERT(nvarchar(100), q.increment), N':', CONVERT(nvarchar(100), q.minimum_value), N':',\n                CONVERT(nvarchar(100), q.maximum_value), N':', q.is_cycling, N':', q.user_type_id\n            )\n        FROM sys.sequences AS q\n\n        UNION ALL\n\n        SELECT\n            'synonym',\n            SCHEMA_NAME(sy.schema_id),\n            sy.name,\n            sy.type,\n            sy.object_id,\n            sy.create_date,\n            sy.base_object_name\n        FROM sys.synonyms AS sy\n\n        UNION ALL\n\n        SELECT\n            'extended_property',\n            ISNULL(CASE e.class WHEN 1 THEN OBJECT_SCHEMA_NAME(e.major_id) WHEN 3 THEN SCHEMA_NAME(e.major_id) END, N''),\n            CASE e.class\n                WHEN 0 THEN N''\n                WHEN 1 THEN ISNULL(OBJECT_NAME(e.major_id), N'') + CASE WHEN e.minor_id > 0 THEN N'.' + ISNULL(COL_NAME(e.major_id, e.minor_id), N'') ELSE N'' END\n                WHEN 3 THEN N''\n                ELSE CONCAT(e.major_id, N':', e.minor_id)\n            END,\n            e.class_desc,\n            CASE e.class WHEN 1 THEN e.major_id END,\n            NULL,\n            CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))\n        FROM sys.extended_properties AS e\n\n        UNION ALL\n\n        SELECT\n            'database_ddl_trigger',\n            N'',\n            tr.name,\n            tr.type,\n            tr.object_id,\n            tr.create_date,\n            CONCAT(tr.is_disabled, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(max), m.definition)), 2))\n        FROM sys.triggers AS tr\n        LEFT JOIN sys.sql_modules AS m\n          ON m.object_id = tr.object_id\n        WHERE tr.parent_class = 0"
-PLANT_TOTAL = 618
+PLANT_TOTAL = 619
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -8632,6 +8655,76 @@ class LiveTests(unittest.TestCase):
                 code, text = self.run_install_sql(retake=1)
                 self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
+    # #407: a table with a period (PERIOD FOR SYSTEM_TIME over two GENERATED ALWAYS columns), system versioning off, an integer member (Qty) and a declared key to another table, so that its
+    # key column and the key column that it references are members of one group. The rows go in with a delay between two inserts, so the period start values of the copy are not all the same.
+    TWIN_GENERATED = ("CREATE TABLE dbo.awl_ctl_genp (Id integer NOT NULL PRIMARY KEY, Label nvarchar(20) NOT NULL);\n"
+                      "CREATE TABLE dbo.awl_ctl_gen (Id integer NOT NULL PRIMARY KEY, Tag nvarchar(10) NOT NULL UNIQUE, ParentId integer NOT NULL CONSTRAINT FK_awl_ctl_gen FOREIGN KEY REFERENCES dbo.awl_ctl_genp (Id), "
+                      "Qty integer NOT NULL, ValidFrom datetime2(7) GENERATED ALWAYS AS ROW START NOT NULL, ValidTo datetime2(7) GENERATED ALWAYS AS ROW END NOT NULL, PERIOD FOR SYSTEM_TIME (ValidFrom, ValidTo));\nGO\n"
+                      "INSERT dbo.awl_ctl_genp (Id, Label) VALUES (3, N'a'), (8, N'b'), (13, N'c');\n"
+                      "INSERT dbo.awl_ctl_gen (Id, Tag, ParentId, Qty) VALUES (31, N'g1', 3, 100);\n"
+                      "WAITFOR DELAY '00:00:00.100';\n"
+                      "INSERT dbo.awl_ctl_gen (Id, Tag, ParentId, Qty) VALUES (32, N'g2', 8, 200), (33, N'g3', 13, 300);\nGO\n")
+    TWIN_GENERATED_DROP = "DROP TABLE IF EXISTS dbo.awl_ctl_gen;\nDROP TABLE IF EXISTS dbo.awl_ctl_genp;\nGO\n"
+    GENERATED_CHECK = (
+        "GO\nSET NOCOUNT ON;\nDECLARE\n    @ga_copy bigint,\n    @ga_starts bigint,\n    @ga_twin bigint,\n    @ga_period_bad bigint,\n    @ga_value_bad bigint,\n    @gap_bad bigint;\n"
+        "SELECT\n    @ga_copy = COUNT_BIG(*),\n    @ga_starts = COUNT_BIG(DISTINCT c.ValidFrom)\nFROM [$(copy_db)].dbo.awl_ctl_gen AS c;\n"
+        "SELECT\n    @ga_twin = COUNT_BIG(*),\n    @ga_period_bad = SUM(CASE WHEN t.ValidFrom = c.ValidFrom AND t.ValidTo = c.ValidTo THEN 0 ELSE 1 END),\n"
+        "    @ga_value_bad = SUM(CASE WHEN t.Id = c.Id AND t.ParentId = c.ParentId AND t.Qty = c.Qty THEN 0 ELSE 1 END)\n"
+        "FROM [$(control_db)].dbo.awl_ctl_gen AS t\nJOIN [$(copy_db)].dbo.awl_ctl_gen AS c ON c.Tag = t.Tag;\n"
+        "SELECT\n    @gap_bad = COUNT_BIG(*)\nFROM [$(control_db)].dbo.awl_ctl_genp AS t\nWHERE NOT EXISTS (SELECT 1/0 FROM [$(copy_db)].dbo.awl_ctl_genp AS c WHERE c.Id = t.Id AND c.Label = t.Label);\n"
+        "PRINT N'R:ga_copy=' + CONVERT(nvarchar(20), @ga_copy);\nPRINT N'R:ga_starts=' + CONVERT(nvarchar(20), @ga_starts);\nPRINT N'R:ga_twin=' + CONVERT(nvarchar(20), @ga_twin);\n"
+        "PRINT N'R:ga_period_bad=' + CONVERT(nvarchar(20), @ga_period_bad);\nPRINT N'R:ga_value_bad=' + CONVERT(nvarchar(20), @ga_value_bad);\nPRINT N'R:gap_bad=' + CONVERT(nvarchar(20), @gap_bad);\nGO\n")
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
+    def test_a_table_with_a_generated_always_column_is_left_out_of_the_change_and_keeps_its_period_values(self):
+        self.install_sql_leaves_out_a_table_with_a_generated_always_column(INSTALL_SQL)
+
+    def install_sql_leaves_out_a_table_with_a_generated_always_column(self, install_sql):
+        """#407: a table with a period (two GENERATED ALWAYS columns, system versioning off), an integer member and a declared key to another table is left out of the change stage, as a temporal
+        table is. After a first install and after a retake the `columns left out` line names its integer member and its key column with the reason of the rule, and the key column that the key
+        references with the reason of its group, no line of the build names the table (no rewrite, no update), its rows are the copy's (the period start and end values of each row too, and the
+        copy's start values are not all one value), the other table's rows are the copy's, the install exits 0 and no group could not be changed, and the other tables of the copy are still changed."""
+        with open(install_sql, encoding="utf-8", newline="") as f:
+            real = f.read()
+        db = SETTINGS["database"]
+        use = f"USE [{db}];\nGO\n"
+        with tempfile.TemporaryDirectory() as folder:
+            checked = os.path.join(folder, "install.sql")
+            with open(checked, "w", encoding="utf-8", newline="") as f:
+                f.write(real.rstrip("\r\n") + "\n" + self.GENERATED_CHECK)
+
+            def one(code, text, label):
+                self.assertEqual(code, 0, label + ": the install failed: " + text[:600])
+                self.assertNotIn("could not be changed", text, label + ": a group of the twin could not be changed (the rewrite met the period columns): " + text[:600])
+                found = {m.group(1): m.group(2).strip() for m in re.finditer(r"^R:(\w+)=(.*)$", text, re.M)}
+                left = re.search(r"(?m)^fix-test twin: columns left out: \d+: (.*)$", text)
+                self.assertIsNotNone(left, label + ": the install prints no columns left out line: " + text[-600:])
+                reason = "a column of a table with a GENERATED ALWAYS column"
+                for column in ("dbo.awl_ctl_gen.Qty", "dbo.awl_ctl_gen.ParentId"):
+                    self.assertIn(column + " (" + reason + ")", left.group(1), label + ": the member column " + column + " is not left out with the reason of the rule: " + left.group(1)[:600])
+                self.assertIn("dbo.awl_ctl_genp.Id (a member of its group of foreign keys is left out)", left.group(1), label + ": the key column that the key of the table references is not left out with its group: " + left.group(1)[:600])
+                self.assertNotRegex(text, r"(?m)^Twin build: table \[dbo\]\.\[awl_ctl_gen\]", label + ": the table with the period was rewritten or updated")
+                self.assertEqual(found.get("ga_copy"), "3", label + ": the copy's awl_ctl_gen does not hold its 3 rows: " + str(found))
+                self.assertGreater(int(found.get("ga_starts", 0)), 1, label + ": the period start values of the copy's awl_ctl_gen are all one value, so the case proves nothing: " + str(found))
+                self.assertEqual(found.get("ga_twin"), "3", label + ": the twin's awl_ctl_gen does not hold the copy's 3 rows: " + str(found))
+                self.assertEqual(found.get("ga_period_bad"), "0", label + ": a period start or end value of the twin is not the copy's: " + str(found))
+                self.assertEqual(found.get("ga_value_bad"), "0", label + ": a value of the twin's awl_ctl_gen is not the copy's: " + str(found))
+                self.assertEqual(found.get("gap_bad"), "0", label + ": the twin's awl_ctl_genp is not the copy's: " + str(found))
+                changed = re.search(r"(?m)^fix-test twin: columns changed: (\d+) in", text)
+                self.assertIsNotNone(changed, label + ": the install prints no columns changed line")
+                self.assertGreater(int(changed.group(1)), 0, label + ": no column of the copy is changed, so the rule left out more than the table: " + changed.group(0))
+            try:
+                code, text = live_admin(use + self.TWIN_GENERATED)
+                self.assertEqual(code, 0, text[:300])
+                code, text = self.run_install_sql(checked, retake=1)
+                one(code, text, "first install")
+                code, text = self.run_install_sql(checked, retake=1)
+                one(code, text, "retake")
+            finally:
+                live_admin(use + self.TWIN_GENERATED_DROP)
+                code, text = self.run_install_sql(retake=1)
+                self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
     def twin_with_modules(self, install_sql, body):
         """Makes the two tables of TWIN_TABLES and the modules of TWIN_MODULES in the copy, installs with the snapshot taken again, calls body, and puts the copy and the
         twin back, the modules first (#395)."""
@@ -9307,7 +9400,8 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "twinnonmember": ("install_sql_changes_a_delete_table_with_no_identity_member_and_a_truncate_table_with_no_identity_member", "test_a_delete_table_with_no_identity_member_is_updated_and_a_truncate_table_whose_identity_is_no_member_keeps_its_identity"),
                  "twindistinct": ("install_sql_changes_a_delete_table_with_no_identity_member_and_a_truncate_table_with_no_identity_member", "test_a_delete_table_with_no_identity_member_is_updated_and_a_truncate_table_whose_identity_is_no_member_keeps_its_identity"),
                  "twinwalk": ("install_sql_changes_a_delete_table_with_no_identity_member_and_a_truncate_table_with_no_identity_member", "test_a_delete_table_with_no_identity_member_is_updated_and_a_truncate_table_whose_identity_is_no_member_keeps_its_identity"),
-                 "twincolumnset": ("install_sql_changes_a_table_with_a_sparse_column_set", "test_a_table_with_a_sparse_column_set_is_changed_in_its_unit_and_keeps_its_sparse_values")}
+                 "twincolumnset": ("install_sql_changes_a_table_with_a_sparse_column_set", "test_a_table_with_a_sparse_column_set_is_changed_in_its_unit_and_keeps_its_sparse_values"),
+                 "twingenerated": ("install_sql_leaves_out_a_table_with_a_generated_always_column", "test_a_table_with_a_generated_always_column_is_left_out_of_the_change_and_keeps_its_period_values")}
         with open(INSTALL_SQL, encoding="utf-8", newline="") as f:
             real = f.read()
         for description, old, new, case in INSTALL_PLANTS:
