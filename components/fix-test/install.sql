@@ -2072,7 +2072,7 @@ product is at most 2147483647 * 1103515245 = 2.37e18, the XOR of its remainder (
 - The permutation is made on the distinct values in #ctl_w (the pairs of a group and a value, read once for each table), as bigint, so the cycle walking never meets the range of a smaller type, and each column is then
   updated once with a join to it. The statements read the round keys from #ctl_keys and hold no key value.
 - A column is left out, and named in a printed line, when it is a computed column, when a check constraint refers to it (the change could break the
-  check), when it belongs to a memory-optimized or a temporal table, when its foreign key partner is not an integer or date column, when a member of
+  check), when it belongs to a memory-optimized or a temporal table or to a table with a GENERATED ALWAYS column, when its foreign key partner is not an integer or date column, when a member of
   its group is left out (the group is left out whole, so that a declared key still joins), when its range is 2^40 or wider, or when a table
   with an identity column fails in its group (below: the group is rolled back whole and left out). A column of a primary key or of a unique constraint is not
   left out: a permutation keeps the values distinct. The tables are kept as they are, with their keys, check constraints, indexes and views; the foreign keys are made again.
@@ -2081,7 +2081,8 @@ SET QUOTED_IDENTIFIER ON;
 
 DECLARE
     @build bit = (SELECT s.build FROM #ctl_state AS s),
-    @ms bigint;
+    @ms bigint,
+    @ga nvarchar(max);
 
 IF @build = 1
 BEGIN
@@ -2145,6 +2146,25 @@ BEGIN
       ON ty.user_type_id = c.system_type_id
     WHERE t.is_ms_shipped = 0
     AND   ty.name IN (N'tinyint', N'smallint', N'int', N'bigint', N'date', N'datetime', N'datetime2', N'smalldatetime', N'datetimeoffset');
+
+    /*
+    A table with a GENERATED ALWAYS column (a period start or end column, a ledger column) is left out of the change whole, as a temporal table is: an INSERT never
+    takes a value for such a column, so a rewrite gives it a new one, and an UPDATE gives each row that it changes a new period start value, so neither keeps the
+    copy's values. Each column of such a table that is on the list gets its own reason, and a group that has a member in it is left out whole by the update after
+    the foreign key pairs, in every table. The catalog column that tells is new in SQL Server 2016, so it is read in dynamic SQL, behind COL_LENGTH, and the batch
+    compiles on every version. The statement runs in the twin and sees #ctl_cols by its name. The reason is a parameter.
+    */
+    IF COL_LENGTH(N'[$(control_db)].sys.columns', N'generated_always_type') IS NOT NULL
+    BEGIN
+        SELECT
+            @ga = N'UPDATE c SET c.left_out = @reason FROM #ctl_cols AS c WHERE c.left_out IS NULL AND EXISTS '
+                + N'(SELECT 1/0 FROM sys.columns AS y WHERE y.object_id = c.object_id AND y.generated_always_type <> 0);';
+
+        EXECUTE [$(control_db)].sys.sp_executesql
+            @ga,
+            N'@reason nvarchar(300)',
+            @reason = N'a column of a table with a GENERATED ALWAYS column';
+    END;
 
     /*
     A foreign key whose partner is not a column of this list (another type) leaves the column out. The pairs of the others are joined into groups.
