@@ -8205,7 +8205,7 @@ class LiveTests(unittest.TestCase):
     # The twin is a restore of the copy and the copy is not changed, so a read of each column of the copy, one column at a time, gives what the twin gave before its change.
     RANGE_CHECK = (
         "GO\nSET NOCOUNT ON;\nDECLARE\n    @id integer = 0,\n    @sql nvarchar(max),\n    @mx bigint,\n    @lo date,\n    @hi date,\n    @rmx bigint,\n    @rlo date,\n    @rhi date,\n"
-        "    @n bigint = 0,\n    @bad bigint = 0,\n    @filled bigint = 0;\n"
+        "    @n bigint = 0,\n    @bad bigint = 0,\n    @filled bigint = 0,\n    @parent bigint;\n"
         "WHILE 1 = 1\nBEGIN\n    SELECT TOP (1)\n        @id = c.col_id,\n"
         "        @sql = N'SELECT ' + CASE WHEN c.kind = 'I' THEN N'@mx = MAX(CONVERT(bigint, ' + QUOTENAME(c.column_name) + N'))'\n"
         "               ELSE N'@lo = MIN(CONVERT(date, ' + QUOTENAME(c.column_name) + N')), @hi = MAX(CONVERT(date, ' + QUOTENAME(c.column_name) + N'))' END\n"
@@ -8217,8 +8217,9 @@ class LiveTests(unittest.TestCase):
         "    SELECT\n        @n += 1,\n        @filled += CASE WHEN @mx IS NOT NULL OR @lo IS NOT NULL THEN 1 ELSE 0 END;\n"
         "    IF NOT ((@mx = @rmx OR (@mx IS NULL AND @rmx IS NULL)) AND (@lo = @rlo OR (@lo IS NULL AND @rlo IS NULL)) AND (@hi = @rhi OR (@hi IS NULL AND @rhi IS NULL)))\n"
         "    BEGIN\n        SELECT\n            @bad += 1;\n\n        PRINT N'R:mismatch=' + CONVERT(nvarchar(20), @id) + N' read ' + ISNULL(CONVERT(nvarchar(30), @mx), N'-') + N' ' + ISNULL(CONVERT(nvarchar(30), @lo), N'-') + N' ' + ISNULL(CONVERT(nvarchar(30), @hi), N'-') + N' recorded ' + ISNULL(CONVERT(nvarchar(30), @rmx), N'-') + N' ' + ISNULL(CONVERT(nvarchar(30), @rlo), N'-') + N' ' + ISNULL(CONVERT(nvarchar(30), @rhi), N'-');\n    END;\nEND;\n"
+        "SELECT\n    @parent = COUNT_BIG(*)\nFROM #ctl_cols AS c\nWHERE c.table_name = N'awl_ctl_parent'\nAND   c.left_out IS NULL;\n"
         "PRINT N'R:range_columns=' + CONVERT(nvarchar(20), @n);\nPRINT N'R:range_filled=' + CONVERT(nvarchar(20), @filled);\nPRINT N'R:range_mismatches=' + CONVERT(nvarchar(20), @bad);\n"
-        "PRINT N'R:range_parent_columns=' + CONVERT(nvarchar(20), (SELECT COUNT_BIG(*) FROM #ctl_cols AS c WHERE c.table_name = N'awl_ctl_parent' AND c.left_out IS NULL));\nGO\n")
+        "PRINT N'R:range_parent_columns=' + CONVERT(nvarchar(20), @parent);\nGO\n")
 
     def install_sql_records_the_ranges_of_the_copy(self, install_sql):
         """#398: the largest value of each integer column and the range of days of each date column that the install records for the twin, read in one statement for each table, equal
