@@ -2675,6 +2675,25 @@ def problems_install_twin():
     return problems
 
 
+LEVEL_110_FORMS = re.compile(r"(?i)\bWITHIN\s+GROUP\b|\b(STRING_SPLIT|OPENJSON|GENERATE_SERIES|APPROX_\w+|DATE_BUCKET|DATETRUNC|JSON_OBJECT|GREATEST|LEAST)\s*\(")
+
+
+def problems_no_level_110_forms():
+    """Issue 399: install.sql and the batch of the step build their ordered string lists with FOR XML PATH and hold no WITHIN GROUP (SQL Server compiles it
+    only at compatibility level 110 or higher in the current database, which is the copy or the twin, and a copy of StackOverflow2013 attaches at 100), and
+    none of the other forms that need a level above 100 (STRING_SPLIT, OPENJSON, GENERATE_SERIES, APPROX_*, DATE_BUCKET, DATETRUNC, JSON_OBJECT, GREATEST,
+    LEAST), outside the comments of install.sql."""
+    problems = Problems()
+    install = without_comments(INSTALL_TEXT)
+    for name, text in (("install.sql", install), ("the catalog SELECT of the step", fix_test.CATALOG_SELECT), ("the batch of the step", run_batch_of_ok_run())):
+        found = LEVEL_110_FORMS.search(text)
+        if found:
+            problems.append(f"{name} holds {found.group(0)}, which does not compile in a database below compatibility level 110")
+    if install.count("FOR XML PATH(N'')") + install.count("FOR XML PATH(N'''')") < 11:
+        problems.append("install.sql holds fewer than eleven ordered string lists built with FOR XML PATH, so one of the eleven is built another way")
+    return problems
+
+
 def problems_install_stops_at_an_error():
     """t4 (#137 item 5, field-1 finding 5 of PR 130): install.sql holds the line :on error exit outside its comments, before its first GO. That
     line is what stops the script at a THROW when it runs without -b, and the GRANT of the last batch is last only if the script stops. The
@@ -3713,7 +3732,7 @@ CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, pro
           problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
           problems_input_limits, problems_home_in_settings, problems_install_plants_match_the_text, problems_install_hidden_check_rights,
-          problems_install_stops_at_an_error, problems_install_twin, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
+          problems_install_stops_at_an_error, problems_no_level_110_forms, problems_install_twin, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
           problems_long_check_values, problems_long_check_value_at_the_limit,
           problems_result_dir_characters, problems_key_reader_minimum_size,
           problems_key_reader_one_block, problems_key_reader_number_sizes]
@@ -4531,7 +4550,7 @@ DEFECTS = [
     ("C391-1 the step reads the catalog with another SELECT than install.sql writes the snapshot with", "CATALOG_SELECT",
      fix_test.CATALOG_SELECT.replace("sc.schema_id < 16384", "sc.schema_id < 16383"), "problems_catalog_compare"),
     ("C391-19 the step reads the catalog with a SELECT that leaves the hobt_id out of the row_count value", "CATALOG_SELECT",
-     fix_test.CATALOG_SELECT.replace("THEN CONVERT(nvarchar(max), p.hobt_id)", "THEN CONVERT(nvarchar(max), p.partition_number)"), "problems_catalog_compare"),
+     fix_test.CATALOG_SELECT.replace("THEN CONVERT(nvarchar(max), pt.hobt_id)", "THEN CONVERT(nvarchar(max), pt.partition_number)"), "problems_catalog_compare"),
     ("C391-20 the step reads the catalog with a SELECT that leaves the database DDL triggers out", "CATALOG_SELECT",
      fix_test.CATALOG_SELECT.replace("WHERE tr.parent_class = 0", "WHERE tr.parent_class = 99"), "problems_catalog_compare"),
     ("C391-2 the compare before the variants is not in the batch", "catalog_compare", compare_without_the_before, "problems_catalog_compare"),
@@ -4556,6 +4575,10 @@ DEFECTS = [
      planted_function("reads_none_of_the_originals", 'mine, theirs = objects_read(sql), objects_read(original)\n    if mine is None or theirs is None:',
                       'mine, theirs = objects_read(sql.rsplit(")", 1)[-1]), objects_read(original)\n    if mine is None or theirs is None:'),
      "problems_variant_reads_390"),
+    ("V399-1 the catalog SELECT of the step holds WITHIN GROUP again, which fails below level 110", "CATALOG_SELECT",
+     fix_test.CATALOG_SELECT.replace("                    FOR XML PATH(N''), TYPE\n                ).value(N'./text()[1]', N'nvarchar(max)'),\n                1,\n                1,\n                N''\n            )\n        FROM sys.objects AS o",
+                                     "                    FOR XML PATH(N''), TYPE\n                ).value(N'./text()[1]', N'nvarchar(max)'),\n                1,\n                1,\n                N''\n            ) WITHIN GROUP (ORDER BY 1)\n        FROM sys.objects AS o", 1),
+     "problems_no_level_110_forms"),
     ("V390-3 the margin of literals is 11", "LITERAL_MARGIN", 11, "problems_variant_reads_390"),
     ("V390-4 the numbers in comments are counted", "literal_list",
      planted_function("literal_list", 'LITERAL_NUMBER.finditer("".join(rest))', "LITERAL_NUMBER.finditer(sql)"), "problems_variant_reads_390"),
@@ -4748,7 +4771,7 @@ INSTALL_PLANTS = [
     ("an extended property has no hash of its value", "CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))", "CONCAT(e.name, N'|', N'')", "snaprows"),
     ("a synonym has no base object", "            sy.base_object_name\n", "            N''\n", "snaprows"),
     ("a partition function has no boundary values",
-     "STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)", "N''", "snaprows"),
+     "N',' + CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value))", "N''", "snaprows"),
     ("install.sql does not grant VIEW DEFINITION on the copy to fix_test, so it does not see a type, a sequence or a procedure", "GRANT VIEW DEFINITION TO [fix_test];\nGO\n", "SELECT 1;\nGO\n", "snaprows"),
 ] + [
     (f"the snapshot holds no {kind} row", old, new, "snaprows") for kind, old, new in (
@@ -6050,8 +6073,8 @@ OFFLINE_INSTALL_PLANTS += [
      "        WHERE sc.schema_id < 16383\n", "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
     ("C391-13 install.sql leaves a kind out of the SELECT that the step reads with", "INSTALL_TEXT", "            'partition_scheme',\n", "            'partition_scheme_x',\n",
      "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
-    ("C391-18 install.sql leaves the hobt_id out of the row_count value of the snapshot", "INSTALL_TEXT", "                        THEN CONVERT(nvarchar(max), p.hobt_id)\n",
-     "                        THEN CONVERT(nvarchar(max), p.partition_number)\n", "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
+    ("C391-18 install.sql leaves the hobt_id out of the row_count value of the snapshot", "INSTALL_TEXT", "                                THEN CONVERT(nvarchar(max), pt.hobt_id)\n",
+     "                                THEN CONVERT(nvarchar(max), pt.partition_number)\n", "problems_catalog_compare", "does not write the snapshot with the one SELECT of the step"),
     ("t6: install.sql makes no DENY of CREATE SCHEMA (#391)", "INSTALL_TEXT", "N'DENY CREATE SCHEMA TO ' + QUOTENAME(N'$(agents_principal)') + N';';",
      "N'SELECT 1;';", "problems_install_master_rights", "with the DENY of CREATE SCHEMA and of ALTER ANY DATABASE DDL TRIGGER"),
     ("t6: install.sql makes no DENY of ALTER ANY DATABASE DDL TRIGGER (#391)", "INSTALL_TEXT",
@@ -6116,6 +6139,9 @@ INSTALL_PLANTS.extend([
      ("^ (CONVERT(bigint, CHECKSUM(x0.r, k.k1)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x1.r, k.k2)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x2.r, k.k3)) & ' + @mask"), "twinhash"),
 ])
 OFFLINE_INSTALL_PLANTS.append(
+    ("install.sql builds the list of the principals to drop with WITHIN GROUP again (issue 399)", "INSTALL_TEXT", "                FOR XML PATH(N''''), TYPE\n",
+     "                FOR XML PATH(N''''), TYPE\n                WITHIN GROUP (ORDER BY 1)\n", "problems_no_level_110_forms", "holds WITHIN GROUP"))
+OFFLINE_INSTALL_PLANTS.append(
     ("install.sql passes a key to sp_executesql as a parameter (#395)", "INSTALL_TEXT", "            N'@g integer, @span bigint',\n            @g = @g,\n            @span = @span;",
      "            N'@g integer, @span bigint, @k1 integer',\n            @g = @g,\n            @span = @span,\n            @k1 = 1;", "problems_install_twin", "is in a variable or a parameter"))
 # #188 item 2 and #206: controls of the plant check, not plants of the step, so PLANT_TOTAL does not count them. Each case catches its text, but the
@@ -6174,7 +6200,10 @@ LIVE_CONTROL_PLANTS = [
     ("V395-L2 the witness is not read, so a vacuous control counts a variant",
      "control_verdict", lambda: planted_function("control_verdict", 'if witness["results_match"] != "NO":', "if False:"), "test_a_vacuous_control_counts_nothing", "[2]"),
 ]
-PLANT_TOTAL = 597
+# The catalog SELECT of the step as it was before the ordered lists were built with FOR XML PATH (issue 399): STRING_AGG ... WITHIN GROUP. The live case that
+# compares it with fix_test.CATALOG_SELECT keeps it as text, so the identical output of the two is proven and not assumed.
+OLD_CATALOG_SELECT = "        SELECT\n            kind = 'object',\n            schema_name = SCHEMA_NAME(o.schema_id),\n            object_name = o.name,\n            object_type = o.type,\n            object_id = o.object_id,\n            create_date = o.create_date,\n            value = CONVERT(nvarchar(max), NULL)\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'columns',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            (\n                SELECT\n                    STRING_AGG\n                    (\n                        CONVERT\n                        (\n                            nvarchar(max),\n                            CONCAT\n                            (\n                                c.column_id, N':', c.name, N':', c.user_type_id, N':', c.max_length, N':', c.precision, N':', c.scale, N':',\n                                c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',\n                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)\n                            )\n                        ),\n                        N','\n                    )\n                    WITHIN GROUP (ORDER BY c.column_id)\n                FROM sys.columns AS c\n                LEFT JOIN sys.computed_columns AS cc\n                  ON  cc.object_id = c.object_id\n                  AND cc.column_id = c.column_id\n                WHERE c.object_id = o.object_id\n            )\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n\n        UNION ALL\n\n        SELECT\n            'module',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)\n        FROM sys.sql_modules AS m\n        JOIN sys.objects AS o\n          ON o.object_id = m.object_id\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'row_count',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(30), SUM(p.rows)),\n                N':' +\n                STRING_AGG\n                (\n                    CASE\n                        WHEN o.type = 'U'\n                        THEN CONVERT(nvarchar(max), p.hobt_id)\n                    END,\n                    N','\n                )\n                WITHIN GROUP (ORDER BY p.partition_number)\n            )\n        FROM sys.objects AS o\n        JOIN sys.partitions AS p\n          ON  p.object_id = o.object_id\n          AND p.index_id IN (0, 1)\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n        GROUP BY\n            o.schema_id,\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date\n\n        UNION ALL\n\n        SELECT\n            'schema',\n            sc.name,\n            N'',\n            N'SCHEMA',\n            NULL,\n            NULL,\n            USER_NAME(sc.principal_id)\n        FROM sys.schemas AS sc\n        WHERE sc.schema_id < 16384\n        AND   sc.name NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest')\n\n        UNION ALL\n\n        SELECT\n            'type',\n            SCHEMA_NAME(t.schema_id),\n            t.name,\n            N'TYPE',\n            NULL,\n            NULL,\n            CONCAT(t.user_type_id, N':', t.system_type_id, N':', t.max_length, N':', t.precision, N':', t.scale, N':', t.is_nullable, N':', t.is_table_type)\n        FROM sys.types AS t\n        WHERE t.is_user_defined = 1\n\n        UNION ALL\n\n        SELECT\n            'xml_schema_collection',\n            SCHEMA_NAME(x.schema_id),\n            x.name,\n            N'XML SCHEMA COLLECTION',\n            NULL,\n            x.create_date,\n            CONVERT(nvarchar(20), x.xml_collection_id)\n        FROM sys.xml_schema_collections AS x\n        WHERE x.schema_id <> SCHEMA_ID(N'sys')\n\n        UNION ALL\n\n        SELECT\n            'partition_function',\n            N'',\n            pf.name,\n            N'PARTITION FUNCTION',\n            NULL,\n            pf.create_date,\n            CONCAT\n            (\n                pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',\n                (\n                    SELECT\n                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)\n                    FROM sys.partition_range_values AS r\n                    WHERE r.function_id = pf.function_id\n                )\n            )\n        FROM sys.partition_functions AS pf\n\n        UNION ALL\n\n        SELECT\n            'partition_scheme',\n            N'',\n            ps.name,\n            N'PARTITION SCHEME',\n            NULL,\n            NULL,\n            CONCAT(ps.data_space_id, N':', ps.function_id)\n        FROM sys.partition_schemes AS ps\n\n        UNION ALL\n\n        SELECT\n            'sequence',\n            SCHEMA_NAME(q.schema_id),\n            q.name,\n            q.type,\n            q.object_id,\n            q.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(100), q.start_value), N':', CONVERT(nvarchar(100), q.increment), N':', CONVERT(nvarchar(100), q.minimum_value), N':',\n                CONVERT(nvarchar(100), q.maximum_value), N':', q.is_cycling, N':', q.user_type_id\n            )\n        FROM sys.sequences AS q\n\n        UNION ALL\n\n        SELECT\n            'synonym',\n            SCHEMA_NAME(sy.schema_id),\n            sy.name,\n            sy.type,\n            sy.object_id,\n            sy.create_date,\n            sy.base_object_name\n        FROM sys.synonyms AS sy\n\n        UNION ALL\n\n        SELECT\n            'extended_property',\n            ISNULL(CASE e.class WHEN 1 THEN OBJECT_SCHEMA_NAME(e.major_id) WHEN 3 THEN SCHEMA_NAME(e.major_id) END, N''),\n            CASE e.class\n                WHEN 0 THEN N''\n                WHEN 1 THEN ISNULL(OBJECT_NAME(e.major_id), N'') + CASE WHEN e.minor_id > 0 THEN N'.' + ISNULL(COL_NAME(e.major_id, e.minor_id), N'') ELSE N'' END\n                WHEN 3 THEN N''\n                ELSE CONCAT(e.major_id, N':', e.minor_id)\n            END,\n            e.class_desc,\n            CASE e.class WHEN 1 THEN e.major_id END,\n            NULL,\n            CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))\n        FROM sys.extended_properties AS e\n\n        UNION ALL\n\n        SELECT\n            'database_ddl_trigger',\n            N'',\n            tr.name,\n            tr.type,\n            tr.object_id,\n            tr.create_date,\n            CONCAT(tr.is_disabled, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(max), m.definition)), 2))\n        FROM sys.triggers AS tr\n        LEFT JOIN sys.sql_modules AS m\n          ON m.object_id = tr.object_id\n        WHERE tr.parent_class = 0"
+PLANT_TOTAL = 599
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -8195,6 +8224,80 @@ class LiveTests(unittest.TestCase):
                        f"DROP DATABASE IF EXISTS [{stranger}];\nGO\n")
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
+    def test_the_install_and_the_step_run_on_a_copy_at_level_100_and_leave_the_level(self):
+        """Issue 399: a copy at compatibility level 100 (the level that the StackOverflow2013 download attaches at) takes the install, and the step runs on it. Both end
+        cleanly, and the copy and the twin are still at 100 after them. The copy is set back to its own level."""
+        copy, t = SETTINGS["database"], twin_name()
+        level = lambda name: f"(SELECT d.compatibility_level FROM sys.databases AS d WHERE d.name = N'{name}')"
+        original = twin_values(twin_print("level", level(copy)))["level"]
+
+        def body(code, text):
+            self.assertEqual(code, 0, "the first install failed: " + text[:600])
+            try:
+                code, text = live_admin(f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = 100;\nGO\n")
+                self.assertEqual(code, 0, text[:300])
+                code, text = self.run_install_sql(INSTALL_SQL, retake=1)
+                self.assertEqual(code, 0, "the install at level 100 failed: " + text[:900])
+                self.assertNotIn("Msg 102", text)
+                self.assertNotIn("Msg 156", text)
+                v = twin_values(twin_print("copy", level(copy)) + twin_print("twin", level(t)))
+                self.assertEqual((v["copy"], v["twin"]), ("100", "100"), "the install changed the level of the copy or the twin")
+                base = "SELECT p.Id, p.Name FROM dbo.awl_ctl_parent AS p WHERE {w};"
+                out = self.control_run([{"variant_id": 1, "variant_name": "original", "variant_sql": base.format(w="p.Id <= 20")},
+                                        {"variant_id": 2, "variant_name": "plain", "variant_sql": base.format(w="20 >= p.Id")}])
+                self.assertEqual(out["status"], "ok", out["reasons"])
+                self.assertEqual(out["matching"], [2], out["reasons"])
+                v = twin_values(twin_print("copy", level(copy)) + twin_print("twin", level(t)))
+                self.assertEqual((v["copy"], v["twin"]), ("100", "100"), "the step changed the level of the copy or the twin")
+            finally:
+                live_admin(f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = {int(original)};\nGO\n")
+        self.twin_with_modules(INSTALL_SQL, body)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
+    def test_the_catalog_select_with_for_xml_path_gives_the_text_of_the_one_with_within_group(self):
+        """Issue 399: the old catalog SELECT (STRING_AGG ... WITHIN GROUP, kept as text above) and fix_test.CATALOG_SELECT give the same rows, value for value in a
+        binary collation, over the copy and a table of its own with a column name and a string partition boundary that hold an ampersand, a less-than, a
+        greater-than, a carriage return, a line feed, a tab, quotes, brackets and letters that are not ASCII (made with NCHAR). Run at the level of the copy."""
+        copy = SETTINGS["database"]
+        make = ("USE [" + copy + "];\nGO\nSET QUOTED_IDENTIFIER ON;\nDECLARE\n"
+                "    @b1 nvarchar(60) = CONCAT(N'b&<>', NCHAR(13), NCHAR(9), NCHAR(233), N'q'),\n"
+                "    @b2 nvarchar(60) = CONCAT(N'c\"', N'''', N'[]', NCHAR(10), NCHAR(960)),\n"
+                "    @b3 nvarchar(60) = N'dz',\n"
+                "    @c1 sysname = CONCAT(N'a&b<c>', NCHAR(13), NCHAR(10), NCHAR(9), N'\"''[]', NCHAR(233)),\n"
+                "    @c2 sysname = CONCAT(N'c2 ', NCHAR(960), N']x'),\n"
+                "    @t sysname = N'awl_xml_&<t>',\n    @sql nvarchar(max);\n"
+                "SELECT @sql = N'CREATE PARTITION FUNCTION awl_xml_pf (nvarchar(60)) AS RANGE RIGHT FOR VALUES (N' + QUOTENAME(@b1, N'''') + N', N' + QUOTENAME(@b2, N'''') + N', N' + QUOTENAME(@b3, N'''') + N');';\n"
+                "EXECUTE sys.sp_executesql @sql;\n"
+                "SELECT @sql = N'CREATE TABLE dbo.' + QUOTENAME(@t) + N' (' + QUOTENAME(@c1) + N' integer NOT NULL, ' + QUOTENAME(@c2) + N' integer NULL);';\n"
+                "EXECUTE sys.sp_executesql @sql;\nGO\n")
+        compare = ("USE [" + copy + "];\nGO\nSET QUOTED_IDENTIFIER ON;\nSET NOCOUNT ON;\n"
+                   "SELECT s.* INTO #old FROM\n(\n" + OLD_CATALOG_SELECT + "\n) AS s;\n"
+                   "SELECT s.* INTO #new FROM\n(\n" + fix_test.CATALOG_SELECT + "\n) AS s;\n"
+                   "SELECT CONCAT(N'R:rows=', COUNT_BIG(*)) FROM #new AS n;\n"
+                   "SELECT CONCAT(N'R:bad=', COUNT_BIG(*)) FROM #old AS o FULL JOIN #new AS n ON n.kind = o.kind AND ISNULL(n.schema_name, N'') = ISNULL(o.schema_name, N'')\n"
+                   "  AND n.object_name COLLATE Latin1_General_100_BIN2 = o.object_name COLLATE Latin1_General_100_BIN2 AND ISNULL(n.object_id, 0) = ISNULL(o.object_id, 0)\n"
+                   "WHERE o.kind IS NULL OR n.kind IS NULL OR (o.value IS NULL AND n.value IS NOT NULL) OR (o.value IS NOT NULL AND n.value IS NULL)\n"
+                   "   OR o.value COLLATE Latin1_General_100_BIN2 <> n.value COLLATE Latin1_General_100_BIN2;\n"
+                   "SELECT CONCAT(N'R:column=', COUNT_BIG(*)) FROM #new AS n WHERE n.kind = N'columns' AND n.object_name = N'awl_xml_&<t>' AND CHARINDEX(N'&', n.value) > 0 "
+                   "AND CHARINDEX(NCHAR(13), n.value) > 0 AND CHARINDEX(NCHAR(9), n.value) > 0 AND CHARINDEX(NCHAR(960), n.value) > 0;\n"
+                   "SELECT CONCAT(N'R:boundary=', COUNT_BIG(*)) FROM #new AS n WHERE n.kind = N'partition_function' AND n.object_name = N'awl_xml_pf' "
+                   "AND CHARINDEX(CONCAT(N'b&<>', NCHAR(13), NCHAR(9), NCHAR(233), N'q', N','), n.value) > 0;\n"
+                   "GO\n")
+        try:
+            code, text = live_admin(make)
+            self.assertEqual(code, 0, "the table of the case was not made: " + text[:600])
+            code, text = live_admin(compare)
+            self.assertEqual(code, 0, "the compare failed: " + text[:900])
+            v = {m.group(1): m.group(2).strip() for m in re.finditer(r"^R:(\w+)=(.*)$", text, re.M)}
+            self.assertGreater(int(v["rows"]), 0)
+            self.assertEqual(v["bad"], "0", "the two catalog texts differ in some row")
+            self.assertEqual(v["column"], "1", "the column list of the table with the special characters does not hold them")
+            self.assertEqual(v["boundary"], "1", "the boundary values of the partition function do not hold the special characters")
+        finally:
+            live_admin("USE [" + copy + "];\nGO\nIF OBJECT_ID(N'dbo.[awl_xml_&<t>]') IS NOT NULL DROP TABLE dbo.[awl_xml_&<t>];\nGO\n"
+                       "IF EXISTS (SELECT 1/0 FROM sys.partition_functions AS pf WHERE pf.name = N'awl_xml_pf') DROP PARTITION FUNCTION awl_xml_pf;\nGO\n")
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
     def test_a_rerun_over_the_twin_that_the_install_made_passes_and_leaves_it(self):
         code, text = self.run_install_sql(retake=1)
         self.assertEqual(code, 0, "the first install failed: " + text[:600])
@@ -8601,8 +8704,8 @@ class LiveCatalogPlantedDefectTests(unittest.TestCase):
     LIVE_SELECT_PLANTS = [
         # (description, text of CATALOG_SELECT, its change, the live case that must fail, what the failure must hold). The SELECT is patched for both sides,
         # since the retake of the case reads it too, so the step sees what the change leaves out and ends ok.
-        ("C391-19 the SELECT leaves the hobt_id out of the row_count value", "                        THEN CONVERT(nvarchar(max), p.hobt_id)\n",
-         "                        THEN CONVERT(nvarchar(max), p.partition_number)\n", "test_each_change_of_the_copy_that_is_not_index_work_is_refused"),
+        ("C391-19 the SELECT leaves the hobt_id out of the row_count value", "                                THEN CONVERT(nvarchar(max), pt.hobt_id)\n",
+         "                                THEN CONVERT(nvarchar(max), pt.partition_number)\n", "test_each_change_of_the_copy_that_is_not_index_work_is_refused"),
         ("C391-22 the SELECT leaves the database DDL triggers out", "        WHERE tr.parent_class = 0", "        WHERE tr.parent_class = 99",
          "test_a_database_ddl_trigger_that_is_made_altered_or_disabled_is_refused")]
 
