@@ -4806,6 +4806,14 @@ def twin_values(sql):
     return {m.group(1): m.group(2).strip() for m in re.finditer(r"^R:(\w+)=(.*)$", text, re.M)}
 
 
+def restore_level_sql(copy, level):
+    """The T-SQL that puts the copy back to the compatibility level that a live case read before it changed it (a plant changes it, so the restore fails)."""
+    return f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = {int(level)};\nGO\n"
+
+
+restore_level_sql_real = restore_level_sql  # the plant of issue 403 replaces restore_level_sql and builds its failing restore with this one
+
+
 def twin_print(name, expression):
     """One SELECT of a value for twin_values, printed as an R:name=value row."""
     return f"SELECT CONCAT(N'R:{name}=', {expression});\n"
@@ -5388,7 +5396,7 @@ def offline_plant_miss(description, name, old, new, case, reason):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_number_of_planted_defects_is_pinned(self):
-        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS) + len(LIVE_CATALOG_PLANTS) + len(LIVE_CONTROL_PLANTS) + len(LIVE_PARITY_PLANTS), PLANT_TOTAL)
+        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS) + len(LIVE_CATALOG_PLANTS) + len(LIVE_CONTROL_PLANTS) + len(LIVE_PARITY_PLANTS) + len(LIVE_LEVEL_RESTORE_PLANTS), PLANT_TOTAL)
         self.assertEqual(len(RIGHTS_PLANTS), len(fix_test.RIGHTS_CHECKS))
 
     def test_each_planted_defect_fails_its_case(self):
@@ -6209,10 +6217,18 @@ LIVE_PARITY_PLANTS = [
      "                    N''\n                ) + N' '\n            )\n        FROM sys.partition_functions AS pf",
      "test_the_catalog_select_with_for_xml_path_gives_the_text_of_the_one_with_within_group", "the two catalog texts differ in some row"),
 ]
+# Issue 403: the two live cases that set the level of the copy check the exit code of the restore of the level. Each plant makes the restore ask for a level that
+# the server does not have: (description, the case that must fail). The plant case puts the level back itself, so the cases after it run at the level they started at.
+LIVE_LEVEL_RESTORE_PLANTS = [
+    ("C403-1 the restore of the level after the case at level 100 asks for a level that the server does not have",
+     "test_the_install_and_the_step_run_on_a_copy_at_level_100_and_leave_the_level"),
+    ("C403-2 the restore of the level after the compare of the two catalog texts asks for a level that the server does not have",
+     "test_the_catalog_select_with_for_xml_path_gives_the_text_of_the_one_with_within_group"),
+]
 # The catalog SELECT of the step as it was before the ordered lists were built with FOR XML PATH (issue 399): STRING_AGG ... WITHIN GROUP. The live case that
 # compares it with fix_test.CATALOG_SELECT keeps it as text, so the identical output of the two is proven and not assumed.
 OLD_CATALOG_SELECT = "        SELECT\n            kind = 'object',\n            schema_name = SCHEMA_NAME(o.schema_id),\n            object_name = o.name,\n            object_type = o.type,\n            object_id = o.object_id,\n            create_date = o.create_date,\n            value = CONVERT(nvarchar(max), NULL)\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'columns',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            (\n                SELECT\n                    STRING_AGG\n                    (\n                        CONVERT\n                        (\n                            nvarchar(max),\n                            CONCAT\n                            (\n                                c.column_id, N':', c.name, N':', c.user_type_id, N':', c.max_length, N':', c.precision, N':', c.scale, N':',\n                                c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',\n                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)\n                            )\n                        ),\n                        N','\n                    )\n                    WITHIN GROUP (ORDER BY c.column_id)\n                FROM sys.columns AS c\n                LEFT JOIN sys.computed_columns AS cc\n                  ON  cc.object_id = c.object_id\n                  AND cc.column_id = c.column_id\n                WHERE c.object_id = o.object_id\n            )\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n\n        UNION ALL\n\n        SELECT\n            'module',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)\n        FROM sys.sql_modules AS m\n        JOIN sys.objects AS o\n          ON o.object_id = m.object_id\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'row_count',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(30), SUM(p.rows)),\n                N':' +\n                STRING_AGG\n                (\n                    CASE\n                        WHEN o.type = 'U'\n                        THEN CONVERT(nvarchar(max), p.hobt_id)\n                    END,\n                    N','\n                )\n                WITHIN GROUP (ORDER BY p.partition_number)\n            )\n        FROM sys.objects AS o\n        JOIN sys.partitions AS p\n          ON  p.object_id = o.object_id\n          AND p.index_id IN (0, 1)\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n        GROUP BY\n            o.schema_id,\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date\n\n        UNION ALL\n\n        SELECT\n            'schema',\n            sc.name,\n            N'',\n            N'SCHEMA',\n            NULL,\n            NULL,\n            USER_NAME(sc.principal_id)\n        FROM sys.schemas AS sc\n        WHERE sc.schema_id < 16384\n        AND   sc.name NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest')\n\n        UNION ALL\n\n        SELECT\n            'type',\n            SCHEMA_NAME(t.schema_id),\n            t.name,\n            N'TYPE',\n            NULL,\n            NULL,\n            CONCAT(t.user_type_id, N':', t.system_type_id, N':', t.max_length, N':', t.precision, N':', t.scale, N':', t.is_nullable, N':', t.is_table_type)\n        FROM sys.types AS t\n        WHERE t.is_user_defined = 1\n\n        UNION ALL\n\n        SELECT\n            'xml_schema_collection',\n            SCHEMA_NAME(x.schema_id),\n            x.name,\n            N'XML SCHEMA COLLECTION',\n            NULL,\n            x.create_date,\n            CONVERT(nvarchar(20), x.xml_collection_id)\n        FROM sys.xml_schema_collections AS x\n        WHERE x.schema_id <> SCHEMA_ID(N'sys')\n\n        UNION ALL\n\n        SELECT\n            'partition_function',\n            N'',\n            pf.name,\n            N'PARTITION FUNCTION',\n            NULL,\n            pf.create_date,\n            CONCAT\n            (\n                pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',\n                (\n                    SELECT\n                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)\n                    FROM sys.partition_range_values AS r\n                    WHERE r.function_id = pf.function_id\n                )\n            )\n        FROM sys.partition_functions AS pf\n\n        UNION ALL\n\n        SELECT\n            'partition_scheme',\n            N'',\n            ps.name,\n            N'PARTITION SCHEME',\n            NULL,\n            NULL,\n            CONCAT(ps.data_space_id, N':', ps.function_id)\n        FROM sys.partition_schemes AS ps\n\n        UNION ALL\n\n        SELECT\n            'sequence',\n            SCHEMA_NAME(q.schema_id),\n            q.name,\n            q.type,\n            q.object_id,\n            q.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(100), q.start_value), N':', CONVERT(nvarchar(100), q.increment), N':', CONVERT(nvarchar(100), q.minimum_value), N':',\n                CONVERT(nvarchar(100), q.maximum_value), N':', q.is_cycling, N':', q.user_type_id\n            )\n        FROM sys.sequences AS q\n\n        UNION ALL\n\n        SELECT\n            'synonym',\n            SCHEMA_NAME(sy.schema_id),\n            sy.name,\n            sy.type,\n            sy.object_id,\n            sy.create_date,\n            sy.base_object_name\n        FROM sys.synonyms AS sy\n\n        UNION ALL\n\n        SELECT\n            'extended_property',\n            ISNULL(CASE e.class WHEN 1 THEN OBJECT_SCHEMA_NAME(e.major_id) WHEN 3 THEN SCHEMA_NAME(e.major_id) END, N''),\n            CASE e.class\n                WHEN 0 THEN N''\n                WHEN 1 THEN ISNULL(OBJECT_NAME(e.major_id), N'') + CASE WHEN e.minor_id > 0 THEN N'.' + ISNULL(COL_NAME(e.major_id, e.minor_id), N'') ELSE N'' END\n                WHEN 3 THEN N''\n                ELSE CONCAT(e.major_id, N':', e.minor_id)\n            END,\n            e.class_desc,\n            CASE e.class WHEN 1 THEN e.major_id END,\n            NULL,\n            CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))\n        FROM sys.extended_properties AS e\n\n        UNION ALL\n\n        SELECT\n            'database_ddl_trigger',\n            N'',\n            tr.name,\n            tr.type,\n            tr.object_id,\n            tr.create_date,\n            CONCAT(tr.is_disabled, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(max), m.definition)), 2))\n        FROM sys.triggers AS tr\n        LEFT JOIN sys.sql_modules AS m\n          ON m.object_id = tr.object_id\n        WHERE tr.parent_class = 0"
-PLANT_TOTAL = 600
+PLANT_TOTAL = 602
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -8242,6 +8258,7 @@ class LiveTests(unittest.TestCase):
 
         def body(code, text):
             self.assertEqual(code, 0, "the first install failed: " + text[:600])
+            restored = (None, "the restore did not run")
             try:
                 code, text = live_admin(f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = 100;\nGO\n")
                 self.assertEqual(code, 0, text[:300])
@@ -8259,7 +8276,9 @@ class LiveTests(unittest.TestCase):
                 v = twin_values(twin_print("copy", level(copy)) + twin_print("twin", level(t)))
                 self.assertEqual((v["copy"], v["twin"]), ("100", "100"), "the step changed the level of the copy or the twin")
             finally:
-                live_admin(f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = {int(original)};\nGO\n")
+                restored = live_admin(restore_level_sql(copy, original))
+            # Asserted after the finally, so a failure of the body above is the one that shows when both fail.
+            self.assertEqual(restored[0], 0, "the copy was not put back to level " + original + ": " + restored[1][:300])
         self.twin_with_modules(INSTALL_SQL, body)
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
@@ -8297,6 +8316,7 @@ class LiveTests(unittest.TestCase):
                    "SELECT CONCAT(N'R:trailing=', COUNT_BIG(*)) FROM #old AS o WHERE o.kind = N'partition_function' AND o.object_name = N'awl_xml_pf' "
                    "AND UNICODE(RIGHT(o.value, 1)) = 32;\n"
                    "GO\n")
+        restored = (None, "the restore did not run")
         try:
             code, text = live_admin(f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = 160;\nGO\n")
             self.assertEqual(code, 0, "the copy was not set to level 160: " + text[:300])
@@ -8313,7 +8333,9 @@ class LiveTests(unittest.TestCase):
         finally:
             live_admin("USE [" + copy + "];\nGO\nIF OBJECT_ID(N'dbo.[awl_xml_&<t>]') IS NOT NULL DROP TABLE dbo.[awl_xml_&<t>];\nGO\n"
                        "IF EXISTS (SELECT 1/0 FROM sys.partition_functions AS pf WHERE pf.name = N'awl_xml_pf') DROP PARTITION FUNCTION awl_xml_pf;\nGO\n")
-            live_admin(f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = {int(level)};\nGO\n")
+            restored = live_admin(restore_level_sql(copy, level))
+        # Asserted after the finally, so a failure of the body above is the one that shows when both fail.
+        self.assertEqual(restored[0], 0, "the copy was not put back to level " + level + ": " + restored[1][:300])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
     def test_a_rerun_over_the_twin_that_the_install_made_passes_and_leaves_it(self):
@@ -8824,6 +8846,23 @@ class LivePlantedDefectTests(unittest.TestCase):
                 with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}") as raised:
                     getattr(LiveTests(method), method)()
                 self.assertIn(shown, str(raised.exception), f"the case failed for the plant '{description}', but not with the compare of the values")
+
+    def test_each_live_case_that_sets_the_level_of_the_copy_fails_when_its_restore_fails(self):
+        # Issue 403: with the restore of the level asking for a level that the server does not have (1), the case fails with the message of its restore, and (2)
+        # the copy is put back to its own level here, so a failed restore leaves no later case at a level that is not the one of the copy.
+        copy = SETTINGS["database"]
+        level = twin_values(twin_print("level", f"(SELECT d.compatibility_level FROM sys.databases AS d WHERE d.name = N'{copy}')"))["level"]
+        for description, method in LIVE_LEVEL_RESTORE_PLANTS:
+            with self.subTest(defect=description), mock.patch(__name__ + ".restore_level_sql", lambda copy, level: restore_level_sql_real(copy, 999)):
+                try:
+                    with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}") as raised:
+                        getattr(LiveTests(method), method)()
+                    self.assertIn("was not put back to level", str(raised.exception), f"the case failed for the plant '{description}', but not with the message of its restore")
+                finally:
+                    code, text = live_admin(restore_level_sql_real(copy, level))
+                    self.assertEqual(code, 0, "the plant case did not put the copy back to level " + level + ": " + text[:300])
+        now = twin_values(twin_print("level", f"(SELECT d.compatibility_level FROM sys.databases AS d WHERE d.name = N'{copy}')"))["level"]
+        self.assertEqual(now, level, "the copy is not at the level it started at")
 
     def test_a_restore_of_the_harness_with_other_settings_is_seen(self):
         require_harness_options(self)
