@@ -2650,8 +2650,17 @@ whose current value is above the range until none is (the cycle walking). Then t
   index, default, statistic, permission, extended property and trigger, and its schema-bound views and functions with their indexes (the twin holds the indexes
   of the copy as of the last install or retake, for every table). An identity column cannot be updated, so the rows of its table go to a work table in the twin
   (SELECT ... INTO, with every column that an INSERT can set: not a computed column and not a rowversion column) with the identity column mapped through #ctl_w
-  (a value with no row there stays as it is, as the UPDATE below leaves it), the rows of the table are deleted, they are inserted again WITH (TABLOCK) under
+  (a value with no row there stays as it is, as the UPDATE below leaves it), the rows of the table are removed, they are inserted again WITH (TABLOCK) under
   SET IDENTITY_INSERT ON with an explicit column list, and the work table is dropped. The work table has a name with a new GUID in it, which no object of the copy has.
+  The rows are removed with TRUNCATE TABLE, which is minimally logged and deallocates the pages (a DELETE is logged row by row, and the insert that follows lands in a table
+  full of ghost rows of the same transaction), when the catalog of the twin, read before the statement, allows it, and never by catching an error (an error dooms the
+  transaction of the group). The catalog refuses TRUNCATE for a table with no rows, a table that a foreign key references, a table that a schema-bound object references
+  (sys.sql_expression_dependencies with is_schema_bound_reference = 1), and a table that is published for replication (is_replicated, is_merge_published), tracked by
+  CDC, system-versioned, a ledger table, memory-optimized, a FileTable, external, a node table or an edge table. The columns of sys.tables that an older version lacks
+  are read through COL_LENGTH and dynamic SQL, so that the batch compiles on every version. Any other table is deleted from with DELETE FROM. TRUNCATE sets the identity
+  back to its seed, so the last identity value of the table is read before the statement and, when the table had generated one, the identity is reseeded after the insert
+  with DBCC CHECKIDENT to the further of that value and the value after the insert, in the direction of the increment: the identity of the twin is what the DELETE leaves.
+  The stage line names the path: 'identity table <table> truncate' or 'identity table <table> delete'.
 - The other members are updated once each with a join to #ctl_w on the old value.
 The DELETE fires no trigger and no cascade: the batch before this one disabled every enabled DML trigger of the user tables and dropped every declared foreign
 key, so no trigger and no foreign key action stands in the way, and the database DDL trigger is disabled for the CREATE and the DROP of the work table.
@@ -2685,6 +2694,12 @@ DECLARE
     @columns nvarchar(max),
     @mapped nvarchar(max),
     @identity_on nvarchar(517),
+    @truncate bit,
+    @tests nvarchar(max),
+    @old numeric(38, 0),
+    @incr numeric(38, 0),
+    @cur numeric(38, 0),
+    @reseed numeric(38, 0),
     @names nvarchar(max),
     @err_number integer,
     @err_message nvarchar(2048),
@@ -2893,7 +2908,54 @@ BEGIN
                 PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' identity table ' + @target + N' work table' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 
                 SELECT
-                    @sql = @set + N'DELETE FROM ' + @target + N';';
+                    @tests =
+                        STUFF
+                        (
+                            (
+                                SELECT
+                                    N' OR ' + CONVERT(nvarchar(max), v.test)
+                                FROM
+                                (
+                                    VALUES
+                                        (N'is_replicated', N't.is_replicated = 1'),
+                                        (N'is_merge_published', N't.is_merge_published = 1'),
+                                        (N'is_tracked_by_cdc', N't.is_tracked_by_cdc = 1'),
+                                        (N'temporal_type', N't.temporal_type <> 0'),
+                                        (N'ledger_type', N't.ledger_type <> 0'),
+                                        (N'is_memory_optimized', N't.is_memory_optimized = 1'),
+                                        (N'is_filetable', N't.is_filetable = 1'),
+                                        (N'is_external', N't.is_external = 1'),
+                                        (N'is_node', N't.is_node = 1'),
+                                        (N'is_edge', N't.is_edge = 1')
+                                ) AS v (col, test)
+                                WHERE COL_LENGTH(N'sys.tables', v.col) IS NOT NULL
+                                FOR XML PATH(N''), TYPE
+                            ).value(N'./text()[1]', N'nvarchar(max)'),
+                            1,
+                            4,
+                            N''
+                        );
+
+                SELECT
+                    @sql =
+                        @set + N'SELECT @truncate = CASE WHEN EXISTS (SELECT 1 FROM ' + @target + N') '
+                        + N'AND NOT EXISTS (SELECT 1 FROM sys.tables AS t WHERE t.object_id = @objid AND (' + @tests + N')) '
+                        + N'AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys AS f WHERE f.referenced_object_id = @objid) '
+                        + N'AND NOT EXISTS (SELECT 1 FROM sys.sql_expression_dependencies AS d WHERE d.referenced_id = @objid AND d.is_schema_bound_reference = 1) '
+                        + N'THEN 1 ELSE 0 END, '
+                        + N'@old = (SELECT CONVERT(numeric(38, 0), i.last_value) FROM sys.identity_columns AS i WHERE i.object_id = @objid), '
+                        + N'@incr = (SELECT CONVERT(numeric(38, 0), i.increment_value) FROM sys.identity_columns AS i WHERE i.object_id = @objid);';
+
+                EXECUTE [$(control_db)].sys.sp_executesql
+                    @sql,
+                    N'@objid integer, @truncate bit OUTPUT, @old numeric(38, 0) OUTPUT, @incr numeric(38, 0) OUTPUT',
+                    @objid = @objid,
+                    @truncate = @truncate OUTPUT,
+                    @old = @old OUTPUT,
+                    @incr = @incr OUTPUT;
+
+                SELECT
+                    @sql = @set + CASE WHEN @truncate = 1 THEN N'TRUNCATE TABLE ' ELSE N'DELETE FROM ' END + @target + N';';
 
                 EXECUTE [$(control_db)].sys.sp_executesql
                     @sql;
@@ -2905,7 +2967,7 @@ BEGIN
                     s.tick = SYSDATETIME()
                 FROM #ctl_state AS s;
 
-                PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' identity table ' + @target + N' delete' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+                PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' identity table ' + @target + CASE WHEN @truncate = 1 THEN N' truncate' ELSE N' delete' END + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 
                 SELECT
                     @identity_on = @target;
@@ -2930,6 +2992,32 @@ BEGIN
 
                 SELECT
                     @identity_on = NULL;
+
+                IF @truncate = 1
+                AND @old IS NOT NULL
+                BEGIN
+                    SELECT
+                        @sql = @set + N'SELECT @cur = CONVERT(numeric(38, 0), IDENT_CURRENT(N''' + REPLACE(@target, N'''', N'''''') + N'''));';
+
+                    EXECUTE [$(control_db)].sys.sp_executesql
+                        @sql,
+                        N'@cur numeric(38, 0) OUTPUT',
+                        @cur = @cur OUTPUT;
+
+                    SELECT
+                        @reseed =
+                            CASE
+                                WHEN @incr > 0 AND @cur > @old THEN @cur
+                                WHEN @incr < 0 AND @cur < @old THEN @cur
+                                ELSE @old
+                            END;
+
+                    SELECT
+                        @sql = @set + N'DBCC CHECKIDENT (N''' + REPLACE(@target, N'''', N'''''') + N''', RESEED, ' + CONVERT(nvarchar(40), @reseed) + N') WITH NO_INFOMSGS;';
+
+                    EXECUTE [$(control_db)].sys.sp_executesql
+                        @sql;
+                END;
 
                 SELECT
                     @sql = @set + N'DROP TABLE dbo.' + QUOTENAME(@work) + N';';
