@@ -8049,6 +8049,23 @@ class LiveTests(unittest.TestCase):
 
     TWIN_NEEDS = "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made"
 
+    TWIN_STAGES = ("setup before the backup", "backup of the copy", "restore of the twin", "removal of the backup file and recovery model SIMPLE", "removal of the agents",
+                   "columns, groups and ranges, and the round keys", "drop of the foreign keys and triggers", "foreign keys made again", "triggers enabled again",
+                   "proof that the agents cannot reach the twin", "snapshot row of the twin", "total")
+
+    def assert_twin_stage_lines(self, text, identity_table=None):
+        """#398: a build of the twin prints one line for each stage, in the form 'Twin build: <stage> <n> ms', for each group its distinct values, its permutation and its commit, for an
+        identity table its work table, delete, insert and the drop of its work table, and the size of the log file of the twin and its used space in MB."""
+        for stage in self.TWIN_STAGES:
+            self.assertRegex(text, r"(?m)^Twin build: " + re.escape(stage) + r" \d+ ms\s*$", "no stage line for " + stage + ": " + text[:600])
+        for part in (r"distinct values \(\d+ values\)", r"permutation \(\d+ values\)", r"commit"):
+            self.assertRegex(text, r"(?m)^Twin build: group \d+ " + part + r" \d+ ms\s*$", "no group line for " + part)
+        if identity_table:
+            for part in ("work table", "delete", "insert", "drop of the work table"):
+                self.assertRegex(text, r"(?m)^Twin build: group \d+ identity table " + re.escape(identity_table) + " " + re.escape(part) + r" \d+ ms\s*$", "no identity line for " + part)
+        self.assertRegex(text, r"(?m)^Twin build: log file of the twin \d+(\.\d+)? MB size, \d+(\.\d+)? MB used\s*$", "no line for the log file of the twin")
+
+
     def twin_with_tables(self, install_sql, body):
         """Makes the two tables of TWIN_TABLES in the copy, installs with the snapshot taken again, calls body, and puts the copy and the twin back (#395)."""
         db = SETTINGS["database"]
@@ -8072,6 +8089,7 @@ class LiveTests(unittest.TestCase):
         key still join, with the same parent for each child."""
         def body(code, text):
             self.assertEqual(code, 0, "the install failed: " + text[:600])
+            self.assert_twin_stage_lines(text, "[dbo].[awl_ctl_parent]")
             v = twin_values(twin_change_sql())
             self.assertEqual(v["identity"], "1", "the Id of the identity table has lost its IDENTITY property in the twin")
             self.assertEqual(v["distinct"], v["rows"], "the Ids of the twin are not unique")
@@ -8200,12 +8218,14 @@ class LiveTests(unittest.TestCase):
     def test_a_rerun_over_the_twin_that_the_install_made_passes_and_leaves_it(self):
         code, text = self.run_install_sql(retake=1)
         self.assertEqual(code, 0, "the first install failed: " + text[:600])
+        self.assert_twin_stage_lines(text)
         code, text = self.run_install_sql(retake=0)
         self.assertEqual(code, 0, "the rerun over the twin failed: " + text[:600])
         self.assertIn("left as it is", text)
         code, text = self.run_install_sql(retake=1)
         self.assertEqual(code, 0, "the retake over the twin failed: " + text[:600])
         self.assertIn("built in", text)
+        self.assert_twin_stage_lines(text)
 
 
 # #391, part 2a: the compare of the catalog before the variants. A live case that changes the copy and then runs the step would be refused by it,

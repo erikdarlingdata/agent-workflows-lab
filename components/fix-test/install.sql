@@ -1470,6 +1470,8 @@ The twin (#395). The twin is a second database, control_db, made from the copy a
 time columns of its user tables changed by a keyed permutation. A second run of the compare on it shows that a variant reads the data and does
 not type or compute the rows of the original (the second part of #395, in the step). It is made at the first install and again at each run with
 retake_snapshot=1, and a rerun with retake_snapshot=0 over a twin that this script made leaves it as it is. The twin is the same size as the copy.
+The build prints one line for each of its stages, in the form 'Twin build: <stage> <n> ms' (the time since the line before it), and at the end the total and the size of the
+log file of the twin and its used space in MB, so that a run on a large copy shows which stage costs the most. No key and no key-derived value is in a printed line.
 The batches of the twin come after the snapshot of the copy, so a twin is always made from a copy that has its snapshot.
 
 The first batch refuses a stranger: a database of the name of the twin that does not hold the extended property fix_test_control_twin with the
@@ -1501,7 +1503,8 @@ CREATE TABLE
     #ctl_state
 (
     build bit NOT NULL,
-    started datetime2(3) NOT NULL
+    started datetime2(3) NOT NULL,
+    tick datetime2(7) NOT NULL
 );
 
 CREATE TABLE
@@ -1576,7 +1579,8 @@ INSERT
     #ctl_state
 (
     build,
-    started
+    started,
+    tick
 )
 SELECT
     build =
@@ -1596,7 +1600,8 @@ SELECT
             THEN 1
             ELSE 0
         END,
-    started = SYSDATETIME();
+    started = SYSDATETIME(),
+    tick = SYSDATETIME();
 GO
 
 /*
@@ -1617,7 +1622,8 @@ DECLARE
     @other bigint,
     @sql nvarchar(max),
     @cutoff datetime = DATEADD(DAY, 1, GETDATE()),
-    @exists_file integer = 0;
+    @exists_file integer = 0,
+    @ms bigint;
 
 IF @build = 1
 BEGIN
@@ -1692,14 +1698,41 @@ BEGIN
         ALTER DATABASE [$(control_db)] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
     END;
 
+    UPDATE
+        s
+    SET
+        @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+        s.tick = SYSDATETIME()
+    FROM #ctl_state AS s;
+
+    PRINT N'Twin build: ' + N'setup before the backup' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+
     BEGIN TRY
         BACKUP DATABASE [$(copy_db)] TO DISK = @file WITH COPY_ONLY, INIT, FORMAT;
+
+        UPDATE
+            s
+        SET
+            @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+            s.tick = SYSDATETIME()
+        FROM #ctl_state AS s;
+
+        PRINT N'Twin build: ' + N'backup of the copy' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 
         SELECT
             @sql = N'RESTORE DATABASE [$(control_db)] FROM DISK = N''' + REPLACE(@file, N'''', N'''''') + N''' WITH REPLACE, ' + @moves + N';';
 
         EXECUTE sys.sp_executesql
             @sql;
+
+        UPDATE
+            s
+        SET
+            @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+            s.tick = SYSDATETIME()
+        FROM #ctl_state AS s;
+
+        PRINT N'Twin build: ' + N'restore of the twin' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
     END TRY
     BEGIN CATCH
         EXECUTE master.sys.xp_delete_file 0, @backup_dir, N'fttwin', @cutoff, 0;
@@ -1729,6 +1762,15 @@ BEGIN
     PRINT N'fix-test twin: backup file removed after the restore: ' + CASE WHEN @exists_file = 0 THEN N'yes' ELSE N'NO, remove ' + @file + N' by hand' END;
 
     ALTER DATABASE [$(control_db)] SET RECOVERY SIMPLE;
+
+    UPDATE
+        s
+    SET
+        @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+        s.tick = SYSDATETIME()
+    FROM #ctl_state AS s;
+
+    PRINT N'Twin build: ' + N'removal of the backup file and recovery model SIMPLE' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 END;
 GO
 
@@ -1742,7 +1784,8 @@ and made again, so that no other right of the copy's user comes with it. Then th
 DECLARE
     @build bit = (SELECT s.build FROM #ctl_state AS s),
     @marker nvarchar(4000) = CONVERT(nvarchar(128), SERVERPROPERTY(N'ServerName')) + N'/' + DB_NAME(DB_ID(N'$(copy_db)')),
-    @twin_mark nvarchar(4000) = CONVERT(nvarchar(128), SERVERPROPERTY(N'ServerName')) + N'/' + N'$(control_db)';
+    @twin_mark nvarchar(4000) = CONVERT(nvarchar(128), SERVERPROPERTY(N'ServerName')) + N'/' + N'$(control_db)',
+    @ms bigint;
 
 IF @build = 1
 BEGIN
@@ -1928,6 +1971,15 @@ END;
         N'@marker nvarchar(4000), @twin_mark nvarchar(4000)',
         @marker = @marker,
         @twin_mark = @twin_mark;
+
+    UPDATE
+        s
+    SET
+        @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+        s.tick = SYSDATETIME()
+    FROM #ctl_state AS s;
+
+    PRINT N'Twin build: ' + N'removal of the agents' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 END;
 GO
 
@@ -1954,7 +2006,8 @@ to #ctl_keys.
   left out: a permutation keeps the values distinct. The tables are kept as they are, with their keys, check constraints, indexes and views; the foreign keys are made again.
 */
 DECLARE
-    @build bit = (SELECT s.build FROM #ctl_state AS s);
+    @build bit = (SELECT s.build FROM #ctl_state AS s),
+    @ms bigint;
 
 IF @build = 1
 BEGIN
@@ -2269,6 +2322,15 @@ BEGIN
     FROM #ctl_groups AS g
     WHERE g.left_out IS NULL
     AND   g.span IS NOT NULL;
+
+    UPDATE
+        s
+    SET
+        @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+        s.tick = SYSDATETIME()
+    FROM #ctl_state AS s;
+
+    PRINT N'Twin build: ' + N'columns, groups and ranges, and the round keys' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 END;
 GO
 
@@ -2282,7 +2344,8 @@ trigger and no cascade.
 */
 DECLARE
     @build bit = (SELECT s.build FROM #ctl_state AS s),
-    @sql nvarchar(max);
+    @sql nvarchar(max),
+    @ms bigint;
 
 IF @build = 1
 BEGIN
@@ -2393,6 +2456,15 @@ BEGIN
         EXECUTE [$(control_db)].sys.sp_executesql
             @sql;
     END;
+
+    UPDATE
+        s
+    SET
+        @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+        s.tick = SYSDATETIME()
+    FROM #ctl_state AS s;
+
+    PRINT N'Twin build: ' + N'drop of the foreign keys and triggers' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 END;
 GO
 
@@ -2439,7 +2511,9 @@ DECLARE
     @identity_on nvarchar(517),
     @names nvarchar(max),
     @err_number integer,
-    @err_message nvarchar(2048);
+    @err_message nvarchar(2048),
+    @ms bigint,
+    @distinct_count bigint;
 
 IF @build = 1
 BEGIN
@@ -2499,6 +2573,19 @@ BEGIN
             @lo = @lo;
 
         SELECT
+            @distinct_count = COUNT_BIG(*)
+        FROM #ctl_w AS w;
+
+        UPDATE
+            s
+        SET
+            @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+            s.tick = SYSDATETIME()
+        FROM #ctl_state AS s;
+
+        PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' distinct values (' + CONVERT(nvarchar(20), @distinct_count) + N' values)' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+
+        SELECT
             @m = CONVERT(nvarchar(30), POWER(CONVERT(bigint, 2), @h)),
             @mask = CONVERT(nvarchar(30), POWER(CONVERT(bigint, 2), @h) - 1);
 
@@ -2520,6 +2607,15 @@ BEGIN
             N'@g integer, @span bigint',
             @g = @g,
             @span = @span;
+
+        UPDATE
+            s
+        SET
+            @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+            s.tick = SYSDATETIME()
+        FROM #ctl_state AS s;
+
+        PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' permutation (' + CONVERT(nvarchar(20), @distinct_count) + N' values)' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 
         SELECT
             @identity_on = NULL;
@@ -2587,11 +2683,29 @@ BEGIN
                 EXECUTE [$(control_db)].sys.sp_executesql
                     @sql;
 
+                UPDATE
+                    s
+                SET
+                    @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+                    s.tick = SYSDATETIME()
+                FROM #ctl_state AS s;
+
+                PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' identity table ' + @target + N' work table' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+
                 SELECT
                     @sql = @set + N'DELETE FROM ' + @target + N';';
 
                 EXECUTE [$(control_db)].sys.sp_executesql
                     @sql;
+
+                UPDATE
+                    s
+                SET
+                    @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+                    s.tick = SYSDATETIME()
+                FROM #ctl_state AS s;
+
+                PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' identity table ' + @target + N' delete' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 
                 SELECT
                     @identity_on = @target;
@@ -2605,6 +2719,15 @@ BEGIN
                 EXECUTE [$(control_db)].sys.sp_executesql
                     @sql;
 
+                UPDATE
+                    s
+                SET
+                    @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+                    s.tick = SYSDATETIME()
+                FROM #ctl_state AS s;
+
+                PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' identity table ' + @target + N' insert' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+
                 SELECT
                     @identity_on = NULL;
 
@@ -2613,6 +2736,15 @@ BEGIN
 
                 EXECUTE [$(control_db)].sys.sp_executesql
                     @sql;
+
+                UPDATE
+                    s
+                SET
+                    @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+                    s.tick = SYSDATETIME()
+                FROM #ctl_state AS s;
+
+                PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' identity table ' + @target + N' drop of the work table' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
             END;
 
             /*
@@ -2656,7 +2788,25 @@ BEGIN
                     @lo = @lo;
             END;
 
+            UPDATE
+                s
+            SET
+                @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+                s.tick = SYSDATETIME()
+            FROM #ctl_state AS s;
+
+            PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' update of the other members' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+
             COMMIT TRANSACTION;
+
+            UPDATE
+                s
+            SET
+                @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+                s.tick = SYSDATETIME()
+            FROM #ctl_state AS s;
+
+            PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' commit' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
         END TRY
         BEGIN CATCH
             SELECT
@@ -2724,7 +2874,8 @@ DECLARE
     @left nvarchar(max),
     @left_count bigint,
     @changed bigint,
-    @groups bigint;
+    @groups bigint,
+    @ms bigint;
 
 IF @build = 1
 BEGIN
@@ -2737,6 +2888,15 @@ BEGIN
         EXECUTE [$(control_db)].sys.sp_executesql
             @sql;
     END;
+
+    UPDATE
+        s
+    SET
+        @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+        s.tick = SYSDATETIME()
+    FROM #ctl_state AS s;
+
+    PRINT N'Twin build: ' + N'foreign keys made again' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 
     SELECT
         @sql = NULL;
@@ -2769,6 +2929,15 @@ BEGIN
         EXECUTE [$(control_db)].sys.sp_executesql
             N'ENABLE TRIGGER fix_test_no_switch ON DATABASE;';
     END;
+
+    UPDATE
+        s
+    SET
+        @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+        s.tick = SYSDATETIME()
+    FROM #ctl_state AS s;
+
+    PRINT N'Twin build: ' + N'triggers enabled again' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 
     SELECT
         @left_count = COUNT_BIG(*),
@@ -2808,7 +2977,8 @@ DECLARE
     @login sysname,
     @access integer,
     @use integer,
-    @message nvarchar(2048);
+    @message nvarchar(2048),
+    @ms bigint;
 
 WHILE @i <= @max
 BEGIN
@@ -2849,6 +3019,18 @@ BEGIN
     SELECT
         @i += 1;
 END;
+
+IF (SELECT s.build FROM #ctl_state AS s) = 1
+BEGIN
+    UPDATE
+        s
+    SET
+        @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+        s.tick = SYSDATETIME()
+    FROM #ctl_state AS s;
+
+    PRINT N'Twin build: ' + N'proof that the agents cannot reach the twin' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+END;
 GO
 
 /*
@@ -2867,7 +3049,8 @@ DECLARE
             d.create_date
         FROM sys.databases AS d
         WHERE d.database_id = DB_ID()
-    );
+    ),
+    @ms bigint;
 
 IF @twin_build = 1
 BEGIN
@@ -3132,21 +3315,41 @@ BEGIN
           ON m.object_id = tr.object_id
         WHERE tr.parent_class = 0
     ) AS s;
+
+    UPDATE
+        s
+    SET
+        @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+        s.tick = SYSDATETIME()
+    FROM #ctl_state AS s;
+
+    PRINT N'Twin build: ' + N'snapshot row of the twin' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 END;
 GO
 
 /*
-Back in the copy for the batches that follow, which read it. The time of the twin (backup, restore and change) is printed, and the round keys are dropped.
+Back in the copy for the batches that follow, which read it. The total time of the twin and the size of its log file with its used space (sys.database_files and
+sys.dm_db_log_space_usage, read in the twin) are printed after the lines of the stages, and the round keys are dropped.
 */
 USE [$(copy_db)];
 GO
 
 DECLARE
     @started datetime2(3) = (SELECT s.started FROM #ctl_state AS s),
-    @twin_built bit = (SELECT s.build FROM #ctl_state AS s);
+    @twin_built bit = (SELECT s.build FROM #ctl_state AS s),
+    @log_size decimal(19,1),
+    @log_used decimal(19,1);
 
 IF @twin_built = 1
 BEGIN
+    EXECUTE [$(control_db)].sys.sp_executesql
+        N'SELECT @size_mb = (SELECT CONVERT(decimal(19,1), SUM(f.size) * 8 / 1024.0) FROM sys.database_files AS f WHERE f.type = 1), @used_mb = (SELECT CONVERT(decimal(19,1), u.used_log_space_in_bytes / 1048576.0) FROM sys.dm_db_log_space_usage AS u);',
+        N'@size_mb decimal(19,1) OUTPUT, @used_mb decimal(19,1) OUTPUT',
+        @size_mb = @log_size OUTPUT,
+        @used_mb = @log_used OUTPUT;
+
+    PRINT N'Twin build: total ' + CONVERT(nvarchar(20), DATEDIFF(MILLISECOND, @started, SYSDATETIME())) + N' ms';
+    PRINT N'Twin build: log file of the twin ' + CONVERT(nvarchar(30), @log_size) + N' MB size, ' + CONVERT(nvarchar(30), @log_used) + N' MB used';
     PRINT N'fix-test twin: built in ' + CONVERT(nvarchar(20), DATEDIFF(MILLISECOND, @started, SYSDATETIME())) + N' ms';
 END;
 ELSE
