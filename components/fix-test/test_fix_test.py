@@ -5388,7 +5388,7 @@ def offline_plant_miss(description, name, old, new, case, reason):
 
 class PlantedDefectTests(unittest.TestCase):
     def test_the_number_of_planted_defects_is_pinned(self):
-        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS) + len(LIVE_CATALOG_PLANTS) + len(LIVE_CONTROL_PLANTS), PLANT_TOTAL)
+        self.assertEqual(len(DEFECTS) + len(RIGHTS_PLANTS) + len(INSTALL_PLANTS) + len(HARNESS_OPTIONS_PLANTS) + len(HARNESS_LEFTOVERS_PLANTS) + len(OFFLINE_INSTALL_PLANTS) + len(FAKE_CUT_PLANTS) + len(PROCESS_FAKE_PLANTS) + len(HELPER_PLANTS) + len(LIVE_UNNAMED_PLANTS) + len(LIVE_CATALOG_PLANTS) + len(LIVE_CONTROL_PLANTS) + len(LIVE_PARITY_PLANTS), PLANT_TOTAL)
         self.assertEqual(len(RIGHTS_PLANTS), len(fix_test.RIGHTS_CHECKS))
 
     def test_each_planted_defect_fails_its_case(self):
@@ -6200,10 +6200,19 @@ LIVE_CONTROL_PLANTS = [
     ("V395-L2 the witness is not read, so a vacuous control counts a variant",
      "control_verdict", lambda: planted_function("control_verdict", 'if witness["results_match"] != "NO":', "if False:"), "test_a_vacuous_control_counts_nothing", "[2]"),
 ]
+# Issue 401: the live case that compares the old catalog text with fix_test.CATALOG_SELECT compares the values as bytes. Each plant changes CATALOG_SELECT for
+# the run of that case alone: (description, the text of CATALOG_SELECT, its change, the case that must fail, what its failure must hold). A boundary list with one
+# trailing space more is equal to the old one in a binary collation, so only the byte compare fails the case.
+LIVE_PARITY_PLANTS = [
+    ("C401-1 the new text gives the boundary list of a partition function one trailing space more",
+     "                    N''\n                )\n            )\n        FROM sys.partition_functions AS pf",
+     "                    N''\n                ) + N' '\n            )\n        FROM sys.partition_functions AS pf",
+     "test_the_catalog_select_with_for_xml_path_gives_the_text_of_the_one_with_within_group", "the two catalog texts differ in some row"),
+]
 # The catalog SELECT of the step as it was before the ordered lists were built with FOR XML PATH (issue 399): STRING_AGG ... WITHIN GROUP. The live case that
 # compares it with fix_test.CATALOG_SELECT keeps it as text, so the identical output of the two is proven and not assumed.
 OLD_CATALOG_SELECT = "        SELECT\n            kind = 'object',\n            schema_name = SCHEMA_NAME(o.schema_id),\n            object_name = o.name,\n            object_type = o.type,\n            object_id = o.object_id,\n            create_date = o.create_date,\n            value = CONVERT(nvarchar(max), NULL)\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'columns',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            (\n                SELECT\n                    STRING_AGG\n                    (\n                        CONVERT\n                        (\n                            nvarchar(max),\n                            CONCAT\n                            (\n                                c.column_id, N':', c.name, N':', c.user_type_id, N':', c.max_length, N':', c.precision, N':', c.scale, N':',\n                                c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',\n                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)\n                            )\n                        ),\n                        N','\n                    )\n                    WITHIN GROUP (ORDER BY c.column_id)\n                FROM sys.columns AS c\n                LEFT JOIN sys.computed_columns AS cc\n                  ON  cc.object_id = c.object_id\n                  AND cc.column_id = c.column_id\n                WHERE c.object_id = o.object_id\n            )\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n\n        UNION ALL\n\n        SELECT\n            'module',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)\n        FROM sys.sql_modules AS m\n        JOIN sys.objects AS o\n          ON o.object_id = m.object_id\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'row_count',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(30), SUM(p.rows)),\n                N':' +\n                STRING_AGG\n                (\n                    CASE\n                        WHEN o.type = 'U'\n                        THEN CONVERT(nvarchar(max), p.hobt_id)\n                    END,\n                    N','\n                )\n                WITHIN GROUP (ORDER BY p.partition_number)\n            )\n        FROM sys.objects AS o\n        JOIN sys.partitions AS p\n          ON  p.object_id = o.object_id\n          AND p.index_id IN (0, 1)\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n        GROUP BY\n            o.schema_id,\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date\n\n        UNION ALL\n\n        SELECT\n            'schema',\n            sc.name,\n            N'',\n            N'SCHEMA',\n            NULL,\n            NULL,\n            USER_NAME(sc.principal_id)\n        FROM sys.schemas AS sc\n        WHERE sc.schema_id < 16384\n        AND   sc.name NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest')\n\n        UNION ALL\n\n        SELECT\n            'type',\n            SCHEMA_NAME(t.schema_id),\n            t.name,\n            N'TYPE',\n            NULL,\n            NULL,\n            CONCAT(t.user_type_id, N':', t.system_type_id, N':', t.max_length, N':', t.precision, N':', t.scale, N':', t.is_nullable, N':', t.is_table_type)\n        FROM sys.types AS t\n        WHERE t.is_user_defined = 1\n\n        UNION ALL\n\n        SELECT\n            'xml_schema_collection',\n            SCHEMA_NAME(x.schema_id),\n            x.name,\n            N'XML SCHEMA COLLECTION',\n            NULL,\n            x.create_date,\n            CONVERT(nvarchar(20), x.xml_collection_id)\n        FROM sys.xml_schema_collections AS x\n        WHERE x.schema_id <> SCHEMA_ID(N'sys')\n\n        UNION ALL\n\n        SELECT\n            'partition_function',\n            N'',\n            pf.name,\n            N'PARTITION FUNCTION',\n            NULL,\n            pf.create_date,\n            CONCAT\n            (\n                pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',\n                (\n                    SELECT\n                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)\n                    FROM sys.partition_range_values AS r\n                    WHERE r.function_id = pf.function_id\n                )\n            )\n        FROM sys.partition_functions AS pf\n\n        UNION ALL\n\n        SELECT\n            'partition_scheme',\n            N'',\n            ps.name,\n            N'PARTITION SCHEME',\n            NULL,\n            NULL,\n            CONCAT(ps.data_space_id, N':', ps.function_id)\n        FROM sys.partition_schemes AS ps\n\n        UNION ALL\n\n        SELECT\n            'sequence',\n            SCHEMA_NAME(q.schema_id),\n            q.name,\n            q.type,\n            q.object_id,\n            q.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(100), q.start_value), N':', CONVERT(nvarchar(100), q.increment), N':', CONVERT(nvarchar(100), q.minimum_value), N':',\n                CONVERT(nvarchar(100), q.maximum_value), N':', q.is_cycling, N':', q.user_type_id\n            )\n        FROM sys.sequences AS q\n\n        UNION ALL\n\n        SELECT\n            'synonym',\n            SCHEMA_NAME(sy.schema_id),\n            sy.name,\n            sy.type,\n            sy.object_id,\n            sy.create_date,\n            sy.base_object_name\n        FROM sys.synonyms AS sy\n\n        UNION ALL\n\n        SELECT\n            'extended_property',\n            ISNULL(CASE e.class WHEN 1 THEN OBJECT_SCHEMA_NAME(e.major_id) WHEN 3 THEN SCHEMA_NAME(e.major_id) END, N''),\n            CASE e.class\n                WHEN 0 THEN N''\n                WHEN 1 THEN ISNULL(OBJECT_NAME(e.major_id), N'') + CASE WHEN e.minor_id > 0 THEN N'.' + ISNULL(COL_NAME(e.major_id, e.minor_id), N'') ELSE N'' END\n                WHEN 3 THEN N''\n                ELSE CONCAT(e.major_id, N':', e.minor_id)\n            END,\n            e.class_desc,\n            CASE e.class WHEN 1 THEN e.major_id END,\n            NULL,\n            CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))\n        FROM sys.extended_properties AS e\n\n        UNION ALL\n\n        SELECT\n            'database_ddl_trigger',\n            N'',\n            tr.name,\n            tr.type,\n            tr.object_id,\n            tr.create_date,\n            CONCAT(tr.is_disabled, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(max), m.definition)), 2))\n        FROM sys.triggers AS tr\n        LEFT JOIN sys.sql_modules AS m\n          ON m.object_id = tr.object_id\n        WHERE tr.parent_class = 0"
-PLANT_TOTAL = 599
+PLANT_TOTAL = 600
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -8255,14 +8264,17 @@ class LiveTests(unittest.TestCase):
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
     def test_the_catalog_select_with_for_xml_path_gives_the_text_of_the_one_with_within_group(self):
-        """Issue 399: the old catalog SELECT (STRING_AGG ... WITHIN GROUP, kept as text above) and fix_test.CATALOG_SELECT give the same rows, value for value in a
-        binary collation, over the copy and a table of its own with a column name and a string partition boundary that hold an ampersand, a less-than, a
-        greater-than, a carriage return, a line feed, a tab, quotes, brackets and letters that are not ASCII (made with NCHAR). Run at the level of the copy."""
+        """Issues 399 and 401: the old catalog SELECT (STRING_AGG ... WITHIN GROUP, kept as text above) and fix_test.CATALOG_SELECT give the same rows, value for
+        value as bytes (a compare in a binary collation pads a trailing space and does not see it), over the copy and a table of its own with a column name and
+        a string partition boundary that hold an ampersand, a less-than, a greater-than, a carriage return, a line feed, a tab, quotes, brackets and letters
+        that are not ASCII (made with NCHAR), and a boundary that ends in a space. The old text does not compile at level 100 (the level that the StackOverflow2013 download
+        attaches at), so the case sets the copy to 160 for the compare and puts it back to the level that it read."""
         copy = SETTINGS["database"]
+        level = twin_values(twin_print("level", f"(SELECT d.compatibility_level FROM sys.databases AS d WHERE d.name = N'{copy}')"))["level"]
         make = ("USE [" + copy + "];\nGO\nSET QUOTED_IDENTIFIER ON;\nDECLARE\n"
                 "    @b1 nvarchar(60) = CONCAT(N'b&<>', NCHAR(13), NCHAR(9), NCHAR(233), N'q'),\n"
                 "    @b2 nvarchar(60) = CONCAT(N'c\"', N'''', N'[]', NCHAR(10), NCHAR(960)),\n"
-                "    @b3 nvarchar(60) = N'dz',\n"
+                "    @b3 nvarchar(60) = N'dz ',\n"
                 "    @c1 sysname = CONCAT(N'a&b<c>', NCHAR(13), NCHAR(10), NCHAR(9), N'\"''[]', NCHAR(233)),\n"
                 "    @c2 sysname = CONCAT(N'c2 ', NCHAR(960), N']x'),\n"
                 "    @t sysname = N'awl_xml_&<t>',\n    @sql nvarchar(max);\n"
@@ -8277,13 +8289,17 @@ class LiveTests(unittest.TestCase):
                    "SELECT CONCAT(N'R:bad=', COUNT_BIG(*)) FROM #old AS o FULL JOIN #new AS n ON n.kind = o.kind AND ISNULL(n.schema_name, N'') = ISNULL(o.schema_name, N'')\n"
                    "  AND n.object_name COLLATE Latin1_General_100_BIN2 = o.object_name COLLATE Latin1_General_100_BIN2 AND ISNULL(n.object_id, 0) = ISNULL(o.object_id, 0)\n"
                    "WHERE o.kind IS NULL OR n.kind IS NULL OR (o.value IS NULL AND n.value IS NOT NULL) OR (o.value IS NOT NULL AND n.value IS NULL)\n"
-                   "   OR o.value COLLATE Latin1_General_100_BIN2 <> n.value COLLATE Latin1_General_100_BIN2;\n"
+                   "   OR CONVERT(varbinary(max), o.value) <> CONVERT(varbinary(max), n.value) OR DATALENGTH(o.value) <> DATALENGTH(n.value);\n"
                    "SELECT CONCAT(N'R:column=', COUNT_BIG(*)) FROM #new AS n WHERE n.kind = N'columns' AND n.object_name = N'awl_xml_&<t>' AND CHARINDEX(N'&', n.value) > 0 "
                    "AND CHARINDEX(NCHAR(13), n.value) > 0 AND CHARINDEX(NCHAR(9), n.value) > 0 AND CHARINDEX(NCHAR(960), n.value) > 0;\n"
                    "SELECT CONCAT(N'R:boundary=', COUNT_BIG(*)) FROM #new AS n WHERE n.kind = N'partition_function' AND n.object_name = N'awl_xml_pf' "
                    "AND CHARINDEX(CONCAT(N'b&<>', NCHAR(13), NCHAR(9), NCHAR(233), N'q', N','), n.value) > 0;\n"
+                   "SELECT CONCAT(N'R:trailing=', COUNT_BIG(*)) FROM #old AS o WHERE o.kind = N'partition_function' AND o.object_name = N'awl_xml_pf' "
+                   "AND UNICODE(RIGHT(o.value, 1)) = 32;\n"
                    "GO\n")
         try:
+            code, text = live_admin(f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = 160;\nGO\n")
+            self.assertEqual(code, 0, "the copy was not set to level 160: " + text[:300])
             code, text = live_admin(make)
             self.assertEqual(code, 0, "the table of the case was not made: " + text[:600])
             code, text = live_admin(compare)
@@ -8293,9 +8309,11 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(v["bad"], "0", "the two catalog texts differ in some row")
             self.assertEqual(v["column"], "1", "the column list of the table with the special characters does not hold them")
             self.assertEqual(v["boundary"], "1", "the boundary values of the partition function do not hold the special characters")
+            self.assertEqual(v["trailing"], "1", "the last boundary value of the partition function does not end in a space in the old text, so the byte compare has none to see")
         finally:
             live_admin("USE [" + copy + "];\nGO\nIF OBJECT_ID(N'dbo.[awl_xml_&<t>]') IS NOT NULL DROP TABLE dbo.[awl_xml_&<t>];\nGO\n"
                        "IF EXISTS (SELECT 1/0 FROM sys.partition_functions AS pf WHERE pf.name = N'awl_xml_pf') DROP PARTITION FUNCTION awl_xml_pf;\nGO\n")
+            live_admin(f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = {int(level)};\nGO\n")
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
     def test_a_rerun_over_the_twin_that_the_install_made_passes_and_leaves_it(self):
@@ -8796,6 +8814,16 @@ class LivePlantedDefectTests(unittest.TestCase):
                 with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}") as raised:
                     getattr(LiveTests(method), method)()
                 self.assertIn(shown, str(raised.exception), f"the wrong variant did not match under the planted defect '{description}'")
+
+    def test_each_live_case_of_the_parity_fails_when_the_new_text_changes_a_value(self):
+        # Issue 401: the new catalog text gives a boundary list one trailing space more than the old text does. A compare in a binary collation does not see
+        # it, so the case fails only because it compares the values as bytes.
+        for description, old, new, method, shown in LIVE_PARITY_PLANTS:
+            self.assertEqual(fix_test.CATALOG_SELECT.count(old), 1, f"the plant '{description}' does not match CATALOG_SELECT")
+            with self.subTest(defect=description), mock.patch.object(fix_test, "CATALOG_SELECT", fix_test.CATALOG_SELECT.replace(old, new)):
+                with self.assertRaises(AssertionError, msg=f"the planted defect '{description}' was not caught by {method}") as raised:
+                    getattr(LiveTests(method), method)()
+                self.assertIn(shown, str(raised.exception), f"the case failed for the plant '{description}', but not with the compare of the values")
 
     def test_a_restore_of_the_harness_with_other_settings_is_seen(self):
         require_harness_options(self)
