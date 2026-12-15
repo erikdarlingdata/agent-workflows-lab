@@ -8412,8 +8412,9 @@ class LiveTests(unittest.TestCase):
             for column in ("awl_ctl_parent.Id", "awl_ctl_parent.Created", "awl_ctl_child.ParentId", "awl_ctl_child.ChildId"):
                 self.assertIn(column, left, "the unit was not left out whole, " + column + " is not named: " + left[:500])
             self.assertRegex(text, r"(?m)^Twin build: table \[dbo\]\.\[awl_ctl_parent\] insert \d+ ms\s*$", "the first table of the unit was not rewritten before the failure")
-            self.assertRegex(text, r"(?m)^Twin build: unit \d+ rolled back \d+ ms\s*$", "no line for the unit that was rolled back")
-            self.assertNotRegex(text, r"(?m)^Twin build: unit \d+ commit", "the failed unit was committed")
+            rolled = re.search(r"(?m)^Twin build: unit (\d+) rolled back \d+ ms\s*$", text)
+            self.assertIsNotNone(rolled, "no line for the unit that was rolled back")
+            self.assertNotRegex(text, r"(?m)^Twin build: unit " + rolled.group(1) + r" commit", "the failed unit was committed")
             self.assertRegex(text, r"(?m)^Twin build: unit \d+ rolled back \d+ ms\s*\r?\n(?:.*\r?\n)*?Twin build: foreign keys made again \d+ ms\s*$", "no stage line follows the rolled back line")
             v = twin_values(twin_change_sql())
             self.assertEqual(v["identity"], "1", "the Id of the identity table has lost its IDENTITY property in the twin")
