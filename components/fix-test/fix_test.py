@@ -250,10 +250,11 @@ CATALOG_SELECT = """        SELECT
             o.type,
             o.object_id,
             o.create_date,
+            STUFF
             (
-                SELECT
-                    STRING_AGG
-                    (
+                (
+                    SELECT
+                        N',' +
                         CONVERT
                         (
                             nvarchar(max),
@@ -263,15 +264,19 @@ CATALOG_SELECT = """        SELECT
                                 c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',
                                 CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)
                             )
-                        ),
-                        N','
-                    )
-                    WITHIN GROUP (ORDER BY c.column_id)
-                FROM sys.columns AS c
-                LEFT JOIN sys.computed_columns AS cc
-                  ON  cc.object_id = c.object_id
-                  AND cc.column_id = c.column_id
-                WHERE c.object_id = o.object_id
+                        )
+                    FROM sys.columns AS c
+                    LEFT JOIN sys.computed_columns AS cc
+                      ON  cc.object_id = c.object_id
+                      AND cc.column_id = c.column_id
+                    WHERE c.object_id = o.object_id
+                    ORDER BY
+                        c.column_id
+                    FOR XML PATH(N''), TYPE
+                ).value(N'./text()[1]', N'nvarchar(max)'),
+                1,
+                1,
+                N''
             )
         FROM sys.objects AS o
         WHERE o.is_ms_shipped = 0
@@ -305,15 +310,26 @@ CATALOG_SELECT = """        SELECT
             (
                 CONVERT(nvarchar(30), SUM(p.rows)),
                 N':' +
-                STRING_AGG
+                STUFF
                 (
-                    CASE
-                        WHEN o.type = 'U'
-                        THEN CONVERT(nvarchar(max), p.hobt_id)
-                    END,
-                    N','
+                    (
+                        SELECT
+                            N',' +
+                            CASE
+                                WHEN o.type = 'U'
+                                THEN CONVERT(nvarchar(max), pt.hobt_id)
+                            END
+                        FROM sys.partitions AS pt
+                        WHERE pt.object_id = o.object_id
+                        AND   pt.index_id IN (0, 1)
+                        ORDER BY
+                            pt.partition_number
+                        FOR XML PATH(N''), TYPE
+                    ).value(N'./text()[1]', N'nvarchar(max)'),
+                    1,
+                    1,
+                    N''
                 )
-                WITHIN GROUP (ORDER BY p.partition_number)
             )
         FROM sys.objects AS o
         JOIN sys.partitions AS p
@@ -380,11 +396,20 @@ CATALOG_SELECT = """        SELECT
             CONCAT
             (
                 pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',
+                STUFF
                 (
-                    SELECT
-                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)
-                    FROM sys.partition_range_values AS r
-                    WHERE r.function_id = pf.function_id
+                    (
+                        SELECT
+                            N',' + CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value))
+                        FROM sys.partition_range_values AS r
+                        WHERE r.function_id = pf.function_id
+                        ORDER BY
+                            r.boundary_id
+                        FOR XML PATH(N''), TYPE
+                    ).value(N'./text()[1]', N'nvarchar(max)'),
+                    1,
+                    1,
+                    N''
                 )
             )
         FROM sys.partition_functions AS pf

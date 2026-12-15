@@ -1180,6 +1180,8 @@ computed column), module (the hash of the definition), row_count (the rows of a 
 partition_function (with its boundary values), partition_scheme, sequence (without its current value), synonym (with its base object), extended_property and database_ddl_trigger (with is_disabled and the hash of its definition)
 (the name and the hash of the value).
 */
+SET QUOTED_IDENTIFIER ON;
+
 DECLARE
     @copy_name sysname = DB_NAME(),
     @copy_create_date datetime =
@@ -1251,10 +1253,11 @@ BEGIN
             o.type,
             o.object_id,
             o.create_date,
+            STUFF
             (
-                SELECT
-                    STRING_AGG
-                    (
+                (
+                    SELECT
+                        N',' +
                         CONVERT
                         (
                             nvarchar(max),
@@ -1264,15 +1267,19 @@ BEGIN
                                 c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',
                                 CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)
                             )
-                        ),
-                        N','
-                    )
-                    WITHIN GROUP (ORDER BY c.column_id)
-                FROM sys.columns AS c
-                LEFT JOIN sys.computed_columns AS cc
-                  ON  cc.object_id = c.object_id
-                  AND cc.column_id = c.column_id
-                WHERE c.object_id = o.object_id
+                        )
+                    FROM sys.columns AS c
+                    LEFT JOIN sys.computed_columns AS cc
+                      ON  cc.object_id = c.object_id
+                      AND cc.column_id = c.column_id
+                    WHERE c.object_id = o.object_id
+                    ORDER BY
+                        c.column_id
+                    FOR XML PATH(N''), TYPE
+                ).value(N'./text()[1]', N'nvarchar(max)'),
+                1,
+                1,
+                N''
             )
         FROM sys.objects AS o
         WHERE o.is_ms_shipped = 0
@@ -1306,15 +1313,26 @@ BEGIN
             (
                 CONVERT(nvarchar(30), SUM(p.rows)),
                 N':' +
-                STRING_AGG
+                STUFF
                 (
-                    CASE
-                        WHEN o.type = 'U'
-                        THEN CONVERT(nvarchar(max), p.hobt_id)
-                    END,
-                    N','
+                    (
+                        SELECT
+                            N',' +
+                            CASE
+                                WHEN o.type = 'U'
+                                THEN CONVERT(nvarchar(max), pt.hobt_id)
+                            END
+                        FROM sys.partitions AS pt
+                        WHERE pt.object_id = o.object_id
+                        AND   pt.index_id IN (0, 1)
+                        ORDER BY
+                            pt.partition_number
+                        FOR XML PATH(N''), TYPE
+                    ).value(N'./text()[1]', N'nvarchar(max)'),
+                    1,
+                    1,
+                    N''
                 )
-                WITHIN GROUP (ORDER BY p.partition_number)
             )
         FROM sys.objects AS o
         JOIN sys.partitions AS p
@@ -1381,11 +1399,20 @@ BEGIN
             CONCAT
             (
                 pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',
+                STUFF
                 (
-                    SELECT
-                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)
-                    FROM sys.partition_range_values AS r
-                    WHERE r.function_id = pf.function_id
+                    (
+                        SELECT
+                            N',' + CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value))
+                        FROM sys.partition_range_values AS r
+                        WHERE r.function_id = pf.function_id
+                        ORDER BY
+                            r.boundary_id
+                        FOR XML PATH(N''), TYPE
+                    ).value(N'./text()[1]', N'nvarchar(max)'),
+                    1,
+                    1,
+                    N''
                 )
             )
         FROM sys.partition_functions AS pf
@@ -1748,6 +1775,8 @@ IF @build = 1
 BEGIN
     EXECUTE [$(control_db)].sys.sp_executesql
         N'
+SET QUOTED_IDENTIFIER ON;
+
 CREATE TABLE
     #ctl_p
 (
@@ -1872,13 +1901,21 @@ SELECT
 
 SELECT
     @drop =
-        STRING_AGG
+        STUFF
         (
-            CONVERT(nvarchar(max), CASE WHEN p.type = ''R'' THEN N''DROP ROLE '' ELSE N''DROP USER '' END + QUOTENAME(p.name) + N'';''),
-            N'' ''
-        )
-        WITHIN GROUP (ORDER BY CASE WHEN p.type = ''R'' THEN 1 ELSE 0 END, p.depth DESC)
-FROM #ctl_p AS p;
+            (
+                SELECT
+                    N'' '' + CONVERT(nvarchar(max), CASE WHEN p.type = ''R'' THEN N''DROP ROLE '' ELSE N''DROP USER '' END + QUOTENAME(p.name) + N'';'')
+                FROM #ctl_p AS p
+                ORDER BY
+                    CASE WHEN p.type = ''R'' THEN 1 ELSE 0 END,
+                    p.depth DESC
+                FOR XML PATH(N''''), TYPE
+            ).value(N''./text()[1]'', N''nvarchar(max)''),
+            1,
+            1,
+            N''''
+        );
 
 IF @drop IS NOT NULL
 BEGIN
@@ -2280,6 +2317,8 @@ key of the twin is dropped here and made again at the end, WITH CHECK when it wa
 permutation of its two columns kept it whole. With the triggers disabled and the foreign keys dropped, the DELETE and the INSERT of the next batch fire no
 trigger and no cascade.
 */
+SET QUOTED_IDENTIFIER ON;
+
 DECLARE
     @build bit = (SELECT s.build FROM #ctl_state AS s),
     @sql nvarchar(max);
@@ -2365,23 +2404,47 @@ BEGIN
     (
         SELECT
             cols =
-                STRING_AGG(CONVERT(nvarchar(max), QUOTENAME(c.name)), N', ') WITHIN GROUP (ORDER BY fkc.constraint_column_id)
-        FROM [$(control_db)].sys.foreign_key_columns AS fkc
-        JOIN [$(control_db)].sys.columns AS c
-          ON  c.object_id = fkc.parent_object_id
-          AND c.column_id = fkc.parent_column_id
-        WHERE fkc.constraint_object_id = fk.object_id
+                STUFF
+                (
+                    (
+                        SELECT
+                            N', ' + CONVERT(nvarchar(max), QUOTENAME(c.name))
+                        FROM [$(control_db)].sys.foreign_key_columns AS fkc
+                        JOIN [$(control_db)].sys.columns AS c
+                          ON  c.object_id = fkc.parent_object_id
+                          AND c.column_id = fkc.parent_column_id
+                        WHERE fkc.constraint_object_id = fk.object_id
+                        ORDER BY
+                            fkc.constraint_column_id
+                        FOR XML PATH(N''), TYPE
+                    ).value(N'./text()[1]', N'nvarchar(max)'),
+                    1,
+                    2,
+                    N''
+                )
     ) AS pc
     CROSS APPLY
     (
         SELECT
             cols =
-                STRING_AGG(CONVERT(nvarchar(max), QUOTENAME(c.name)), N', ') WITHIN GROUP (ORDER BY fkc.constraint_column_id)
-        FROM [$(control_db)].sys.foreign_key_columns AS fkc
-        JOIN [$(control_db)].sys.columns AS c
-          ON  c.object_id = fkc.referenced_object_id
-          AND c.column_id = fkc.referenced_column_id
-        WHERE fkc.constraint_object_id = fk.object_id
+                STUFF
+                (
+                    (
+                        SELECT
+                            N', ' + CONVERT(nvarchar(max), QUOTENAME(c.name))
+                        FROM [$(control_db)].sys.foreign_key_columns AS fkc
+                        JOIN [$(control_db)].sys.columns AS c
+                          ON  c.object_id = fkc.referenced_object_id
+                          AND c.column_id = fkc.referenced_column_id
+                        WHERE fkc.constraint_object_id = fk.object_id
+                        ORDER BY
+                            fkc.constraint_column_id
+                        FOR XML PATH(N''), TYPE
+                    ).value(N'./text()[1]', N'nvarchar(max)'),
+                    1,
+                    2,
+                    N''
+                )
     ) AS rc;
 
     SELECT
@@ -2414,6 +2477,8 @@ ANSI_PADDING, ANSI_WARNINGS, CONCAT_NULL_YIELDS_NULL and ARITHABORT on, NUMERIC_
 An error in a group rolls the whole group back, sets IDENTITY_INSERT off when it was on, prints a line that names the columns of the group with the error number
 and its text, marks them left out, and goes on with the next group.
 */
+SET QUOTED_IDENTIFIER ON;
+
 DECLARE
     @build bit = (SELECT s.build FROM #ctl_state AS s),
     @g integer = 0,
@@ -2555,26 +2620,50 @@ BEGIN
 
                 SELECT
                     @columns =
-                        STRING_AGG(CONVERT(nvarchar(max), QUOTENAME(k.name)), N', ') WITHIN GROUP (ORDER BY k.column_id),
-                    @mapped =
-                        STRING_AGG
+                        STUFF
                         (
-                            CONVERT
                             (
-                                nvarchar(max),
-                                CASE
-                                    WHEN k.column_id = @idcolid
-                                    THEN N'CASE WHEN w.old_value IS NULL THEN t.' + QUOTENAME(k.name) + N' ELSE CONVERT(' + @idtype + N', w.cur_value) END AS ' + QUOTENAME(k.name)
-                                    ELSE N't.' + QUOTENAME(k.name)
-                                END
-                            ),
-                            N', '
-                        )
-                        WITHIN GROUP (ORDER BY k.column_id)
-                FROM [$(control_db)].sys.columns AS k
-                WHERE k.object_id = @objid
-                AND   k.is_computed = 0
-                AND   k.system_type_id <> 189;
+                                SELECT
+                                    N', ' + CONVERT(nvarchar(max), QUOTENAME(k.name))
+                                FROM [$(control_db)].sys.columns AS k
+                                WHERE k.object_id = @objid
+                                AND   k.is_computed = 0
+                                AND   k.system_type_id <> 189
+                                ORDER BY
+                                    k.column_id
+                                FOR XML PATH(N''), TYPE
+                            ).value(N'./text()[1]', N'nvarchar(max)'),
+                            1,
+                            2,
+                            N''
+                        ),
+                    @mapped =
+                        STUFF
+                        (
+                            (
+                                SELECT
+                                    N', ' +
+                                    CONVERT
+                                    (
+                                        nvarchar(max),
+                                        CASE
+                                            WHEN k.column_id = @idcolid
+                                            THEN N'CASE WHEN w.old_value IS NULL THEN t.' + QUOTENAME(k.name) + N' ELSE CONVERT(' + @idtype + N', w.cur_value) END AS ' + QUOTENAME(k.name)
+                                            ELSE N't.' + QUOTENAME(k.name)
+                                        END
+                                    )
+                                FROM [$(control_db)].sys.columns AS k
+                                WHERE k.object_id = @objid
+                                AND   k.is_computed = 0
+                                AND   k.system_type_id <> 189
+                                ORDER BY
+                                    k.column_id
+                                FOR XML PATH(N''), TYPE
+                            ).value(N'./text()[1]', N'nvarchar(max)'),
+                            1,
+                            2,
+                            N''
+                        );
 
                 SELECT
                     @work = N'ctl_work_' + REPLACE(CONVERT(nvarchar(36), NEWID()), N'-', N'');
@@ -2858,6 +2947,8 @@ and is written only when the twin was made by this run. The name of the twin is 
 USE [$(control_db)];
 GO
 
+SET QUOTED_IDENTIFIER ON;
+
 DECLARE
     @twin_build bit = (SELECT s.build FROM #ctl_state AS s),
     @copy_name sysname = DB_NAME(),
@@ -2921,10 +3012,11 @@ BEGIN
             o.type,
             o.object_id,
             o.create_date,
+            STUFF
             (
-                SELECT
-                    STRING_AGG
-                    (
+                (
+                    SELECT
+                        N',' +
                         CONVERT
                         (
                             nvarchar(max),
@@ -2934,15 +3026,19 @@ BEGIN
                                 c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',
                                 CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)
                             )
-                        ),
-                        N','
-                    )
-                    WITHIN GROUP (ORDER BY c.column_id)
-                FROM sys.columns AS c
-                LEFT JOIN sys.computed_columns AS cc
-                  ON  cc.object_id = c.object_id
-                  AND cc.column_id = c.column_id
-                WHERE c.object_id = o.object_id
+                        )
+                    FROM sys.columns AS c
+                    LEFT JOIN sys.computed_columns AS cc
+                      ON  cc.object_id = c.object_id
+                      AND cc.column_id = c.column_id
+                    WHERE c.object_id = o.object_id
+                    ORDER BY
+                        c.column_id
+                    FOR XML PATH(N''), TYPE
+                ).value(N'./text()[1]', N'nvarchar(max)'),
+                1,
+                1,
+                N''
             )
         FROM sys.objects AS o
         WHERE o.is_ms_shipped = 0
@@ -2976,15 +3072,26 @@ BEGIN
             (
                 CONVERT(nvarchar(30), SUM(p.rows)),
                 N':' +
-                STRING_AGG
+                STUFF
                 (
-                    CASE
-                        WHEN o.type = 'U'
-                        THEN CONVERT(nvarchar(max), p.hobt_id)
-                    END,
-                    N','
+                    (
+                        SELECT
+                            N',' +
+                            CASE
+                                WHEN o.type = 'U'
+                                THEN CONVERT(nvarchar(max), pt.hobt_id)
+                            END
+                        FROM sys.partitions AS pt
+                        WHERE pt.object_id = o.object_id
+                        AND   pt.index_id IN (0, 1)
+                        ORDER BY
+                            pt.partition_number
+                        FOR XML PATH(N''), TYPE
+                    ).value(N'./text()[1]', N'nvarchar(max)'),
+                    1,
+                    1,
+                    N''
                 )
-                WITHIN GROUP (ORDER BY p.partition_number)
             )
         FROM sys.objects AS o
         JOIN sys.partitions AS p
@@ -3051,11 +3158,20 @@ BEGIN
             CONCAT
             (
                 pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',
+                STUFF
                 (
-                    SELECT
-                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)
-                    FROM sys.partition_range_values AS r
-                    WHERE r.function_id = pf.function_id
+                    (
+                        SELECT
+                            N',' + CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value))
+                        FROM sys.partition_range_values AS r
+                        WHERE r.function_id = pf.function_id
+                        ORDER BY
+                            r.boundary_id
+                        FOR XML PATH(N''), TYPE
+                    ).value(N'./text()[1]', N'nvarchar(max)'),
+                    1,
+                    1,
+                    N''
                 )
             )
         FROM sys.partition_functions AS pf
