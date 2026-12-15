@@ -2195,31 +2195,39 @@ BEGIN
           );
 
     /*
-    The largest value of each integer column and the range of days of each date column, read in the twin one column at a time.
+    The largest value of each integer column and the range of days of each date column, read in the twin one table at a time: one SELECT reads every
+    such column of a table in one scan of it (a table of the size of Posts is read once, not once for each of its columns). The statement of a table
+    holds one aggregate for each integer column (MAX) and two for each date column (MIN and MAX), and a CROSS APPLY (VALUES ...) turns the one row of
+    aggregates into one row for each column in #ctl_range. A table with no row gives NULLs, as one column read alone does. A VALUES list holds at most
+    1000 rows, so a table with more than 500 such columns is read in parts of 500 columns, one scan for each part. #ctl_range is a temp table made
+    before the loop: the statement runs in the twin and sees it by its name.
     */
+    CREATE TABLE
+        #ctl_range
+    (
+        col_id integer NOT NULL PRIMARY KEY,
+        max_value bigint NULL,
+        lo date NULL,
+        hi date NULL
+    );
+
     DECLARE
-        @id integer = 0,
-        @sql nvarchar(max),
-        @mx bigint,
-        @lo date,
-        @hi date,
-        @kind char(1);
+        @id integer,
+        @sql nvarchar(max);
 
     WHILE 1 = 1
     BEGIN
         SELECT TOP (1)
-            @id = c.col_id,
-            @kind = c.kind,
-            @sql = N'SELECT '
-                 + CASE
-                       WHEN c.kind = 'I'
-                       THEN N'@mx = MAX(CONVERT(bigint, ' + QUOTENAME(c.column_name) + N'))'
-                       ELSE N'@lo = MIN(CONVERT(date, ' + QUOTENAME(c.column_name) + N')), @hi = MAX(CONVERT(date, ' + QUOTENAME(c.column_name) + N'))'
-                   END
-                 + N' FROM ' + QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name) + N';'
+            @id = c.col_id
         FROM #ctl_cols AS c
-        WHERE c.col_id > @id
-        AND   c.left_out IS NULL
+        WHERE c.left_out IS NULL
+        AND   NOT EXISTS
+              (
+                  SELECT
+                      1/0
+                  FROM #ctl_range AS r
+                  WHERE r.col_id = c.col_id
+              )
         ORDER BY
             c.col_id;
 
@@ -2229,26 +2237,83 @@ BEGIN
         END;
 
         SELECT
-            @mx = NULL,
-            @lo = NULL,
-            @hi = NULL;
+            @sql = N'INSERT #ctl_range WITH (TABLOCK) (col_id, max_value, lo, hi) SELECT v.col_id, v.max_value, v.lo, v.hi FROM (SELECT '
+                 + STRING_AGG
+                   (
+                       CONVERT
+                       (
+                           nvarchar(max),
+                           CASE
+                               WHEN p.kind = 'I'
+                               THEN N'mx' + CONVERT(nvarchar(20), p.col_id) + N' = MAX(CONVERT(bigint, t.' + QUOTENAME(p.column_name) + N'))'
+                               ELSE N'lo' + CONVERT(nvarchar(20), p.col_id) + N' = MIN(CONVERT(date, t.' + QUOTENAME(p.column_name) + N')), '
+                                  + N'hi' + CONVERT(nvarchar(20), p.col_id) + N' = MAX(CONVERT(date, t.' + QUOTENAME(p.column_name) + N'))'
+                           END
+                       ),
+                       N', '
+                   )
+                   WITHIN GROUP
+                   (
+                       ORDER BY
+                           p.col_id
+                   )
+                 + N' FROM ' + QUOTENAME(MIN(p.schema_name)) + N'.' + QUOTENAME(MIN(p.table_name)) + N' AS t) AS a CROSS APPLY (VALUES '
+                 + STRING_AGG
+                   (
+                       CONVERT
+                       (
+                           nvarchar(max),
+                           CASE
+                               WHEN p.kind = 'I'
+                               THEN N'(' + CONVERT(nvarchar(20), p.col_id) + N', a.mx' + CONVERT(nvarchar(20), p.col_id) + N', CONVERT(date, NULL), CONVERT(date, NULL))'
+                               ELSE N'(' + CONVERT(nvarchar(20), p.col_id) + N', CONVERT(bigint, NULL), a.lo' + CONVERT(nvarchar(20), p.col_id) + N', a.hi' + CONVERT(nvarchar(20), p.col_id) + N')'
+                           END
+                       ),
+                       N', '
+                   )
+                   WITHIN GROUP
+                   (
+                       ORDER BY
+                           p.col_id
+                   )
+                 + N') AS v (col_id, max_value, lo, hi);'
+        FROM
+        (
+            SELECT TOP (500)
+                c.col_id,
+                c.kind,
+                c.schema_name,
+                c.table_name,
+                c.column_name
+            FROM #ctl_cols AS c
+            WHERE c.object_id = (SELECT x.object_id FROM #ctl_cols AS x WHERE x.col_id = @id)
+            AND   c.left_out IS NULL
+            AND   NOT EXISTS
+                  (
+                      SELECT
+                          1/0
+                      FROM #ctl_range AS r
+                      WHERE r.col_id = c.col_id
+                  )
+            ORDER BY
+                c.col_id
+        ) AS p;
 
         EXECUTE [$(control_db)].sys.sp_executesql
-            @sql,
-            N'@mx bigint OUTPUT, @lo date OUTPUT, @hi date OUTPUT',
-            @mx = @mx OUTPUT,
-            @lo = @lo OUTPUT,
-            @hi = @hi OUTPUT;
-
-        UPDATE
-            c
-        SET
-            c.max_value = @mx,
-            c.lo = @lo,
-            c.hi = @hi
-        FROM #ctl_cols AS c
-        WHERE c.col_id = @id;
+            @sql;
     END;
+
+    UPDATE
+        c
+    SET
+        c.max_value = r.max_value,
+        c.lo = r.lo,
+        c.hi = r.hi
+    FROM #ctl_cols AS c
+    JOIN #ctl_range AS r
+      ON r.col_id = c.col_id;
+
+    DROP TABLE #ctl_range;
 
     INSERT
         #ctl_groups

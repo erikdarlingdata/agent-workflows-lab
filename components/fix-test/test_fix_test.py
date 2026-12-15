@@ -2676,6 +2676,33 @@ def problems_install_twin():
     return problems
 
 
+def problems_install_twin_reads_a_table_once():
+    """#398: the largest value and the range of days of the columns are read in one statement for each table, in one scan of it. With the comments taken out, the stage
+    holds one temp table #ctl_range, made before the loop, and one EXECUTE of sp_executesql with no parameters. The statement is made for the columns of one table (a filter
+    on the object id of the column that the walk reached, and never on the column alone), with a MAX of CONVERT(bigint ...) for the integer columns, a MIN and a MAX of
+    CONVERT(date ...) for the date columns, and a CROSS APPLY (VALUES ...) that makes one row for each column. No column is read into a variable, as @mx, @lo or @hi."""
+    problems = Problems()
+    text = without_comments(INSTALL_TEXT)
+    start = text.find("CREATE TABLE\n        #ctl_range\n")
+    end = text.find("DROP TABLE #ctl_range;", start)
+    if text.count("#ctl_range\n    (") != 1 or start < 0 or end < 0:
+        problems.append("install.sql does not make #ctl_range once before the loop and drop it after the update of #ctl_cols")
+        return problems
+    stage = text[start:end]
+    if re.search(r"@(mx|lo|hi)\b|\bOUTPUT\b", stage):
+        problems.append("the stage of the ranges reads a column into a variable (@mx, @lo, @hi or an OUTPUT parameter), which is one scan of the table for each column")
+    if len(re.findall(r"(?i)sp_executesql", stage)) != 1 or not re.search(r"EXECUTE \[\$\(control_db\)\]\.sys\.sp_executesql\s+@sql;", stage):
+        problems.append("the stage of the ranges does not run one statement with EXECUTE [$(control_db)].sys.sp_executesql @sql; and no parameters")
+    if "WHERE c.object_id = (SELECT x.object_id FROM #ctl_cols AS x WHERE x.col_id = @id)" not in stage or re.search(r"WHERE c\.col_id = @id\b", stage):
+        problems.append("the statement of the ranges is not made for the columns of one table (c.object_id of the column that the walk reached), but for one column")
+    for part in ("MAX(CONVERT(bigint, t.", "MIN(CONVERT(date, t.", "MAX(CONVERT(date, t.", "CROSS APPLY (VALUES "):
+        if stage.count(part) != 1:
+            problems.append(f"the statement of the ranges does not hold {part} once: {stage.count(part)}")
+    if len(re.findall(r"STRING_AGG", stage)) != 2:
+        problems.append("the statement of the ranges does not join the aggregates and the rows of the columns of a table with two STRING_AGG")
+    return problems
+
+
 def problems_install_twin_overflow():
     """#398: the round function of the permutation never overflows a bigint. The facts that its bound needs are read from install.sql: a column with a range of 2^40
     or wider is left out (so h is at most 20 and a half is below 2^20), and a key is drawn below 2^31. The three rounds of the statement are then evaluated in
@@ -3762,7 +3789,7 @@ CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, pro
           problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
           problems_input_limits, problems_home_in_settings, problems_install_plants_match_the_text, problems_install_hidden_check_rights,
-          problems_install_stops_at_an_error, problems_install_twin, problems_install_twin_overflow, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
+          problems_install_stops_at_an_error, problems_install_twin, problems_install_twin_reads_a_table_once, problems_install_twin_overflow, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
           problems_long_check_values, problems_long_check_value_at_the_limit,
           problems_result_dir_characters, problems_key_reader_minimum_size,
           problems_key_reader_one_block, problems_key_reader_number_sizes]
@@ -6170,6 +6197,12 @@ OFFLINE_INSTALL_PLANTS.append(
 OFFLINE_INSTALL_PLANTS.append(
     ("install.sql multiplies by a constant that overflows a bigint at the largest half and the largest key (#398)", "INSTALL_TEXT", "^ x2.r) * CONVERT(bigint, 1597334677))",
      "^ x2.r) * CONVERT(bigint, 4597334677))", "problems_install_twin_overflow", "overflows a bigint"))
+OFFLINE_INSTALL_PLANTS.append(
+    ("install.sql reads the range of one column at a time again: the statement is made for the column that the walk reached, not for its table, so a table is scanned once for each column (#398)", "INSTALL_TEXT",
+     "WHERE c.object_id = (SELECT x.object_id FROM #ctl_cols AS x WHERE x.col_id = @id)", "WHERE c.col_id = @id", "problems_install_twin_reads_a_table_once", "is not made for the columns of one table"))
+OFFLINE_INSTALL_PLANTS.append(
+    ("install.sql reads each column into a variable again, as the per-column SELECT @mx = MAX(...) did (#398)", "INSTALL_TEXT",
+     "THEN N'mx' + CONVERT(nvarchar(20), p.col_id) + N' = MAX(CONVERT(bigint, t.'", "THEN N'@mx = MAX(CONVERT(bigint, t.'", "problems_install_twin_reads_a_table_once", "reads a column into a variable"))
 # #188 item 2 and #206: controls of the plant check, not plants of the step, so PLANT_TOTAL does not count them. Each case catches its text, but the
 # reason named is empty or is not in its problem after the case name, so offline_plant_miss must refuse each one. A rule that reads no reason counts all
 # four, one that reads a part of the reason counts the second, one that takes an empty reason counts the third, and one that also reads the case
@@ -6226,7 +6259,7 @@ LIVE_CONTROL_PLANTS = [
     ("V395-L2 the witness is not read, so a vacuous control counts a variant",
      "control_verdict", lambda: planted_function("control_verdict", 'if witness["results_match"] != "NO":', "if False:"), "test_a_vacuous_control_counts_nothing", "[2]"),
 ]
-PLANT_TOTAL = 598
+PLANT_TOTAL = 600
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -8157,6 +8190,49 @@ class LiveTests(unittest.TestCase):
             self.assertLessEqual(int(p["posts_ids_same"]), 10, "the permutation of the ids of dbo.Posts leaves more than 10 of 5000 where they are, which a random permutation does not (about 1)")
             self.assertLessEqual(int(p["posts_scores_same"]), 10, "the permutation of the Score values of dbo.Posts leaves more than 10 of 90 where they are, which a random permutation does not (about 1)")
         self.twin_with_tables(install_sql, body)
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
+    def test_the_ranges_that_the_install_records_equal_a_read_of_each_column_of_the_copy(self):
+        self.install_sql_records_the_ranges_of_the_copy(INSTALL_SQL)
+
+    # #398: appended to a copy of install.sql as a last batch, which runs in the session of the install, where #ctl_cols still holds the ranges that the one read of each table recorded.
+    # The twin is a restore of the copy and the copy is not changed, so a read of each column of the copy, one column at a time, gives what the twin gave before its change.
+    RANGE_CHECK = (
+        "GO\nSET NOCOUNT ON;\nDECLARE\n    @id integer = 0,\n    @sql nvarchar(max),\n    @mx bigint,\n    @lo date,\n    @hi date,\n    @rmx bigint,\n    @rlo date,\n    @rhi date,\n"
+        "    @n bigint = 0,\n    @bad bigint = 0,\n    @filled bigint = 0;\n"
+        "WHILE 1 = 1\nBEGIN\n    SELECT TOP (1)\n        @id = c.col_id,\n"
+        "        @sql = N'SELECT ' + CASE WHEN c.kind = 'I' THEN N'@mx = MAX(CONVERT(bigint, ' + QUOTENAME(c.column_name) + N'))'\n"
+        "               ELSE N'@lo = MIN(CONVERT(date, ' + QUOTENAME(c.column_name) + N')), @hi = MAX(CONVERT(date, ' + QUOTENAME(c.column_name) + N'))' END\n"
+        "               + N' FROM ' + QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name) + N';',\n"
+        "        @rmx = c.max_value,\n        @rlo = c.lo,\n        @rhi = c.hi\n    FROM #ctl_cols AS c\n    WHERE c.col_id > @id\n    AND   c.left_out IS NULL\n    ORDER BY\n        c.col_id;\n"
+        "    IF ROWCOUNT_BIG() = 0\n    BEGIN\n        BREAK;\n    END;\n"
+        "    SELECT\n        @mx = NULL,\n        @lo = NULL,\n        @hi = NULL;\n"
+        "    EXECUTE [$(copy_db)].sys.sp_executesql\n        @sql,\n        N'@mx bigint OUTPUT, @lo date OUTPUT, @hi date OUTPUT',\n        @mx = @mx OUTPUT,\n        @lo = @lo OUTPUT,\n        @hi = @hi OUTPUT;\n"
+        "    SELECT\n        @n += 1,\n        @filled += CASE WHEN @mx IS NOT NULL OR @lo IS NOT NULL THEN 1 ELSE 0 END;\n"
+        "    IF NOT ((@mx = @rmx OR (@mx IS NULL AND @rmx IS NULL)) AND (@lo = @rlo OR (@lo IS NULL AND @rlo IS NULL)) AND (@hi = @rhi OR (@hi IS NULL AND @rhi IS NULL)))\n"
+        "    BEGIN\n        SELECT\n            @bad += 1;\n\n        PRINT N'R:mismatch=' + CONVERT(nvarchar(20), @id) + N' read ' + ISNULL(CONVERT(nvarchar(30), @mx), N'-') + N' ' + ISNULL(CONVERT(nvarchar(30), @lo), N'-') + N' ' + ISNULL(CONVERT(nvarchar(30), @hi), N'-') + N' recorded ' + ISNULL(CONVERT(nvarchar(30), @rmx), N'-') + N' ' + ISNULL(CONVERT(nvarchar(30), @rlo), N'-') + N' ' + ISNULL(CONVERT(nvarchar(30), @rhi), N'-');\n    END;\nEND;\n"
+        "PRINT N'R:range_columns=' + CONVERT(nvarchar(20), @n);\nPRINT N'R:range_filled=' + CONVERT(nvarchar(20), @filled);\nPRINT N'R:range_mismatches=' + CONVERT(nvarchar(20), @bad);\n"
+        "PRINT N'R:range_parent_columns=' + CONVERT(nvarchar(20), (SELECT COUNT_BIG(*) FROM #ctl_cols AS c WHERE c.table_name = N'awl_ctl_parent' AND c.left_out IS NULL));\nGO\n")
+
+    def install_sql_records_the_ranges_of_the_copy(self, install_sql):
+        """#398: the largest value of each integer column and the range of days of each date column that the install records for the twin, read in one statement for each table, equal
+        what a read of that column alone gives on the copy, for every column that is not left out. The case is not vacuous: the columns are many, some hold a value, and the three
+        columns of awl_ctl_parent are among them."""
+        with open(install_sql, encoding="utf-8", newline="") as f:
+            real = f.read()
+        with tempfile.TemporaryDirectory() as folder:
+            checked = os.path.join(folder, "install.sql")
+            with open(checked, "w", encoding="utf-8", newline="") as f:
+                f.write(real.rstrip("\r\n") + "\n" + self.RANGE_CHECK)
+
+            def body(code, text):
+                self.assertEqual(code, 0, "the install failed: " + text[:600])
+                found = {m.group(1): m.group(2).strip() for m in re.finditer(r"^R:(\w+)=(.*)$", text, re.M)}
+                self.assertEqual(found.get("range_mismatches"), "0", "a range that the install recorded is not what a read of the column gives: " + " | ".join(re.findall(r"^R:mismatch=(.*)$", text, re.M))[:600])
+                self.assertGreater(int(found.get("range_columns", 0)), 5, "the check read too few columns: " + str(found))
+                self.assertGreater(int(found.get("range_filled", 0)), 0, "no column gave a value, so the check proves nothing: " + str(found))
+                self.assertEqual(found.get("range_parent_columns"), "3", "the integer and date columns of awl_ctl_parent are not all recorded: " + str(found))
+            self.twin_with_tables(checked, body)
 
     def twin_with_modules(self, install_sql, body):
         """Makes the two tables of TWIN_TABLES and the modules of TWIN_MODULES in the copy, installs with the snapshot taken again, calls body, and puts the copy and the
