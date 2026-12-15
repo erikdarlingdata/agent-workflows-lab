@@ -2675,46 +2675,6 @@ def problems_install_twin():
     return problems
 
 
-def problems_install_level():
-    """Issue 399: install.sql reads the compatibility level of the copy in a batch of its own, which stops with error 50019 below 110 and comes before every
-    batch that changes anything (a login, a user, a DENY, a GRANT, a table, a backup or an insert), so a copy at level 100 is refused with nothing changed. The
-    text says the level, that the install changed nothing, and the legacy cardinality estimator of every level below 120."""
-    problems = Problems()
-    text = without_comments(INSTALL_TEXT)
-    batches = [batch.strip() for batch in re.split(r"(?im)^GO[ \t\r]*$", text) if batch.strip()]
-    level = [i for i, batch in enumerate(batches) if "THROW 50019," in batch]
-    if len(level) != 1:
-        problems.append(f"install.sql has {len(level)} batches with a THROW 50019, and one is expected (the copy must be at compatibility level 110 or higher, issue 399)")
-        return problems
-    batch = batches[level[0]]
-    if "d.compatibility_level" not in batch or "N'$(copy_db)'" not in batch or not re.search(r"IF @compat < 110\s+BEGIN[\s\S]*THROW 50019, @message, 1;\s*END;", batch):
-        problems.append("the batch of install.sql with the THROW 50019 does not read the compatibility_level of the copy and stop below 110")
-    for wanted in ("compatibility level ' + CONVERT(nvarchar(10), @compat)", "110 or higher", "changed nothing", "legacy cardinality estimator", "every level below 120"):
-        if wanted not in batch:
-            problems.append(f"the text of the error 50019 of install.sql does not hold '{wanted}'")
-    changing = r"(?i)\b(CREATE\s+(LOGIN|USER|TABLE|TRIGGER)|DENY|GRANT|BACKUP|RESTORE|INSERT|UPDATE|DELETE|DROP)\b|sp_executesql"
-    for number, earlier in enumerate(batches[:level[0]]):
-        if re.search(changing, earlier):
-            problems.append(f"batch {number} of install.sql changes or runs something before the check of the compatibility level (error 50019)")
-    return problems
-
-
-def problems_step_level():
-    """Issue 399: the batch that the step sends starts with a batch of its own (ending in GO) that reads the compatibility level of the current database
-    from sys.databases and stops below 110 with error 50019. The catalog SELECT and the checks are after it, since a batch with WITHIN GROUP at a lower
-    level fails to compile as a whole before any statement of it runs."""
-    problems = Problems()
-    batch = run_batch_of_ok_run()
-    first, sep, rest = batch.partition("\nGO\n")
-    if not sep or "THROW 50019," not in first or "IF @fix_test_level < 110" not in first or "d.database_id = DB_ID()" not in first or "d.compatibility_level" not in first:
-        problems.append("the batch of the step does not start with a batch of its own that reads the compatibility level of the database and stops below 110 with error 50019")
-    elif "UNION ALL" in first or "INTO #fix_test_checks" in first or "WITHIN GROUP" in first:
-        problems.append("the level batch of the step holds the catalog SELECT or the checks, which a copy below level 110 would fail to compile")
-    elif "WITHIN GROUP" not in rest and "UNION ALL" not in rest:
-        problems.append("the batch of the step after the level batch holds no catalog SELECT")
-    return problems
-
-
 def problems_install_stops_at_an_error():
     """t4 (#137 item 5, field-1 finding 5 of PR 130): install.sql holds the line :on error exit outside its comments, before its first GO. That
     line is what stops the script at a THROW when it runs without -b, and the GRANT of the last batch is last only if the script stops. The
@@ -3753,7 +3713,7 @@ CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, pro
           problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
           problems_input_limits, problems_home_in_settings, problems_install_plants_match_the_text, problems_install_hidden_check_rights,
-          problems_install_stops_at_an_error, problems_install_level, problems_step_level, problems_install_twin, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
+          problems_install_stops_at_an_error, problems_install_twin, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
           problems_long_check_values, problems_long_check_value_at_the_limit,
           problems_result_dir_characters, problems_key_reader_minimum_size,
           problems_key_reader_one_block, problems_key_reader_number_sizes]
@@ -4596,7 +4556,6 @@ DEFECTS = [
      planted_function("reads_none_of_the_originals", 'mine, theirs = objects_read(sql), objects_read(original)\n    if mine is None or theirs is None:',
                       'mine, theirs = objects_read(sql.rsplit(")", 1)[-1]), objects_read(original)\n    if mine is None or theirs is None:'),
      "problems_variant_reads_390"),
-    ("V399-1 the step sends no level batch, so a copy below 110 fails to compile with Msg 102", "LEVEL_BATCH", "", "problems_step_level"),
     ("V390-3 the margin of literals is 11", "LITERAL_MARGIN", 11, "problems_variant_reads_390"),
     ("V390-4 the numbers in comments are counted", "literal_list",
      planted_function("literal_list", 'LITERAL_NUMBER.finditer("".join(rest))', "LITERAL_NUMBER.finditer(sql)"), "problems_variant_reads_390"),
@@ -6145,7 +6104,6 @@ OFFLINE_INSTALL_PLANTS += [
 INSTALL_PLANTS.append(("install.sql does not refuse a password of only spaces for a login with CHECK_POLICY off (#514 finding 2)", SPACES_BRANCH, "", "spaces"))
 
 INSTALL_PLANTS.extend([
-    ("install.sql does not stop at a copy below level 110, so it fails later with Msg 102 and has changed things (issue 399)", "    THROW 50019, @message, 1;", "    PRINT @message;", "level399"),
     ("install.sql goes on over a database that it did not make as the twin (#395)", "    IF @twin_found = 0\n    BEGIN\n        THROW 50016,", "    IF @twin_found = 0 AND 1 = 0\n    BEGIN\n        THROW 50016,", "twinstranger"),
     ("install.sql leaves the agents in the twin (#395)", "WHERE dp.is_fixed_role = 1\nOR    dp.name IN (", "WHERE 1 = 1\nOR    dp.name IN (", "twinagents"),
     ("install.sql leaves an identity column of the twin as it is (#395)", "                WHERE c.group_id = @g\n                AND   c.is_identity = 1\n                AND   c.col_id > @colid\n",
@@ -6157,12 +6115,6 @@ INSTALL_PLANTS.extend([
      ("^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x0.r) + CONVERT(binary(4), k.k1)), 1, 8)) & ' + @mask", "^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x1.r) + CONVERT(binary(4), k.k2)), 1, 8)) & ' + @mask", "^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x2.r) + CONVERT(binary(4), k.k3)), 1, 8)) & ' + @mask"),
      ("^ (CONVERT(bigint, CHECKSUM(x0.r, k.k1)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x1.r, k.k2)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x2.r, k.k3)) & ' + @mask"), "twinhash"),
 ])
-OFFLINE_INSTALL_PLANTS += [
-    ("install.sql does not stop at a copy below level 110 (issue 399)", "INSTALL_TEXT", "    THROW 50019, @message, 1;", "    PRINT @message;", "problems_install_level",
-     "has 0 batches with a THROW 50019"),
-    ("install.sql stops only below level 100, so a copy at 100 goes on (issue 399)", "INSTALL_TEXT", "IF @compat < 110\n", "IF @compat < 100\n", "problems_install_level",
-     "does not read the compatibility_level of the copy and stop below 110"),
-]
 OFFLINE_INSTALL_PLANTS.append(
     ("install.sql passes a key to sp_executesql as a parameter (#395)", "INSTALL_TEXT", "            N'@g integer, @span bigint',\n            @g = @g,\n            @span = @span;",
      "            N'@g integer, @span bigint, @k1 integer',\n            @g = @g,\n            @span = @span,\n            @k1 = 1;", "problems_install_twin", "is in a variable or a parameter"))
@@ -6222,7 +6174,7 @@ LIVE_CONTROL_PLANTS = [
     ("V395-L2 the witness is not read, so a vacuous control counts a variant",
      "control_verdict", lambda: planted_function("control_verdict", 'if witness["results_match"] != "NO":', "if False:"), "test_a_vacuous_control_counts_nothing", "[2]"),
 ]
-PLANT_TOTAL = 601
+PLANT_TOTAL = 597
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -8243,39 +8195,6 @@ class LiveTests(unittest.TestCase):
                        f"DROP DATABASE IF EXISTS [{stranger}];\nGO\n")
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
-    def test_the_install_stops_below_level_110_and_changes_nothing(self):
-        self.install_sql_stops_below_level_110(INSTALL_SQL)
-
-    def install_sql_stops_below_level_110(self, install_sql):
-        """Issue 399: with the copy at level 100 the install stops with error 50019 (not Msg 102), the copy is still at 100, the twin is the database that an
-        install at level 110 made (same create_date, so not made again) and the snapshot rows are as they were. The copy is set back to its own level."""
-        copy, t = SETTINGS["database"], twin_name()
-        level = f"(SELECT d.compatibility_level FROM sys.databases AS d WHERE d.name = N'{copy}')"
-        state = (twin_print("level", level) + twin_print("twin", f"ISNULL((SELECT CONVERT(varchar(30), d.create_date, 126) FROM sys.databases AS d WHERE d.name = N'{t}'), N'none')")
-                 + twin_print("rows", f"(SELECT COUNT_BIG(*) FROM [master].dbo.fix_test_copy_catalog AS c WHERE c.copy_name = N'{copy}')")
-                 + twin_print("marker", f"ISNULL((SELECT CONVERT(nvarchar(4000), ep.value) FROM [{copy}].sys.extended_properties AS ep WHERE ep.class = 0 AND ep.name = N'agent_workflows_copy'), N'none')"))
-        original = twin_values(twin_print("level", level))["level"]
-        try:
-            code, text = live_admin(f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = 110;\nGO\n")
-            self.assertEqual(code, 0, text[:300])
-            code, text = self.run_install_sql(install_sql, retake=1)
-            self.assertEqual(code, 0, "the install at level 110 failed: " + text[:600])
-            before = twin_values(state)
-            code, text = live_admin(f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = 100;\nGO\n")
-            self.assertEqual(code, 0, text[:300])
-            code, text = self.run_install_sql(install_sql, retake=1)
-            self.assertNotEqual(code, 0, "the install went on at level 100")
-            self.assertIn("50019", text)
-            self.assertIn("changed nothing", text)
-            self.assertNotIn("Msg 102", text)
-            after = twin_values(state)
-            self.assertEqual(after["level"], "100", "the install changed the level of the copy")
-            self.assertEqual({k: v for k, v in after.items() if k != "level"}, {k: v for k, v in before.items() if k != "level"},
-                             "the install at level 100 changed the twin, the snapshot or the marker")
-        finally:
-            live_admin(f"ALTER DATABASE [{copy}] SET COMPATIBILITY_LEVEL = {int(original)};\nGO\n")
-
-    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
     def test_a_rerun_over_the_twin_that_the_install_made_passes_and_leaves_it(self):
         code, text = self.run_install_sql(retake=1)
         self.assertEqual(code, 0, "the first install failed: " + text[:600])
@@ -8740,8 +8659,7 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "twinagents": ("install_sql_leaves_no_agents_in_the_twin", "test_the_twin_holds_no_agents_and_their_login_cannot_reach_it"),
                  "twinidentity": ("install_sql_changes_the_twin", "test_the_twin_changes_an_identity_column_the_dates_and_a_foreign_key_pair"),
                  "twinhash": ("install_sql_changes_the_twin", "test_the_twin_changes_an_identity_column_the_dates_and_a_foreign_key_pair"),
-                 "twinindexes": ("install_sql_counts_hinted_variants_of_an_identity_table_after_a_retake", "test_a_variant_that_hints_an_index_or_a_view_of_an_identity_table_counts_after_a_retake"),
-                 "level399": ("install_sql_stops_below_level_110", "test_the_install_stops_below_level_110_and_changes_nothing")}
+                 "twinindexes": ("install_sql_counts_hinted_variants_of_an_identity_table_after_a_retake", "test_a_variant_that_hints_an_index_or_a_view_of_an_identity_table_counts_after_a_retake")}
         with open(INSTALL_SQL, encoding="utf-8", newline="") as f:
             real = f.read()
         for description, old, new, case in INSTALL_PLANTS:

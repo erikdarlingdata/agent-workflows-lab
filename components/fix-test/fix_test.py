@@ -1506,19 +1506,6 @@ def build_catalog_after():
             "END CATCH;\n")
 
 
-# The batch before the one batch (#399, issue 399): the catalog SELECT and the other ordered string lists of the step need compatibility level 110 or
-# higher, and a batch that holds them at a lower level fails to compile as a whole (Msg 102) before any statement runs. This batch ends with GO, so it runs
-# first: below 110 it stops with error 50019, which sqlcmd -b reports and the call turns into the reason that the batch failed before the checks. The
-# level is read from sys.databases for the current database, which any user sees.
-LEVEL_BATCH = (
-    "SET NOCOUNT ON;\n"
-    "DECLARE\n    @fix_test_level integer = (SELECT d.compatibility_level FROM sys.databases AS d WHERE d.database_id = DB_ID()),\n    @fix_test_message nvarchar(200);\n\n"
-    "IF @fix_test_level < 110\nBEGIN\n"
-    "    SELECT @fix_test_message = N'The database is at compatibility level ' + CONVERT(nvarchar(10), @fix_test_level) + N', and the step needs 110 or higher.';\n\n"
-    "    THROW 50019, @fix_test_message, 1;\nEND;\nGO\n\n"
-)
-
-
 def build_run_batch(payload, settings, other=None):
     """The one batch, pure ASCII. It checks, stops when a check fails, and only then runs the variants, all in one session.
     Variants are hex, so nothing in them is read as T-SQL, GO or a sqlcmd variable. `other` is as for build_checks; None leaves out the twin
@@ -1532,7 +1519,7 @@ def build_run_batch(payload, settings, other=None):
     columns_sql = "NULL" if columns is None else f"CONVERT(nvarchar(max), 0x{hex_of(columns)})"
     # QUOTED_IDENTIFIER is off in sqlcmd, and the .value() calls of the check row fail without it.
     # An error in the harness comes back as one row marked FIXTEST_ERROR, with its number, severity and text.
-    return (LEVEL_BATCH + "SET NOCOUNT ON;\nSET QUOTED_IDENTIFIER ON;\n\n" + build_checks(payload, settings, other) + build_gate() +
+    return ("SET NOCOUNT ON;\nSET QUOTED_IDENTIFIER ON;\n\n" + build_checks(payload, settings, other) + build_gate() +
             "CREATE TABLE #variants (variant_id integer NOT NULL, variant_name nvarchar(100) NOT NULL, variant_sql nvarchar(max) NOT NULL);\n"
             f"INSERT #variants WITH (TABLOCK) (variant_id, variant_name, variant_sql) VALUES\n{rows};\n\n"
             f"DECLARE\n    @variants_hash varbinary(32) = {VARIANTS_HASH};\n\n"

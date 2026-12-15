@@ -19,7 +19,6 @@ database and runs it in the context of the caller, so the variants run in the co
 would run them in master.
 
 What it does:
-    0. Stops with error 50019, before anything is changed, when the copy is below compatibility level 110 (see the README).
     1. Refuses to run unless the copy has the extended property agent_workflows_copy, with the
        value <this instance>/<the copy> that the README gives, and agents_principal exists in
        the copy, and master.dbo.sp_CompareQueryVariants is installed with QUOTED_IDENTIFIER and ANSI_NULLS on, and it
@@ -131,33 +130,6 @@ Check the copy first, so that a wrong database name creates nothing
 IF DB_ID(N'$(copy_db)') IS NULL
 BEGIN
     THROW 50001, N'The database $(copy_db) does not exist.', 1;
-END;
-GO
-
-/*
-The compatibility level of the copy (issue 399). The ordered string lists of this script (STRING_AGG with WITHIN GROUP) need level 110 or higher in the
-database that compiles them, which is the copy or the twin, and the twin keeps the level of the copy. A copy below 110 stops here with error 50019, before
-anything is changed. Level 110 uses the same legacy cardinality estimator as level 100 (every level below 120 does), so raising a copy from 100 to 110 does
-not change how the original and the variants compile.
-*/
-DECLARE
-    @compat integer =
-    (
-        SELECT
-            d.compatibility_level
-        FROM sys.databases AS d
-        WHERE d.name = N'$(copy_db)'
-    ),
-    @message nvarchar(2048);
-
-IF @compat < 110
-BEGIN
-    SELECT
-        @message = N'The database $(copy_db) is at compatibility level ' + CONVERT(nvarchar(10), @compat)
-                 + N'. This script needs level 110 or higher for its ordered string lists, and it changed nothing. Run ALTER DATABASE [$(copy_db)] SET COMPATIBILITY_LEVEL = 110 '
-                 + N'and run this again. From level 100 to 110 the copy keeps the legacy cardinality estimator, which every level below 120 uses.';
-
-    THROW 50019, @message, 1;
 END;
 GO
 
