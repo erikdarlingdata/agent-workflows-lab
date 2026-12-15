@@ -2692,10 +2692,10 @@ GO
 /*
 The change itself, in two passes. The first pass makes the permutation of every group, before any table changes. It reads each table that has member columns once: one
 statement turns each row into one row for each member column (CROSS APPLY (VALUES ...)) and keeps the distinct (group, value) pairs in #ctl_w (an integer, or the day number
-from the smallest day of the group), and a pair that an earlier table gave is ignored by the primary key. The statement that fills #ctl_map applies the three rounds,
-with the keys of #ctl_keys, to the values of a group, so that no row of #ctl_w is updated: #ctl_map has one row for every value of every group, with a clustered primary key
-on (group_id, old_value) and the current value of each. The values that land above the range go through the cycle walking in the small table #ctl_walk (the rounds are
-applied again to its rows that are above the range until none is) and #ctl_map takes their walked values.
+from the smallest day of the group), and a pair that an earlier table gave is ignored by the primary key. Then, one group at a time, #ctl_walk holds the values of the
+group, each with its current value, which is its own value first. The statement that permutes it joins #ctl_keys on the group, and is repeated for the rows whose current
+value is above the range until none is (the cycle walking). The values and their permutation go into #ctl_map, one table for every group, with a clustered primary key on
+(group_id, old_value) and the current value of each. #ctl_w and #ctl_walk are emptied when every group is in #ctl_map.
 The second pass changes the tables. The unit of change is a set of tables: the tables that share a group (a group whose members sit in two tables through a declared
 key) are one unit, worked out as the connected components of the tables over their shared groups, so a group changes in all its tables or in none. A unit changes in one
 transaction, in a TRY and a CATCH, one table at a time, and each table that has a member column is rewritten once:
@@ -2877,10 +2877,9 @@ BEGIN
     END;
 
     /*
-    The permutation of every group, before any table changes. The statement that fills #ctl_map applies the three rounds to the distinct values of the group and puts each value
-    and its result in #ctl_map. Only the values that land above the range go through the cycle walking: they are copied to #ctl_walk, the rounds are applied again to the rows
-    of #ctl_walk that are above the range until none is, and #ctl_map takes the walked values of those rows. A value gets the same keys, the same rounds and the same walk as
-    when the rounds ran over every row of a work table.
+    The permutation of every group, before any table changes. #ctl_walk takes the distinct values of the group from #ctl_w, each with its current value, which is its own value
+    first. The statement that permutes it joins #ctl_keys on the group, and is repeated for the rows whose current value is above the range until none is (the cycle walking).
+    The values and their permutation then go into #ctl_map.
     */
     WHILE 1 = 1
     BEGIN
@@ -2909,10 +2908,24 @@ BEGIN
             BREAK;
         END;
 
+        TRUNCATE TABLE #ctl_walk;
+
+        INSERT
+            #ctl_walk
+        WITH
+            (TABLOCK)
+        (
+            old_value,
+            cur_value
+        )
         SELECT
-            @distinct_count = COUNT_BIG(*)
+            w.old_value,
+            w.old_value
         FROM #ctl_w AS w
         WHERE w.group_id = @g;
+
+        SELECT
+            @distinct_count = ROWCOUNT_BIG();
 
         UPDATE
             s
@@ -2929,30 +2942,37 @@ BEGIN
 
         SELECT
             @from =
-                N' CROSS APPLY (SELECT l = x0.r, r = x0.l ^ (((((((x0.r ^ k.k1) * CONVERT(bigint, 1103515245)) % CONVERT(bigint, 2147483659)) ^ x0.r) * CONVERT(bigint, 1597334677)) % CONVERT(bigint, 2147483659)) & ' + @mask + N')) AS x1'
+                N' FROM #ctl_walk AS w CROSS JOIN #ctl_keys AS k'
+                + N' CROSS APPLY (SELECT l = w.cur_value / ' + @m + N', r = w.cur_value % ' + @m + N') AS x0'
+                + N' CROSS APPLY (SELECT l = x0.r, r = x0.l ^ (((((((x0.r ^ k.k1) * CONVERT(bigint, 1103515245)) % CONVERT(bigint, 2147483659)) ^ x0.r) * CONVERT(bigint, 1597334677)) % CONVERT(bigint, 2147483659)) & ' + @mask + N')) AS x1'
                 + N' CROSS APPLY (SELECT l = x1.r, r = x1.l ^ (((((((x1.r ^ k.k2) * CONVERT(bigint, 1103515245)) % CONVERT(bigint, 2147483659)) ^ x1.r) * CONVERT(bigint, 1597334677)) % CONVERT(bigint, 2147483659)) & ' + @mask + N')) AS x2'
                 + N' CROSS APPLY (SELECT l = x2.r, r = x2.l ^ (((((((x2.r ^ k.k3) * CONVERT(bigint, 1103515245)) % CONVERT(bigint, 2147483659)) ^ x2.r) * CONVERT(bigint, 1597334677)) % CONVERT(bigint, 2147483659)) & ' + @mask + N')) AS x3';
 
         SELECT
-            @sql = N'INSERT #ctl_map WITH (TABLOCK) (group_id, old_value, cur_value) SELECT @g, w.old_value, x3.l * ' + @m + N' + x3.r FROM #ctl_w AS w CROSS JOIN #ctl_keys AS k'
-                 + N' CROSS APPLY (SELECT l = w.old_value / ' + @m + N', r = w.old_value % ' + @m + N') AS x0' + @from + N' WHERE w.group_id = @g AND k.group_id = @g;';
-
-        EXECUTE sys.sp_executesql
-            @sql,
-            N'@g integer',
-            @g = @g;
-
-        SELECT
-            @sql = N'INSERT #ctl_walk (old_value, cur_value) SELECT m.old_value, m.cur_value FROM #ctl_map AS m WHERE m.group_id = @g AND m.cur_value > @span; '
-                 + N'WHILE EXISTS (SELECT 1/0 FROM #ctl_walk AS w WHERE w.cur_value > @span) BEGIN UPDATE w SET w.cur_value = x3.l * ' + @m + N' + x3.r FROM #ctl_walk AS w CROSS JOIN #ctl_keys AS k'
-                 + N' CROSS APPLY (SELECT l = w.cur_value / ' + @m + N', r = w.cur_value % ' + @m + N') AS x0' + @from + N' WHERE k.group_id = @g AND w.cur_value > @span; END; '
-                 + N'UPDATE m SET m.cur_value = w.cur_value FROM #ctl_map AS m JOIN #ctl_walk AS w ON w.old_value = m.old_value WHERE m.group_id = @g; TRUNCATE TABLE #ctl_walk;';
+            @sql = N'UPDATE w SET w.cur_value = x3.l * ' + @m + N' + x3.r' + @from + N' WHERE k.group_id = @g; '
+                 + N'WHILE EXISTS (SELECT 1/0 FROM #ctl_walk AS w WHERE w.cur_value > @span) BEGIN UPDATE w SET w.cur_value = x3.l * ' + @m + N' + x3.r' + @from
+                 + N' WHERE k.group_id = @g AND w.cur_value > @span; END;';
 
         EXECUTE sys.sp_executesql
             @sql,
             N'@g integer, @span bigint',
             @g = @g,
             @span = @span;
+
+        INSERT
+            #ctl_map
+        WITH
+            (TABLOCK)
+        (
+            group_id,
+            old_value,
+            cur_value
+        )
+        SELECT
+            @g,
+            w.old_value,
+            w.cur_value
+        FROM #ctl_walk AS w;
 
         UPDATE
             s
@@ -2963,6 +2983,13 @@ BEGIN
 
         PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' permutation (' + CONVERT(nvarchar(20), @distinct_count) + N' values)' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
     END;
+
+    /*
+    #ctl_map holds every value of every group now, so the pairs of #ctl_w and the last group of #ctl_walk give their pages back to tempdb before the tables change.
+    */
+    TRUNCATE TABLE #ctl_w;
+
+    TRUNCATE TABLE #ctl_walk;
 
     /*
     The tables of the live columns are the tables to change, and the tables that share a group are one unit: a table starts as a unit of its own, named by its object id, and
