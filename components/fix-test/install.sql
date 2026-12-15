@@ -2281,8 +2281,8 @@ BEGIN
     The largest value of each integer column and the range of days of each date column, read in the twin one table at a time: one SELECT reads every
     such column of a table in one scan of it (a table of the size of Posts is read once, not once for each of its columns). The statement of a table
     holds one aggregate for each integer column (MAX) and two for each date column (MIN and MAX), and a CROSS APPLY (VALUES ...) turns the one row of
-    aggregates into one row for each column in #ctl_range. A table with no row gives NULLs, as one column read alone does. A VALUES list holds at most
-    1000 rows, so a table with more than 500 such columns is read in parts of 500 columns, one scan for each part. #ctl_range and #ctl_part are temp
+    aggregates into one row for each column in #ctl_range. A table with no row gives NULLs, as one column read alone does. A table with more than 500
+    such columns is read in parts of 500 columns, one scan for each part. #ctl_range and #ctl_part are temp
     tables made before the loop: the statement runs in the twin and sees #ctl_range by its name. #ctl_part holds the columns of the part that the
     statement reads. The lists of the statement are made with FOR XML PATH and .value, which need QUOTED_IDENTIFIER ON, which the batch sets.
     */
@@ -2796,7 +2796,7 @@ BEGIN
     The distinct values, one read for each table that has live member columns. Each row of the table turns into one row for each member column (CROSS APPLY (VALUES ...)),
     and the statement keeps the distinct (group, value) pairs of every group that has a member in the table: an integer from 0 up, or the day number from the group's smallest
     day. A NULL (and a negative integer) gives no pair. A group whose members sit in more than one table gets the union: the primary key of #ctl_w ignores a pair that an
-    earlier table gave.
+    earlier table gave, and SQL Server prints "Duplicate key was ignored." after that table, which is expected.
     */
     SET @objid = 0;
 
