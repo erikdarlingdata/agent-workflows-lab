@@ -2655,7 +2655,9 @@ whose current value is above the range until none is (the cycle walking). Then t
   The rows are removed with TRUNCATE TABLE, which is minimally logged and deallocates the pages (a DELETE is logged row by row, and the insert that follows lands in a table
   full of ghost rows of the same transaction), when the catalog of the twin, read before the statement, allows it, and never by catching an error (an error dooms the
   transaction of the group). The catalog refuses TRUNCATE for a table with no rows, a table that a foreign key references, a table that a schema-bound object references
-  (sys.sql_expression_dependencies with is_schema_bound_reference = 1), and a table that is published for replication (is_replicated, is_merge_published), tracked by
+  (sys.sql_expression_dependencies with is_schema_bound_reference = 1, and a referencing object that is not the table itself and has not the table as its parent: a computed
+  column of the table is a row with the table as the referencing object, and a CHECK constraint of the table is one with the constraint as the referencing object and the
+  table as its parent, and neither stops TRUNCATE, while a view or a function has no parent, so an indexed view or a schema-bound function still does), and a table that is published for replication (is_replicated, is_merge_published), tracked by
   CDC, system-versioned, a ledger table, memory-optimized, a FileTable, external, a node table or an edge table. The columns of sys.tables that an older version lacks
   are read through COL_LENGTH and dynamic SQL, so that the batch compiles on every version. Any other table is deleted from with DELETE FROM. TRUNCATE sets the identity
   back to its seed, so the last identity value of the table is read before the statement and, when the table had generated one, the identity is reseeded after the insert
@@ -2941,7 +2943,8 @@ BEGIN
                         @set + N'SELECT @truncate = CASE WHEN EXISTS (SELECT 1 FROM ' + @target + N') '
                         + N'AND NOT EXISTS (SELECT 1 FROM sys.tables AS t WHERE t.object_id = @objid AND (' + @tests + N')) '
                         + N'AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys AS f WHERE f.referenced_object_id = @objid) '
-                        + N'AND NOT EXISTS (SELECT 1 FROM sys.sql_expression_dependencies AS d WHERE d.referenced_id = @objid AND d.is_schema_bound_reference = 1) '
+                        + N'AND NOT EXISTS (SELECT 1/0 FROM sys.sql_expression_dependencies AS d WHERE d.referenced_id = @objid AND d.is_schema_bound_reference = 1 '
+                        + N'AND d.referencing_id <> @objid AND NOT EXISTS (SELECT 1/0 FROM sys.objects AS o WHERE o.object_id = d.referencing_id AND o.parent_object_id = @objid)) '
                         + N'THEN 1 ELSE 0 END, '
                         + N'@old = (SELECT CONVERT(numeric(38, 0), i.last_value) FROM sys.identity_columns AS i WHERE i.object_id = @objid), '
                         + N'@incr = (SELECT CONVERT(numeric(38, 0), i.increment_value) FROM sys.identity_columns AS i WHERE i.object_id = @objid);';
