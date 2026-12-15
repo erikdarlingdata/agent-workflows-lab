@@ -2721,7 +2721,7 @@ def problems_install_truncates_by_the_catalog():
     for part in ("EXISTS (SELECT 1 FROM ' + @target", "sys.foreign_keys AS f WHERE f.referenced_object_id = @objid", "sys.sql_expression_dependencies AS d WHERE d.referenced_id = @objid AND d.is_schema_bound_reference = 1",
                  "COL_LENGTH(N'sys.tables', v.col) IS NOT NULL", "t.is_replicated = 1", "t.is_merge_published = 1", "t.is_tracked_by_cdc = 1", "t.temporal_type <> 0", "t.ledger_type <> 0",
                  "t.is_memory_optimized = 1", "t.is_filetable = 1", "t.is_external = 1", "t.is_node = 1", "t.is_edge = 1", "i.last_value", "i.increment_value", "DBCC CHECKIDENT", "RESEED",
-                 "identity table ' + @target + CASE WHEN @truncate = 1 THEN N' truncate' ELSE N' delete' END"):
+                 "table ' + @target + CASE WHEN @truncate = 1 THEN N' truncate' ELSE N' delete' END"):
         if part not in text:
             problems.append(f"install.sql does not hold {part!r} in the decision, the reseed or the stage line of the removal of the rows")
     if text.find("@truncate = CASE WHEN EXISTS") > text.find("CASE WHEN @truncate = 1 THEN N'TRUNCATE TABLE '") or text.find("@truncate = CASE WHEN EXISTS") < 0:
@@ -6243,8 +6243,8 @@ INSTALL_PLANTS.append(("install.sql does not refuse a password of only spaces fo
 INSTALL_PLANTS.extend([
     ("install.sql goes on over a database that it did not make as the twin (#395)", "    IF @twin_found = 0\n    BEGIN\n        THROW 50016,", "    IF @twin_found = 0 AND 1 = 0\n    BEGIN\n        THROW 50016,", "twinstranger"),
     ("install.sql leaves the agents in the twin (#395)", "WHERE dp.is_fixed_role = 1\nOR    dp.name IN (", "WHERE 1 = 1\nOR    dp.name IN (", "twinagents"),
-    ("install.sql leaves an identity column of the twin as it is (#395)", "                WHERE c.group_id = @g\n                AND   c.is_identity = 1\n                AND   c.col_id > @colid\n",
-     "                WHERE c.group_id = @g\n                AND   c.is_identity = 1\n                AND   1 = 0\n                AND   c.col_id > @colid\n", "twinidentity"),
+    ("install.sql leaves an identity column of the twin as it is (#395)", "                                  AND m.live = 1\n",
+     "                                  AND m.live = 1\n                                  AND m.is_identity = 0\n", "twinidentity"),
     ("install.sql loses the indexes other than the keys of an identity table in the twin, as a table that is made again does (#395)", "@sql = @set + N'DROP TABLE dbo.' + QUOTENAME(@work) + N';';",
      "@sql = @set + N'DROP TABLE dbo.' + QUOTENAME(@work) + N';' + ISNULL((SELECT STRING_AGG(CONVERT(nvarchar(max), N'DROP INDEX ' + QUOTENAME(i.name) + N' ON ' + @target + N';'), N' ') "
      "FROM [$(control_db)].sys.indexes AS i WHERE i.object_id = OBJECT_ID(N'[$(control_db)].' + @target) AND i.type = 2 AND i.is_primary_key = 0 AND i.is_unique_constraint = 0), N'');", "twinindexes"),
@@ -6253,6 +6253,11 @@ INSTALL_PLANTS.extend([
      ("^ (CONVERT(bigint, CHECKSUM(x0.r, k.k1)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x1.r, k.k2)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x2.r, k.k3)) & ' + @mask"), "twinhash"),
     ("install.sql does not reseed the identity of a table that it truncated, so the twin holds the identity that the rows give and not the one that the copy has (#398)",
      "                IF @truncate = 1\n                AND @old IS NOT NULL\n                BEGIN\n", "                IF @truncate = 1\n                AND @old IS NOT NULL\n                AND 1 = 0\n                BEGIN\n", "twinreseed"),
+    ("install.sql leaves the member columns other than the identity column out of the mapping of the rewrite of a table (#405)", "                                  AND m.live = 1\n",
+     "                                  AND m.live = 1\n                                  AND m.is_identity = 1\n", "twinmember"),
+    ("install.sql splits a unit so that each table of it commits on its own (#405)", "        WHERE x.unit_id < t.unit_id;\n", "        WHERE x.unit_id < t.unit_id\n        AND   1 = 0;\n", "twinunit"),
+    ("install.sql prints no line for the unit that it rolled back, so the timer line of the failed unit is gone (#405)",
+     "            PRINT N'Twin build: ' + N'unit ' + CONVERT(nvarchar(20), @unit_no) + N' rolled back' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';\n", "", "twinrollback"),
     ("install.sql sends every table down the TRUNCATE path, the table under an indexed view and an empty table too (#398)",
      "                        + N'THEN 1 ELSE 0 END, '\n", "                        + N'THEN 1 ELSE 1 END, '\n", "twintruncateall"),
 ])
@@ -6355,7 +6360,7 @@ LIVE_LEVEL_BOTH_FAIL_PLANTS = [
 # The catalog SELECT of the step as it was before the ordered lists were built with FOR XML PATH (issue 399): STRING_AGG ... WITHIN GROUP. The live case that
 # compares it with fix_test.CATALOG_SELECT keeps it as text, so the identical output of the two is proven and not assumed.
 OLD_CATALOG_SELECT = "        SELECT\n            kind = 'object',\n            schema_name = SCHEMA_NAME(o.schema_id),\n            object_name = o.name,\n            object_type = o.type,\n            object_id = o.object_id,\n            create_date = o.create_date,\n            value = CONVERT(nvarchar(max), NULL)\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'columns',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            (\n                SELECT\n                    STRING_AGG\n                    (\n                        CONVERT\n                        (\n                            nvarchar(max),\n                            CONCAT\n                            (\n                                c.column_id, N':', c.name, N':', c.user_type_id, N':', c.max_length, N':', c.precision, N':', c.scale, N':',\n                                c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',\n                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)\n                            )\n                        ),\n                        N','\n                    )\n                    WITHIN GROUP (ORDER BY c.column_id)\n                FROM sys.columns AS c\n                LEFT JOIN sys.computed_columns AS cc\n                  ON  cc.object_id = c.object_id\n                  AND cc.column_id = c.column_id\n                WHERE c.object_id = o.object_id\n            )\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n\n        UNION ALL\n\n        SELECT\n            'module',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)\n        FROM sys.sql_modules AS m\n        JOIN sys.objects AS o\n          ON o.object_id = m.object_id\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'row_count',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(30), SUM(p.rows)),\n                N':' +\n                STRING_AGG\n                (\n                    CASE\n                        WHEN o.type = 'U'\n                        THEN CONVERT(nvarchar(max), p.hobt_id)\n                    END,\n                    N','\n                )\n                WITHIN GROUP (ORDER BY p.partition_number)\n            )\n        FROM sys.objects AS o\n        JOIN sys.partitions AS p\n          ON  p.object_id = o.object_id\n          AND p.index_id IN (0, 1)\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n        GROUP BY\n            o.schema_id,\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date\n\n        UNION ALL\n\n        SELECT\n            'schema',\n            sc.name,\n            N'',\n            N'SCHEMA',\n            NULL,\n            NULL,\n            USER_NAME(sc.principal_id)\n        FROM sys.schemas AS sc\n        WHERE sc.schema_id < 16384\n        AND   sc.name NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest')\n\n        UNION ALL\n\n        SELECT\n            'type',\n            SCHEMA_NAME(t.schema_id),\n            t.name,\n            N'TYPE',\n            NULL,\n            NULL,\n            CONCAT(t.user_type_id, N':', t.system_type_id, N':', t.max_length, N':', t.precision, N':', t.scale, N':', t.is_nullable, N':', t.is_table_type)\n        FROM sys.types AS t\n        WHERE t.is_user_defined = 1\n\n        UNION ALL\n\n        SELECT\n            'xml_schema_collection',\n            SCHEMA_NAME(x.schema_id),\n            x.name,\n            N'XML SCHEMA COLLECTION',\n            NULL,\n            x.create_date,\n            CONVERT(nvarchar(20), x.xml_collection_id)\n        FROM sys.xml_schema_collections AS x\n        WHERE x.schema_id <> SCHEMA_ID(N'sys')\n\n        UNION ALL\n\n        SELECT\n            'partition_function',\n            N'',\n            pf.name,\n            N'PARTITION FUNCTION',\n            NULL,\n            pf.create_date,\n            CONCAT\n            (\n                pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',\n                (\n                    SELECT\n                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)\n                    FROM sys.partition_range_values AS r\n                    WHERE r.function_id = pf.function_id\n                )\n            )\n        FROM sys.partition_functions AS pf\n\n        UNION ALL\n\n        SELECT\n            'partition_scheme',\n            N'',\n            ps.name,\n            N'PARTITION SCHEME',\n            NULL,\n            NULL,\n            CONCAT(ps.data_space_id, N':', ps.function_id)\n        FROM sys.partition_schemes AS ps\n\n        UNION ALL\n\n        SELECT\n            'sequence',\n            SCHEMA_NAME(q.schema_id),\n            q.name,\n            q.type,\n            q.object_id,\n            q.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(100), q.start_value), N':', CONVERT(nvarchar(100), q.increment), N':', CONVERT(nvarchar(100), q.minimum_value), N':',\n                CONVERT(nvarchar(100), q.maximum_value), N':', q.is_cycling, N':', q.user_type_id\n            )\n        FROM sys.sequences AS q\n\n        UNION ALL\n\n        SELECT\n            'synonym',\n            SCHEMA_NAME(sy.schema_id),\n            sy.name,\n            sy.type,\n            sy.object_id,\n            sy.create_date,\n            sy.base_object_name\n        FROM sys.synonyms AS sy\n\n        UNION ALL\n\n        SELECT\n            'extended_property',\n            ISNULL(CASE e.class WHEN 1 THEN OBJECT_SCHEMA_NAME(e.major_id) WHEN 3 THEN SCHEMA_NAME(e.major_id) END, N''),\n            CASE e.class\n                WHEN 0 THEN N''\n                WHEN 1 THEN ISNULL(OBJECT_NAME(e.major_id), N'') + CASE WHEN e.minor_id > 0 THEN N'.' + ISNULL(COL_NAME(e.major_id, e.minor_id), N'') ELSE N'' END\n                WHEN 3 THEN N''\n                ELSE CONCAT(e.major_id, N':', e.minor_id)\n            END,\n            e.class_desc,\n            CASE e.class WHEN 1 THEN e.major_id END,\n            NULL,\n            CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))\n        FROM sys.extended_properties AS e\n\n        UNION ALL\n\n        SELECT\n            'database_ddl_trigger',\n            N'',\n            tr.name,\n            tr.type,\n            tr.object_id,\n            tr.create_date,\n            CONCAT(tr.is_disabled, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(max), m.definition)), 2))\n        FROM sys.triggers AS tr\n        LEFT JOIN sys.sql_modules AS m\n          ON m.object_id = tr.object_id\n        WHERE tr.parent_class = 0"
-PLANT_TOTAL = 609
+PLANT_TOTAL = 612
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -8239,11 +8244,12 @@ class LiveTests(unittest.TestCase):
         identity table its work table, truncate or delete, insert and the drop of its work table, and the size of the log file of the twin and its used space in MB."""
         for stage in self.TWIN_STAGES:
             self.assertRegex(text, r"(?m)^Twin build: " + re.escape(stage) + r" \d+ ms\s*$", "no stage line for " + stage + ": " + text[:600])
-        for part in (r"distinct values \(\d+ values\)", r"permutation \(\d+ values\)", r"commit"):
+        for part in (r"distinct values \(\d+ values\)", r"permutation \(\d+ values\)"):
             self.assertRegex(text, r"(?m)^Twin build: group \d+ " + part + r" \d+ ms\s*$", "no group line for " + part)
+        self.assertRegex(text, r"(?m)^Twin build: unit \d+ commit \d+ ms\s*$", "no commit line for a unit")
         if identity_table:
-            for part in ("work table", "(?:truncate|delete)", "insert", "drop of the work table"):
-                self.assertRegex(text, r"(?m)^Twin build: group \d+ identity table " + re.escape(identity_table) + " " + (part if part.startswith("(") else re.escape(part)) + r" \d+ ms\s*$", "no identity line for " + part)
+            for part in (r"work table \(\d+ members\)", "(?:truncate|delete)", "insert", "drop of the work table"):
+                self.assertRegex(text, r"(?m)^Twin build: table " + re.escape(identity_table) + " " + part + r" \d+ ms\s*$", "no table line for " + part)
         self.assertRegex(text, r"(?m)^Twin build: log file of the twin \d+(\.\d+)? MB size, \d+(\.\d+)? MB used\s*$", "no line for the log file of the twin")
 
 
@@ -8369,9 +8375,9 @@ class LiveTests(unittest.TestCase):
                 found = {m.group(1): m.group(2).strip() for m in re.finditer(r"^R:(\w+)=(.*)$", text, re.M)}
                 self.assertEqual(found.get("identity_bad"), "0", label + ": the last identity value of a table of the twin is not the copy's: " + str(found.get("identity_names"))[:400])
                 self.assertGreater(int(found.get("identity_tables", 0)), 1, label + ": the check read too few identity tables: " + str(found))
-                self.assertRegex(text, r"(?m)^Twin build: group \d+ identity table \[dbo\]\.\[awl_ctl_parent\] delete \d+ ms\s*$", label + ": the table under the indexed view did not take the DELETE path")
-                self.assertRegex(text, r"(?m)^Twin build: group \d+ identity table \[dbo\]\.\[awl_ctl_gap\] truncate \d+ ms\s*$", label + ": the table with no schema-bound reference did not take the TRUNCATE path")
-                self.assertNotRegex(text, r"(?m)^Twin build: group \d+ identity table \[dbo\]\.\[awl_ctl_parent\] truncate", label + ": the table under the indexed view was truncated")
+                self.assertRegex(text, r"(?m)^Twin build: table \[dbo\]\.\[awl_ctl_parent\] delete \d+ ms\s*$", label + ": the table under the indexed view did not take the DELETE path")
+                self.assertRegex(text, r"(?m)^Twin build: table \[dbo\]\.\[awl_ctl_gap\] truncate \d+ ms\s*$", label + ": the table with no schema-bound reference did not take the TRUNCATE path")
+                self.assertNotRegex(text, r"(?m)^Twin build: table \[dbo\]\.\[awl_ctl_parent\] truncate", label + ": the table under the indexed view was truncated")
             try:
                 code, text = live_admin(use + TWIN_TABLES + TWIN_MODULES + self.TWIN_GAP)
                 self.assertEqual(code, 0, text[:300])
@@ -8384,6 +8390,41 @@ class LiveTests(unittest.TestCase):
                            "DROP TABLE IF EXISTS dbo.awl_ctl_child;\nDROP TABLE IF EXISTS dbo.awl_ctl_parent;\nGO\n")
                 code, text = self.run_install_sql(retake=1)
                 self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), TWIN_NEEDS)
+    def test_a_unit_of_two_tables_that_share_a_group_is_rolled_back_whole(self):
+        self.install_sql_rolls_back_a_unit_of_two_tables(INSTALL_SQL)
+
+    def install_sql_rolls_back_a_unit_of_two_tables(self, install_sql):
+        """#405: awl_ctl_parent and awl_ctl_child share the group of the key that joins them, so they are one unit of change, in one transaction. A failure is planted in the rewrite
+        of the second table (a copy of install.sql whose check of the rows inserted again fails for awl_ctl_child): the groups of both tables are left out together, the rows of
+        the first table equal the copy's (its rewrite is rolled back), the line 'unit <n> rolled back <ms> ms' is printed, and the next stage line follows it."""
+        with open(install_sql, encoding="utf-8", newline="") as f:
+            real = f.read()
+        check = "+ N'IF @inserted <> (SELECT COUNT_BIG(*)"
+        self.assertEqual(real.count(check), 1, "the check of the rows inserted again is not in install.sql once")
+        failing = real.replace(check, "+ N'IF ' + CASE WHEN @target = N'[dbo].[awl_ctl_child]' THEN N'1 = 1 OR ' ELSE N'' END + N'@inserted <> (SELECT COUNT_BIG(*)")
+
+        def body(code, text):
+            self.assertEqual(code, 0, "the install failed: " + text[:600])
+            left = " | ".join(line.strip() for line in text.splitlines() if "could not be changed" in line)
+            self.assertIn("Msg 50000", left, "the planted failure did not leave the unit out: " + left[:500])
+            for column in ("awl_ctl_parent.Id", "awl_ctl_parent.Created", "awl_ctl_child.ParentId", "awl_ctl_child.ChildId"):
+                self.assertIn(column, left, "the unit was not left out whole, " + column + " is not named: " + left[:500])
+            self.assertRegex(text, r"(?m)^Twin build: table \[dbo\]\.\[awl_ctl_parent\] insert \d+ ms\s*$", "the first table of the unit was not rewritten before the failure")
+            self.assertRegex(text, r"(?m)^Twin build: unit \d+ rolled back \d+ ms\s*$", "no line for the unit that was rolled back")
+            self.assertNotRegex(text, r"(?m)^Twin build: unit \d+ commit", "the failed unit was committed")
+            self.assertRegex(text, r"(?m)^Twin build: unit \d+ rolled back \d+ ms\s*\r?\n(?:.*\r?\n)*?Twin build: foreign keys made again \d+ ms\s*$", "no stage line follows the rolled back line")
+            v = twin_values(twin_change_sql())
+            self.assertEqual(v["identity"], "1", "the Id of the identity table has lost its IDENTITY property in the twin")
+            self.assertEqual(v["ids_changed"], "0", "the ids of the first table of the unit are changed in the twin, so the unit was not rolled back whole")
+            self.assertEqual(v["dates_changed"], "0", "the dates of the first table of the unit are changed in the twin, so the unit was not rolled back whole")
+            self.assertEqual(v["distinct"], v["rows"], "the Ids of the twin are not unique")
+        with tempfile.TemporaryDirectory() as folder:
+            planted = os.path.join(folder, "install.sql")
+            with open(planted, "w", encoding="utf-8", newline="") as f:
+                f.write(failing)
+            self.twin_with_tables(planted, body)
 
     def twin_with_modules(self, install_sql, body):
         """Makes the two tables of TWIN_TABLES and the modules of TWIN_MODULES in the copy, installs with the snapshot taken again, calls body, and puts the copy and the
@@ -9048,6 +9089,9 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "twinstranger": ("install_sql_refuses_a_stranger_database", "test_the_install_stops_at_a_database_of_the_name_that_it_did_not_make"),
                  "twinagents": ("install_sql_leaves_no_agents_in_the_twin", "test_the_twin_holds_no_agents_and_their_login_cannot_reach_it"),
                  "twinidentity": ("install_sql_changes_the_twin", "test_the_twin_changes_an_identity_column_the_dates_and_a_foreign_key_pair"),
+                 "twinmember": ("install_sql_changes_the_twin", "test_the_twin_changes_an_identity_column_the_dates_and_a_foreign_key_pair"),
+                 "twinunit": ("install_sql_rolls_back_a_unit_of_two_tables", "test_a_unit_of_two_tables_that_share_a_group_is_rolled_back_whole"),
+                 "twinrollback": ("install_sql_rolls_back_a_unit_of_two_tables", "test_a_unit_of_two_tables_that_share_a_group_is_rolled_back_whole"),
                  "twinhash": ("install_sql_changes_the_twin", "test_the_twin_changes_an_identity_column_the_dates_and_a_foreign_key_pair"),
                  "twinindexes": ("install_sql_counts_hinted_variants_of_an_identity_table_after_a_retake", "test_a_variant_that_hints_an_index_or_a_view_of_an_identity_table_counts_after_a_retake"),
                  "twinreseed": ("install_sql_keeps_the_identity_of_each_twin_table", "test_the_identity_of_each_table_of_the_twin_is_the_copys_after_an_install_and_a_retake"),

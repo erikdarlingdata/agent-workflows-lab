@@ -1503,7 +1503,7 @@ The batches of the twin come after the snapshot of the copy, so a twin is always
 
 The first batch refuses a stranger: a database of the name of the twin that does not hold the extended property fix_test_control_twin with the
 value <this instance>/<the copy> (set by this script on a twin that it made) is not touched, because RESTORE ... WITH REPLACE over it would destroy
-it (error 50016, before any RESTORE). The temp tables of the twin (#ctl_state, #ctl_cols, #ctl_groups, #ctl_keys, #ctl_w, #ctl_pairs, #ctl_fkdef and #ctl_trg) are made
+it (error 50016, before any RESTORE). The temp tables of the twin (#ctl_state, #ctl_cols, #ctl_groups, #ctl_keys, #ctl_w, #ctl_map, #ctl_tabs, #ctl_pairs, #ctl_fkdef and #ctl_trg) are made
 here and live to the end of the session. #ctl_keys holds the round keys of the permutations: they come from CRYPT_GEN_RANDOM in this session
 and are never in a literal, a parameter of sp_executesql or a statement with OPTION (RECOMPILE), because a cached plan keeps the values of its
 parameters and the agents' login can hold VIEW SERVER STATE. Each statement of the change reads them from the temp table at run time.
@@ -1550,7 +1550,8 @@ CREATE TABLE
     max_value bigint NULL,
     lo date NULL,
     hi date NULL,
-    left_out nvarchar(300) NULL
+    left_out nvarchar(300) NULL,
+    live bit NOT NULL DEFAULT 0
 );
 
 CREATE TABLE
@@ -1578,6 +1579,24 @@ CREATE TABLE
 (
     old_value bigint NOT NULL PRIMARY KEY,
     cur_value bigint NOT NULL
+);
+
+CREATE TABLE
+    #ctl_map
+(
+    group_id integer NOT NULL,
+    old_value bigint NOT NULL,
+    cur_value bigint NOT NULL,
+    PRIMARY KEY CLUSTERED (group_id, old_value)
+);
+
+CREATE TABLE
+    #ctl_tabs
+(
+    object_id integer NOT NULL PRIMARY KEY,
+    schema_name sysname NOT NULL,
+    table_name sysname NOT NULL,
+    unit_id integer NOT NULL
 );
 
 CREATE TABLE
@@ -2643,31 +2662,42 @@ END;
 GO
 
 /*
-The change itself, one group at a time. #ctl_w holds the distinct values of the members of the group (an integer, or the day number from the smallest day of
-the group), each with its current value, which is its own value first. The statement that permutes it joins #ctl_keys on the group, and is repeated for the rows
-whose current value is above the range until none is (the cycle walking). Then the members of the group are changed in one transaction, in a TRY and a CATCH:
-- A member column that is an identity column is changed first, and its table is kept: no rebuild and no DROP TABLE. The table keeps its IDENTITY property, every
-  index, default, statistic, permission, extended property and trigger, and its schema-bound views and functions with their indexes (the twin holds the indexes
-  of the copy as of the last install or retake, for every table). An identity column cannot be updated, so the rows of its table go to a work table in the twin
-  (SELECT ... INTO, with every column that an INSERT can set: not a computed column and not a rowversion column) with the identity column mapped through #ctl_w
-  (a value with no row there stays as it is, as the UPDATE below leaves it), the rows of the table are removed, they are inserted again WITH (TABLOCK) under
-  SET IDENTITY_INSERT ON with an explicit column list, and the work table is dropped. The work table has a name with a new GUID in it, which no object of the copy has.
-  The rows are removed with TRUNCATE TABLE, which is minimally logged and deallocates the pages (a DELETE is logged row by row, and the insert that follows lands in a table
+The change itself, in two passes. The first pass makes the permutation of every group, before any table changes: #ctl_w holds the distinct values of the members of a
+group (an integer, or the day number from the smallest day of the group), each with its current value, which is its own value first. The statement that permutes it
+joins #ctl_keys on the group, and is repeated for the rows whose current value is above the range until none is (the cycle walking). The values and their permutation go
+into #ctl_map, one table for every group, with a clustered primary key on (group_id, old_value) and the current value of each.
+The second pass changes the tables. The unit of change is a set of tables: the tables that share a group (a group whose members sit in two tables through a declared
+key) are one unit, worked out as the connected components of the tables over their shared groups, so a group changes in all its tables or in none. A unit changes in one
+transaction, in a TRY and a CATCH, one table at a time, and each table that has a member column is rewritten once:
+- The rows of the table go to a work table in the twin (SELECT ... INTO, with every column that an INSERT can set: not a computed column and not a rowversion column),
+  with each member column mapped through #ctl_map by a LEFT JOIN on (group_id, old_value) (a value with no row there stays as it is; an integer member is
+  CONVERT(<its type>, cur_value), a date member is moved by the days between its value and its current value). The rows of the table are removed, they are inserted again
+  WITH (TABLOCK) with an explicit column list (under SET IDENTITY_INSERT ON when the table has an identity column), the identity is reseeded where a TRUNCATE reset it, and
+  the work table is dropped. The work table has a name with a new GUID in it, which no object of the copy has.
+- The table is kept: no rebuild and no DROP TABLE. It keeps its IDENTITY property, every index, default, statistic, permission, extended property and trigger, and its
+  schema-bound views and functions with their indexes (the twin holds the indexes of the copy as of the last install or retake, for every table). An identity column cannot
+  be updated, so the rewrite is the way to change it; a table with no identity member is rewritten the same way, in place of one update for each member column.
+- The rows are removed with TRUNCATE TABLE, which is minimally logged and deallocates the pages (a DELETE is logged row by row, and the insert that follows lands in a table
   full of ghost rows of the same transaction), when the catalog of the twin, read before the statement, allows it, and never by catching an error (an error dooms the
-  transaction of the group). The catalog refuses TRUNCATE for a table with no rows, a table that a foreign key references, a table that a schema-bound object references
+  transaction of the unit). The catalog refuses TRUNCATE for a table with no rows, a table that a foreign key references, a table that a schema-bound object references
   (sys.sql_expression_dependencies with is_schema_bound_reference = 1), and a table that is published for replication (is_replicated, is_merge_published), tracked by
   CDC, system-versioned, a ledger table, memory-optimized, a FileTable, external, a node table or an edge table. The columns of sys.tables that an older version lacks
   are read through COL_LENGTH and dynamic SQL, so that the batch compiles on every version. Any other table is deleted from with DELETE FROM. TRUNCATE sets the identity
   back to its seed, so the last identity value of the table is read before the statement and, when the table had generated one, the identity is reseeded after the insert
   with DBCC CHECKIDENT to the further of that value and the value after the insert, in the direction of the increment: the identity of the twin is what the DELETE leaves.
-  The stage line names the path: 'identity table <table> truncate' or 'identity table <table> delete'.
-- The other members are updated once each with a join to #ctl_w on the old value.
+- A table that the catalog sends to DELETE and that has an identity member keeps the work table path with DELETE, and its other member columns are mapped in that same
+  rewrite. A table that the catalog sends to DELETE and that has no identity member is not rewritten (its rewrite would be fully logged anyway): it is updated once for each
+  member column, with a join to #ctl_map and OPTION (MAXDOP 1).
+- The stage lines of a table name its path: 'table <table> work table (<k> members)', 'table <table> truncate' or 'table <table> delete', 'table <table> insert' and
+  'table <table> drop of the work table', or 'table <table> update (<k> members)'; the unit prints 'unit <n> commit'.
 The DELETE fires no trigger and no cascade: the batch before this one disabled every enabled DML trigger of the user tables and dropped every declared foreign
 key, so no trigger and no foreign key action stands in the way, and the database DDL trigger is disabled for the CREATE and the DROP of the work table.
 Each statement of the change runs under the settings that an indexed view needs for a change of the table that it reads (QUOTED_IDENTIFIER, ANSI_NULLS,
 ANSI_PADDING, ANSI_WARNINGS, CONCAT_NULL_YIELDS_NULL and ARITHABORT on, NUMERIC_ROUNDABORT off), set at the head of its own batch, so the session is as it was after it.
-An error in a group rolls the whole group back, sets IDENTITY_INSERT off when it was on, prints a line that names the columns of the group with the error number
-and its text, marks them left out, and goes on with the next group.
+An error in a unit rolls the whole unit back, sets IDENTITY_INSERT off when it was on, prints a line that names the columns of the groups that have a member in the unit
+with the error number and its text, marks them left out, and goes on with the next unit. #ctl_state is a temp table that the transaction changes, so the rollback undoes
+the timer updates of the unit: after the rollback the timer is updated again and 'unit <n> rolled back <ms> ms' is printed, so that the next line does not count the time
+of the failed unit.
 */
 SET QUOTED_IDENTIFIER ON;
 
@@ -2685,14 +2715,18 @@ DECLARE
     @sql nvarchar(max),
     @colid integer,
     @set nvarchar(400) = N'SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET CONCAT_NULL_YIELDS_NULL ON; SET ARITHABORT ON; SET NUMERIC_ROUNDABORT OFF; ',
+    @unit integer,
+    @unit_no integer = 0,
     @objid integer,
-    @idcolid integer,
+    @k bigint,
+    @has_identity bit,
     @idname sysname,
     @idtype sysname,
     @work sysname,
     @target nvarchar(517),
     @columns nvarchar(max),
     @mapped nvarchar(max),
+    @joins nvarchar(max),
     @identity_on nvarchar(517),
     @truncate bit,
     @tests nvarchar(max),
@@ -2799,6 +2833,21 @@ BEGIN
             @g = @g,
             @span = @span;
 
+        INSERT
+            #ctl_map
+        WITH
+            (TABLOCK)
+        (
+            group_id,
+            old_value,
+            cur_value
+        )
+        SELECT
+            @g,
+            w.old_value,
+            w.cur_value
+        FROM #ctl_w AS w;
+
         UPDATE
             s
         SET
@@ -2807,33 +2856,118 @@ BEGIN
         FROM #ctl_state AS s;
 
         PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' permutation (' + CONVERT(nvarchar(20), @distinct_count) + N' values)' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+    END;
+
+    /*
+    The groups that are changed have live member columns. The tables of the live columns are the tables to change, and the tables that share a group are one unit: a table
+    starts as a unit of its own, named by its object id, and takes the smallest unit of any table that shares a group with it, until none moves.
+    */
+    UPDATE
+        c
+    SET
+        c.live = 1
+    FROM #ctl_cols AS c
+    JOIN #ctl_groups AS g
+      ON g.group_id = c.group_id
+    WHERE g.span IS NOT NULL
+    AND   NOT EXISTS
+          (
+              SELECT
+                  1/0
+              FROM #ctl_cols AS x
+              WHERE x.group_id = c.group_id
+              AND   x.left_out IS NOT NULL
+          );
+
+    INSERT
+        #ctl_tabs
+    WITH
+        (TABLOCK)
+    (
+        object_id,
+        schema_name,
+        table_name,
+        unit_id
+    )
+    SELECT
+        c.object_id,
+        MIN(c.schema_name),
+        MIN(c.table_name),
+        c.object_id
+    FROM #ctl_cols AS c
+    WHERE c.live = 1
+    GROUP BY
+        c.object_id;
+
+    WHILE 1 = 1
+    BEGIN
+        UPDATE
+            t
+        SET
+            t.unit_id = x.unit_id
+        FROM #ctl_tabs AS t
+        JOIN
+        (
+            SELECT
+                object_id = c.object_id,
+                unit_id = MIN(u.unit_id)
+            FROM #ctl_cols AS c
+            JOIN #ctl_cols AS d
+              ON  d.group_id = c.group_id
+              AND d.live = 1
+            JOIN #ctl_tabs AS u
+              ON u.object_id = d.object_id
+            WHERE c.live = 1
+            GROUP BY
+                c.object_id
+        ) AS x
+          ON x.object_id = t.object_id
+        WHERE x.unit_id < t.unit_id;
+
+        IF ROWCOUNT_BIG() = 0
+        BEGIN
+            BREAK;
+        END;
+    END;
+
+    SET @unit = 0;
+
+    WHILE 1 = 1
+    BEGIN
+        SELECT TOP (1)
+            @unit = t.unit_id
+        FROM #ctl_tabs AS t
+        WHERE t.unit_id > @unit
+        ORDER BY
+            t.unit_id;
+
+        IF ROWCOUNT_BIG() = 0
+        BEGIN
+            BREAK;
+        END;
 
         SELECT
+            @unit_no += 1,
             @identity_on = NULL;
 
         BEGIN TRY
             BEGIN TRANSACTION;
 
             /*
-            The identity columns of the group first, one table at a time.
+            The tables of the unit, one at a time.
             */
-            SET @colid = 0;
+            SET @objid = 0;
 
             WHILE 1 = 1
             BEGIN
                 SELECT TOP (1)
-                    @colid = c.col_id,
-                    @objid = c.object_id,
-                    @idcolid = c.column_id,
-                    @idname = c.column_name,
-                    @idtype = c.type_name,
-                    @target = QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name)
-                FROM #ctl_cols AS c
-                WHERE c.group_id = @g
-                AND   c.is_identity = 1
-                AND   c.col_id > @colid
+                    @objid = t.object_id,
+                    @target = QUOTENAME(t.schema_name) + N'.' + QUOTENAME(t.table_name)
+                FROM #ctl_tabs AS t
+                WHERE t.unit_id = @unit
+                AND   t.object_id > @objid
                 ORDER BY
-                    c.col_id;
+                    t.object_id;
 
                 IF ROWCOUNT_BIG() = 0
                 BEGIN
@@ -2841,71 +2975,37 @@ BEGIN
                 END;
 
                 SELECT
-                    @columns =
-                        STUFF
-                        (
-                            (
-                                SELECT
-                                    N', ' + CONVERT(nvarchar(max), QUOTENAME(k.name))
-                                FROM [$(control_db)].sys.columns AS k
-                                WHERE k.object_id = @objid
-                                AND   k.is_computed = 0
-                                AND   k.system_type_id <> 189
-                                ORDER BY
-                                    k.column_id
-                                FOR XML PATH(N''), TYPE
-                            ).value(N'./text()[1]', N'nvarchar(max)'),
-                            1,
-                            2,
-                            N''
-                        ),
-                    @mapped =
-                        STUFF
-                        (
-                            (
-                                SELECT
-                                    N', ' +
-                                    CONVERT
-                                    (
-                                        nvarchar(max),
-                                        CASE
-                                            WHEN k.column_id = @idcolid
-                                            THEN N'CASE WHEN w.old_value IS NULL THEN t.' + QUOTENAME(k.name) + N' ELSE CONVERT(' + @idtype + N', w.cur_value) END AS ' + QUOTENAME(k.name)
-                                            ELSE N't.' + QUOTENAME(k.name)
-                                        END
-                                    )
-                                FROM [$(control_db)].sys.columns AS k
-                                WHERE k.object_id = @objid
-                                AND   k.is_computed = 0
-                                AND   k.system_type_id <> 189
-                                ORDER BY
-                                    k.column_id
-                                FOR XML PATH(N''), TYPE
-                            ).value(N'./text()[1]', N'nvarchar(max)'),
-                            1,
-                            2,
-                            N''
-                        );
+                    @idname = NULL,
+                    @idtype = NULL;
 
                 SELECT
-                    @work = N'ctl_work_' + REPLACE(CONVERT(nvarchar(36), NEWID()), N'-', N'');
+                    @idname = c.column_name,
+                    @idtype = c.type_name
+                FROM #ctl_cols AS c
+                WHERE c.object_id = @objid
+                AND   c.live = 1
+                AND   c.is_identity = 1;
 
                 SELECT
-                    @sql =
-                        @set + N'SELECT ' + @mapped + N' INTO dbo.' + QUOTENAME(@work) + N' FROM ' + @target + N' AS t LEFT JOIN #ctl_w AS w ON w.old_value = CONVERT(bigint, t.'
-                        + QUOTENAME(@idname) + N');';
+                    @k = COUNT_BIG(*)
+                FROM #ctl_cols AS c
+                WHERE c.object_id = @objid
+                AND   c.live = 1;
 
-                EXECUTE [$(control_db)].sys.sp_executesql
-                    @sql;
-
-                UPDATE
-                    s
-                SET
-                    @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
-                    s.tick = SYSDATETIME()
-                FROM #ctl_state AS s;
-
-                PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' identity table ' + @target + N' work table' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+                SELECT
+                    @has_identity =
+                        CASE
+                            WHEN EXISTS
+                                 (
+                                     SELECT
+                                         1/0
+                                     FROM [$(control_db)].sys.columns AS y
+                                     WHERE y.object_id = @objid
+                                     AND   y.is_identity = 1
+                                 )
+                            THEN 1
+                            ELSE 0
+                        END;
 
                 SELECT
                     @tests =
@@ -2954,6 +3054,165 @@ BEGIN
                     @old = @old OUTPUT,
                     @incr = @incr OUTPUT;
 
+                /*
+                A table that the catalog sends to DELETE and that has no identity member is not rewritten: one update for each member column, one thread each.
+                */
+                IF @truncate = 0
+                AND @idname IS NULL
+                BEGIN
+                    SET @colid = 0;
+
+                    WHILE 1 = 1
+                    BEGIN
+                        SELECT TOP (1)
+                            @colid = c.col_id,
+                            @sql =
+                                @set + N'UPDATE t SET t.' + QUOTENAME(c.column_name) + N' = '
+                                + CASE
+                                      WHEN c.kind = 'I'
+                                      THEN N'CONVERT(' + c.type_name + N', w.cur_value)'
+                                      ELSE N'DATEADD(DAY, CONVERT(integer, w.cur_value - w.old_value), t.' + QUOTENAME(c.column_name) + N')'
+                                  END
+                                + N' FROM ' + @target + N' AS t JOIN #ctl_map AS w ON w.group_id = ' + CONVERT(nvarchar(20), c.group_id) + N' AND w.old_value = '
+                                + CASE
+                                      WHEN c.kind = 'I'
+                                      THEN N't.' + QUOTENAME(c.column_name)
+                                      ELSE N'DATEDIFF(DAY, CONVERT(date, N''' + CONVERT(nvarchar(8), g.lo, 112) + N''', 112), CONVERT(date, t.' + QUOTENAME(c.column_name) + N'))'
+                                  END
+                                + N' OPTION (MAXDOP 1);'
+                        FROM #ctl_cols AS c
+                        JOIN #ctl_groups AS g
+                          ON g.group_id = c.group_id
+                        WHERE c.object_id = @objid
+                        AND   c.live = 1
+                        AND   c.col_id > @colid
+                        ORDER BY
+                            c.col_id;
+
+                        IF ROWCOUNT_BIG() = 0
+                        BEGIN
+                            BREAK;
+                        END;
+
+                        EXECUTE [$(control_db)].sys.sp_executesql
+                            @sql;
+                    END;
+
+                    UPDATE
+                        s
+                    SET
+                        @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+                        s.tick = SYSDATETIME()
+                    FROM #ctl_state AS s;
+
+                    PRINT N'Twin build: ' + N'table ' + @target + N' update (' + CONVERT(nvarchar(20), @k) + N' members)' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+
+                    CONTINUE;
+                END;
+
+                /*
+                The rewrite: the columns that an INSERT can set, each member column mapped through #ctl_map by its own LEFT JOIN, and the work table.
+                */
+                SELECT
+                    @columns =
+                        STUFF
+                        (
+                            (
+                                SELECT
+                                    N', ' + CONVERT(nvarchar(max), QUOTENAME(k.name))
+                                FROM [$(control_db)].sys.columns AS k
+                                WHERE k.object_id = @objid
+                                AND   k.is_computed = 0
+                                AND   k.system_type_id <> 189
+                                ORDER BY
+                                    k.column_id
+                                FOR XML PATH(N''), TYPE
+                            ).value(N'./text()[1]', N'nvarchar(max)'),
+                            1,
+                            2,
+                            N''
+                        ),
+                    @mapped =
+                        STUFF
+                        (
+                            (
+                                SELECT
+                                    N', ' +
+                                    CONVERT
+                                    (
+                                        nvarchar(max),
+                                        CASE
+                                            WHEN m.col_id IS NULL
+                                            THEN N't.' + QUOTENAME(k.name)
+                                            WHEN m.kind = 'I'
+                                            THEN N'CASE WHEN w' + CONVERT(nvarchar(20), m.col_id) + N'.old_value IS NULL THEN t.' + QUOTENAME(k.name) + N' ELSE CONVERT(' + m.type_name + N', w' + CONVERT(nvarchar(20), m.col_id) + N'.cur_value) END AS ' + QUOTENAME(k.name)
+                                            ELSE N'CASE WHEN w' + CONVERT(nvarchar(20), m.col_id) + N'.old_value IS NULL THEN t.' + QUOTENAME(k.name) + N' ELSE DATEADD(DAY, CONVERT(integer, w' + CONVERT(nvarchar(20), m.col_id) + N'.cur_value - w' + CONVERT(nvarchar(20), m.col_id) + N'.old_value), t.' + QUOTENAME(k.name) + N') END AS ' + QUOTENAME(k.name)
+                                        END
+                                    )
+                                FROM [$(control_db)].sys.columns AS k
+                                LEFT JOIN #ctl_cols AS m
+                                  ON  m.object_id = k.object_id
+                                  AND m.column_id = k.column_id
+                                  AND m.live = 1
+                                WHERE k.object_id = @objid
+                                AND   k.is_computed = 0
+                                AND   k.system_type_id <> 189
+                                ORDER BY
+                                    k.column_id
+                                FOR XML PATH(N''), TYPE
+                            ).value(N'./text()[1]', N'nvarchar(max)'),
+                            1,
+                            2,
+                            N''
+                        ),
+                    @joins =
+                        ISNULL
+                        (
+                            (
+                                SELECT
+                                    CONVERT
+                                    (
+                                        nvarchar(max),
+                                        N' LEFT JOIN #ctl_map AS w' + CONVERT(nvarchar(20), c.col_id) + N' ON w' + CONVERT(nvarchar(20), c.col_id) + N'.group_id = ' + CONVERT(nvarchar(20), c.group_id)
+                                        + N' AND w' + CONVERT(nvarchar(20), c.col_id) + N'.old_value = '
+                                        + CASE
+                                              WHEN c.kind = 'I'
+                                              THEN N'CONVERT(bigint, t.' + QUOTENAME(c.column_name) + N')'
+                                              ELSE N'DATEDIFF(DAY, CONVERT(date, N''' + CONVERT(nvarchar(8), g.lo, 112) + N''', 112), CONVERT(date, t.' + QUOTENAME(c.column_name) + N'))'
+                                          END
+                                    )
+                                FROM #ctl_cols AS c
+                                JOIN #ctl_groups AS g
+                                  ON g.group_id = c.group_id
+                                WHERE c.object_id = @objid
+                                AND   c.live = 1
+                                ORDER BY
+                                    c.col_id
+                                FOR XML PATH(N''), TYPE
+                            ).value(N'./text()[1]', N'nvarchar(max)'),
+                            N''
+                        );
+
+                SELECT
+                    @work = N'ctl_work_' + REPLACE(CONVERT(nvarchar(36), NEWID()), N'-', N'');
+
+                SELECT
+                    @sql =
+                        @set + N'SELECT ' + @mapped + N' INTO dbo.' + QUOTENAME(@work) + N' FROM ' + @target + N' AS t' + @joins + N';';
+
+                EXECUTE [$(control_db)].sys.sp_executesql
+                    @sql;
+
+                UPDATE
+                    s
+                SET
+                    @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+                    s.tick = SYSDATETIME()
+                FROM #ctl_state AS s;
+
+                PRINT N'Twin build: ' + N'table ' + @target + N' work table (' + CONVERT(nvarchar(20), @k) + N' members)' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+
+
                 SELECT
                     @sql = @set + CASE WHEN @truncate = 1 THEN N'TRUNCATE TABLE ' ELSE N'DELETE FROM ' END + @target + N';';
 
@@ -2967,15 +3226,15 @@ BEGIN
                     s.tick = SYSDATETIME()
                 FROM #ctl_state AS s;
 
-                PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' identity table ' + @target + CASE WHEN @truncate = 1 THEN N' truncate' ELSE N' delete' END + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+                PRINT N'Twin build: ' + N'table ' + @target + CASE WHEN @truncate = 1 THEN N' truncate' ELSE N' delete' END + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 
                 SELECT
-                    @identity_on = @target;
+                    @identity_on = CASE WHEN @has_identity = 1 THEN @target END;
 
                 SELECT
                     @sql =
-                        @set + N'SET IDENTITY_INSERT ' + @target + N' ON; INSERT ' + @target + N' WITH (TABLOCK) (' + @columns + N') SELECT ' + @columns + N' FROM dbo.' + QUOTENAME(@work)
-                        + N'; DECLARE @inserted bigint = @@ROWCOUNT; SET IDENTITY_INSERT ' + @target + N' OFF; '
+                        @set + CASE WHEN @has_identity = 1 THEN N'SET IDENTITY_INSERT ' + @target + N' ON; ' ELSE N'' END + N'INSERT ' + @target + N' WITH (TABLOCK) (' + @columns + N') SELECT ' + @columns + N' FROM dbo.' + QUOTENAME(@work)
+                        + N'; DECLARE @inserted bigint = @@ROWCOUNT; ' + CASE WHEN @has_identity = 1 THEN N'SET IDENTITY_INSERT ' + @target + N' OFF; ' ELSE N'' END
                         + N'IF @inserted <> (SELECT COUNT_BIG(*) FROM dbo.' + QUOTENAME(@work) + N') BEGIN THROW 50000, N''the rows of the work table were not all inserted again'', 1; END;';
 
                 EXECUTE [$(control_db)].sys.sp_executesql
@@ -2988,7 +3247,7 @@ BEGIN
                     s.tick = SYSDATETIME()
                 FROM #ctl_state AS s;
 
-                PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' identity table ' + @target + N' insert' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+                PRINT N'Twin build: ' + N'table ' + @target + N' insert' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 
                 SELECT
                     @identity_on = NULL;
@@ -3032,58 +3291,8 @@ BEGIN
                     s.tick = SYSDATETIME()
                 FROM #ctl_state AS s;
 
-                PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' identity table ' + @target + N' drop of the work table' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+                PRINT N'Twin build: ' + N'table ' + @target + N' drop of the work table' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
             END;
-
-            /*
-            The other members of the group, one column at a time.
-            */
-            SET @colid = 0;
-
-            WHILE 1 = 1
-            BEGIN
-                SELECT TOP (1)
-                    @colid = c.col_id,
-                    @sql =
-                        @set + N'UPDATE t SET t.' + QUOTENAME(c.column_name) + N' = '
-                        + CASE
-                              WHEN c.kind = 'I'
-                              THEN N'CONVERT(' + c.type_name + N', w.cur_value)'
-                              ELSE N'DATEADD(DAY, CONVERT(integer, w.cur_value - w.old_value), t.' + QUOTENAME(c.column_name) + N')'
-                          END
-                        + N' FROM ' + QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name) + N' AS t JOIN #ctl_w AS w ON w.old_value = '
-                        + CASE
-                              WHEN c.kind = 'I'
-                              THEN N't.' + QUOTENAME(c.column_name)
-                              ELSE N'DATEDIFF(DAY, @lo, CONVERT(date, t.' + QUOTENAME(c.column_name) + N'))'
-                          END
-                        + N';'
-                FROM #ctl_cols AS c
-                WHERE c.group_id = @g
-                AND   c.is_identity = 0
-                AND   c.col_id > @colid
-                ORDER BY
-                    c.col_id;
-
-                IF ROWCOUNT_BIG() = 0
-                BEGIN
-                    BREAK;
-                END;
-
-                EXECUTE [$(control_db)].sys.sp_executesql
-                    @sql,
-                    N'@lo date',
-                    @lo = @lo;
-            END;
-
-            UPDATE
-                s
-            SET
-                @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
-                s.tick = SYSDATETIME()
-            FROM #ctl_state AS s;
-
-            PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' update of the other members' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
 
             COMMIT TRANSACTION;
 
@@ -3094,7 +3303,8 @@ BEGIN
                 s.tick = SYSDATETIME()
             FROM #ctl_state AS s;
 
-            PRINT N'Twin build: ' + N'group ' + CONVERT(nvarchar(20), @g) + N' commit' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+            PRINT N'Twin build: ' + N'unit ' + CONVERT(nvarchar(20), @unit_no) + N' commit' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+
         END TRY
         BEGIN CATCH
             SELECT
@@ -3127,16 +3337,22 @@ BEGIN
                 @names =
                     STRING_AGG(CONVERT(nvarchar(max), c.schema_name + N'.' + c.table_name + N'.' + c.column_name), N', ')
             FROM #ctl_cols AS c
-            WHERE c.group_id = @g;
+            JOIN #ctl_tabs AS t
+              ON t.object_id = c.object_id
+            WHERE t.unit_id = @unit
+            AND   c.live = 1;
 
-            PRINT N'fix-test twin: the group of ' + ISNULL(LEFT(@names, 1500), N'?') + N' could not be changed and is left as it is: Msg ' + CONVERT(nvarchar(20), @err_number) + N', ' + LEFT(@err_message, 400);
+            PRINT N'fix-test twin: the groups of ' + ISNULL(LEFT(@names, 1500), N'?') + N' could not be changed and are left as they are: Msg ' + CONVERT(nvarchar(20), @err_number) + N', ' + LEFT(@err_message, 400);
 
             UPDATE
                 c
             SET
                 c.left_out = N'its group could not be changed: Msg ' + CONVERT(nvarchar(20), @err_number) + N', ' + LEFT(@err_message, 150)
             FROM #ctl_cols AS c
-            WHERE c.group_id = @g
+            JOIN #ctl_tabs AS t
+              ON t.object_id = c.object_id
+            WHERE t.unit_id = @unit
+            AND   c.live = 1
             AND   c.left_out IS NULL;
 
             UPDATE
@@ -3144,8 +3360,27 @@ BEGIN
             SET
                 g.left_out = N'its group could not be changed'
             FROM #ctl_groups AS g
-            WHERE g.group_id = @g
-            AND   g.left_out IS NULL;
+            WHERE g.left_out IS NULL
+            AND   EXISTS
+                  (
+                      SELECT
+                          1/0
+                      FROM #ctl_cols AS c
+                      JOIN #ctl_tabs AS t
+                        ON t.object_id = c.object_id
+                      WHERE c.group_id = g.group_id
+                      AND   c.live = 1
+                      AND   t.unit_id = @unit
+                  );
+
+            UPDATE
+                s
+            SET
+                @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+                s.tick = SYSDATETIME()
+            FROM #ctl_state AS s;
+
+            PRINT N'Twin build: ' + N'unit ' + CONVERT(nvarchar(20), @unit_no) + N' rolled back' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
         END CATCH;
     END;
 END;
