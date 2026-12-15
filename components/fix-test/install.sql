@@ -1503,7 +1503,7 @@ The batches of the twin come after the snapshot of the copy, so a twin is always
 
 The first batch refuses a stranger: a database of the name of the twin that does not hold the extended property fix_test_control_twin with the
 value <this instance>/<the copy> (set by this script on a twin that it made) is not touched, because RESTORE ... WITH REPLACE over it would destroy
-it (error 50016, before any RESTORE). The temp tables of the twin (#ctl_state, #ctl_cols, #ctl_groups, #ctl_keys, #ctl_w, #ctl_map, #ctl_tabs, #ctl_pairs, #ctl_fkdef and #ctl_trg) are made
+it (error 50016, before any RESTORE). The temp tables of the twin (#ctl_state, #ctl_cols, #ctl_groups, #ctl_keys, #ctl_w, #ctl_walk, #ctl_map, #ctl_tabs, #ctl_pairs, #ctl_fkdef and #ctl_trg) are made
 here and live to the end of the session. #ctl_keys holds the round keys of the permutations: they come from CRYPT_GEN_RANDOM in this session
 and are never in a literal, a parameter of sp_executesql or a statement with OPTION (RECOMPILE), because a cached plan keeps the values of its
 parameters and the agents' login can hold VIEW SERVER STATE. Each statement of the change reads them from the temp table at run time.
@@ -1576,6 +1576,14 @@ CREATE TABLE
 
 CREATE TABLE
     #ctl_w
+(
+    group_id integer NOT NULL,
+    old_value bigint NOT NULL,
+    PRIMARY KEY CLUSTERED (group_id, old_value) WITH (IGNORE_DUP_KEY = ON)
+);
+
+CREATE TABLE
+    #ctl_walk
 (
     old_value bigint NOT NULL PRIMARY KEY,
     cur_value bigint NOT NULL
@@ -2061,10 +2069,10 @@ product is at most 2147483647 * 1103515245 = 2.37e18, the XOR of its remainder (
   (and the offset) is kept: the new value is the old one plus the change of day.
 - A declared foreign key and the key that it references share one permutation (a group, with the union of their ranges), found by joining the columns
   of each declared key until no group changes. Every other column has a group of its own, so its own round keys.
-- The permutation is made on the distinct values in #ctl_w, as bigint, so the cycle walking never meets the range of a smaller type, and each column is then
+- The permutation is made on the distinct values in #ctl_w (the pairs of a group and a value, read once for each table), as bigint, so the cycle walking never meets the range of a smaller type, and each column is then
   updated once with a join to it. The statements read the round keys from #ctl_keys and hold no key value.
 - A column is left out, and named in a printed line, when it is a computed column, when a check constraint refers to it (the change could break the
-  check), when it belongs to a memory-optimized or a temporal table, when its foreign key partner is not an integer or date column, when a member of
+  check), when it belongs to a memory-optimized or a temporal table or to a table with a GENERATED ALWAYS column, when its foreign key partner is not an integer or date column, when a member of
   its group is left out (the group is left out whole, so that a declared key still joins), when its range is 2^40 or wider, or when a table
   with an identity column fails in its group (below: the group is rolled back whole and left out). A column of a primary key or of a unique constraint is not
   left out: a permutation keeps the values distinct. The tables are kept as they are, with their keys, check constraints, indexes and views; the foreign keys are made again.
@@ -2073,7 +2081,8 @@ SET QUOTED_IDENTIFIER ON;
 
 DECLARE
     @build bit = (SELECT s.build FROM #ctl_state AS s),
-    @ms bigint;
+    @ms bigint,
+    @ga nvarchar(max);
 
 IF @build = 1
 BEGIN
@@ -2137,6 +2146,22 @@ BEGIN
       ON ty.user_type_id = c.system_type_id
     WHERE t.is_ms_shipped = 0
     AND   ty.name IN (N'tinyint', N'smallint', N'int', N'bigint', N'date', N'datetime', N'datetime2', N'smalldatetime', N'datetimeoffset');
+
+    /*
+    A table with a GENERATED ALWAYS column is left out of the change, as a temporal table is: neither a rewrite nor an UPDATE keeps those values.
+    The catalog column is new in SQL Server 2016, so it is read in dynamic SQL behind COL_LENGTH.
+    */
+    IF COL_LENGTH(N'[$(control_db)].sys.columns', N'generated_always_type') IS NOT NULL
+    BEGIN
+        SELECT
+            @ga = N'UPDATE c SET c.left_out = @reason FROM #ctl_cols AS c WHERE c.left_out IS NULL AND EXISTS '
+                + N'(SELECT 1/0 FROM sys.columns AS y WHERE y.object_id = c.object_id AND y.generated_always_type <> 0);';
+
+        EXECUTE [$(control_db)].sys.sp_executesql
+            @ga,
+            N'@reason nvarchar(300)',
+            @reason = N'a column of a table with a GENERATED ALWAYS column';
+    END;
 
     /*
     A foreign key whose partner is not a column of this list (another type) leaves the column out. The pairs of the others are joined into groups.
@@ -2662,10 +2687,12 @@ END;
 GO
 
 /*
-The change itself, in two passes. The first pass makes the permutation of every group, before any table changes: #ctl_w holds the distinct values of the members of a
-group (an integer, or the day number from the smallest day of the group), each with its current value, which is its own value first. The statement that permutes it
-joins #ctl_keys on the group, and is repeated for the rows whose current value is above the range until none is (the cycle walking). The values and their permutation go
-into #ctl_map, one table for every group, with a clustered primary key on (group_id, old_value) and the current value of each.
+The change itself, in two passes. The first pass makes the permutation of every group, before any table changes. It reads each table that has member columns once: one
+statement turns each row into one row for each member column (CROSS APPLY (VALUES ...)) and keeps the distinct (group, value) pairs in #ctl_w (an integer, or the day number
+from the smallest day of the group), and a pair that an earlier table gave is ignored by the primary key. Then, one group at a time, #ctl_walk holds the values of the
+group, each with its current value, which is its own value first. The statement that permutes it joins #ctl_keys on the group, and is repeated for the rows whose current
+value is above the range until none is (the cycle walking). The values and their permutation go into #ctl_map, one table for every group, with a clustered primary key on
+(group_id, old_value) and the current value of each. #ctl_w and #ctl_walk are emptied when every group is in #ctl_map.
 The second pass changes the tables. The unit of change is a set of tables: the tables that share a group (a group whose members sit in two tables through a declared
 key) are one unit, worked out as the connected components of the tables over their shared groups, so a group changes in all its tables or in none. A unit changes in one
 transaction, in a TRY and a CATCH, one table at a time, and each table that has a member column is rewritten once:
@@ -2740,10 +2767,117 @@ DECLARE
     @err_number integer,
     @err_message nvarchar(2048),
     @ms bigint,
-    @distinct_count bigint;
+    @distinct_count bigint,
+    @rows bigint;
 
 IF @build = 1
 BEGIN
+    /*
+    The groups that are changed have live member columns: a group whose range is known and none of whose members is left out.
+    */
+    UPDATE
+        c
+    SET
+        c.live = 1
+    FROM #ctl_cols AS c
+    JOIN #ctl_groups AS g
+      ON g.group_id = c.group_id
+    WHERE g.span IS NOT NULL
+    AND   NOT EXISTS
+          (
+              SELECT
+                  1/0
+              FROM #ctl_cols AS x
+              WHERE x.group_id = c.group_id
+              AND   x.left_out IS NOT NULL
+          );
+
+    /*
+    The distinct values, one read for each table that has live member columns. Each row of the table turns into one row for each member column (CROSS APPLY (VALUES ...)),
+    and the statement keeps the distinct (group, value) pairs of every group that has a member in the table: an integer from 0 up, or the day number from the group's smallest
+    day. A NULL (and a negative integer) gives no pair. A group whose members sit in more than one table gets the union: the primary key of #ctl_w ignores a pair that an
+    earlier table gave.
+    */
+    SET @objid = 0;
+
+    WHILE 1 = 1
+    BEGIN
+        SELECT TOP (1)
+            @objid = c.object_id,
+            @target = QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name)
+        FROM #ctl_cols AS c
+        WHERE c.live = 1
+        AND   c.object_id > @objid
+        ORDER BY
+            c.object_id;
+
+        IF ROWCOUNT_BIG() = 0
+        BEGIN
+            BREAK;
+        END;
+
+        SELECT
+            @members =
+                STRING_AGG
+                (
+                    CONVERT
+                    (
+                        nvarchar(max),
+                        N'(' + CONVERT(nvarchar(20), c.group_id) + N', '
+                        + CASE
+                              WHEN c.kind = 'I'
+                              THEN N'CASE WHEN t.' + QUOTENAME(c.column_name) + N' >= 0 THEN CONVERT(bigint, t.' + QUOTENAME(c.column_name) + N') END'
+                              ELSE N'CASE WHEN t.' + QUOTENAME(c.column_name) + N' IS NOT NULL THEN CONVERT(bigint, DATEDIFF(DAY, CONVERT(date, N''' + CONVERT(nvarchar(8), g.lo, 112) + N''', 112), CONVERT(date, t.' + QUOTENAME(c.column_name) + N'))) END'
+                          END
+                        + N')'
+                    ),
+                    N', '
+                )
+        FROM #ctl_cols AS c
+        JOIN #ctl_groups AS g
+          ON g.group_id = c.group_id
+        WHERE c.object_id = @objid
+        AND   c.live = 1;
+
+        SELECT
+            @names =
+                STRING_AGG
+                (
+                    CONVERT(nvarchar(max), x.group_id),
+                    N', '
+                )
+        FROM
+        (
+            SELECT DISTINCT
+                c.group_id
+            FROM #ctl_cols AS c
+            WHERE c.object_id = @objid
+            AND   c.live = 1
+        ) AS x;
+
+        SELECT
+            @sql = N'INSERT #ctl_w (group_id, old_value) SELECT DISTINCT u.group_id, u.v FROM ' + @target + N' AS t CROSS APPLY (VALUES ' + @members + N') AS u (group_id, v) WHERE u.v IS NOT NULL; SET @rows = ROWCOUNT_BIG();';
+
+        EXECUTE [$(control_db)].sys.sp_executesql
+            @sql,
+            N'@rows bigint OUTPUT',
+            @rows = @rows OUTPUT;
+
+        UPDATE
+            s
+        SET
+            @ms = DATEDIFF(MILLISECOND, s.tick, SYSDATETIME()),
+            s.tick = SYSDATETIME()
+        FROM #ctl_state AS s;
+
+        PRINT N'Twin build: ' + N'distinct values table ' + @target + N' groups ' + @names + N' (' + CONVERT(nvarchar(20), @rows) + N' new values)' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+    END;
+
+    /*
+    The permutation of every group, before any table changes. #ctl_walk takes the distinct values of the group from #ctl_w, each with its current value, which is its own value
+    first. The statement that permutes it joins #ctl_keys on the group, and is repeated for the rows whose current value is above the range until none is (the cycle walking).
+    The values and their permutation then go into #ctl_map.
+    */
     WHILE 1 = 1
     BEGIN
         SELECT TOP (1)
@@ -2771,37 +2905,24 @@ BEGIN
             BREAK;
         END;
 
-        TRUNCATE TABLE #ctl_w;
+        TRUNCATE TABLE #ctl_walk;
+
+        INSERT
+            #ctl_walk
+        WITH
+            (TABLOCK)
+        (
+            old_value,
+            cur_value
+        )
+        SELECT
+            w.old_value,
+            w.old_value
+        FROM #ctl_w AS w
+        WHERE w.group_id = @g;
 
         SELECT
-            @members =
-                STRING_AGG
-                (
-                    CONVERT
-                    (
-                        nvarchar(max),
-                        CASE
-                            WHEN c.kind = 'I'
-                            THEN N'SELECT CONVERT(bigint, ' + QUOTENAME(c.column_name) + N') FROM ' + QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name) + N' WHERE ' + QUOTENAME(c.column_name) + N' >= 0'
-                            ELSE N'SELECT CONVERT(bigint, DATEDIFF(DAY, @lo, CONVERT(date, ' + QUOTENAME(c.column_name) + N'))) FROM ' + QUOTENAME(c.schema_name) + N'.' + QUOTENAME(c.table_name) + N' WHERE ' + QUOTENAME(c.column_name) + N' IS NOT NULL'
-                        END
-                    ),
-                    N' UNION '
-                )
-        FROM #ctl_cols AS c
-        WHERE c.group_id = @g;
-
-        SELECT
-            @sql = N'INSERT #ctl_w (old_value, cur_value) SELECT DISTINCT u.v, u.v FROM (' + @members + N') AS u (v);';
-
-        EXECUTE [$(control_db)].sys.sp_executesql
-            @sql,
-            N'@lo date',
-            @lo = @lo;
-
-        SELECT
-            @distinct_count = COUNT_BIG(*)
-        FROM #ctl_w AS w;
+            @distinct_count = ROWCOUNT_BIG();
 
         UPDATE
             s
@@ -2818,7 +2939,7 @@ BEGIN
 
         SELECT
             @from =
-                N' FROM #ctl_w AS w CROSS JOIN #ctl_keys AS k'
+                N' FROM #ctl_walk AS w CROSS JOIN #ctl_keys AS k'
                 + N' CROSS APPLY (SELECT l = w.cur_value / ' + @m + N', r = w.cur_value % ' + @m + N') AS x0'
                 + N' CROSS APPLY (SELECT l = x0.r, r = x0.l ^ (((((((x0.r ^ k.k1) * CONVERT(bigint, 1103515245)) % CONVERT(bigint, 2147483659)) ^ x0.r) * CONVERT(bigint, 1597334677)) % CONVERT(bigint, 2147483659)) & ' + @mask + N')) AS x1'
                 + N' CROSS APPLY (SELECT l = x1.r, r = x1.l ^ (((((((x1.r ^ k.k2) * CONVERT(bigint, 1103515245)) % CONVERT(bigint, 2147483659)) ^ x1.r) * CONVERT(bigint, 1597334677)) % CONVERT(bigint, 2147483659)) & ' + @mask + N')) AS x2'
@@ -2826,7 +2947,7 @@ BEGIN
 
         SELECT
             @sql = N'UPDATE w SET w.cur_value = x3.l * ' + @m + N' + x3.r' + @from + N' WHERE k.group_id = @g; '
-                 + N'WHILE EXISTS (SELECT 1/0 FROM #ctl_w AS w WHERE w.cur_value > @span) BEGIN UPDATE w SET w.cur_value = x3.l * ' + @m + N' + x3.r' + @from
+                 + N'WHILE EXISTS (SELECT 1/0 FROM #ctl_walk AS w WHERE w.cur_value > @span) BEGIN UPDATE w SET w.cur_value = x3.l * ' + @m + N' + x3.r' + @from
                  + N' WHERE k.group_id = @g AND w.cur_value > @span; END;';
 
         EXECUTE sys.sp_executesql
@@ -2848,7 +2969,7 @@ BEGIN
             @g,
             w.old_value,
             w.cur_value
-        FROM #ctl_w AS w;
+        FROM #ctl_walk AS w;
 
         UPDATE
             s
@@ -2861,25 +2982,16 @@ BEGIN
     END;
 
     /*
-    The groups that are changed have live member columns. The tables of the live columns are the tables to change, and the tables that share a group are one unit: a table
-    starts as a unit of its own, named by its object id, and takes the smallest unit of any table that shares a group with it, until none moves.
+    #ctl_map holds every value of every group now, so the pairs of #ctl_w and the last group of #ctl_walk give their pages back to tempdb before the tables change.
     */
-    UPDATE
-        c
-    SET
-        c.live = 1
-    FROM #ctl_cols AS c
-    JOIN #ctl_groups AS g
-      ON g.group_id = c.group_id
-    WHERE g.span IS NOT NULL
-    AND   NOT EXISTS
-          (
-              SELECT
-                  1/0
-              FROM #ctl_cols AS x
-              WHERE x.group_id = c.group_id
-              AND   x.left_out IS NOT NULL
-          );
+    TRUNCATE TABLE #ctl_w;
+
+    TRUNCATE TABLE #ctl_walk;
+
+    /*
+    The tables of the live columns are the tables to change, and the tables that share a group are one unit: a table starts as a unit of its own, named by its object id, and
+    takes the smallest unit of any table that shares a group with it, until none moves.
+    */
 
     INSERT
         #ctl_tabs
@@ -3126,6 +3238,7 @@ BEGIN
                                 FROM [$(control_db)].sys.columns AS k
                                 WHERE k.object_id = @objid
                                 AND   k.is_computed = 0
+                                AND   k.is_column_set = 0
                                 AND   k.system_type_id <> 189
                                 ORDER BY
                                     k.column_id
@@ -3159,6 +3272,7 @@ BEGIN
                                   AND m.live = 1
                                 WHERE k.object_id = @objid
                                 AND   k.is_computed = 0
+                                AND   k.is_column_set = 0
                                 AND   k.system_type_id <> 189
                                 ORDER BY
                                     k.column_id
