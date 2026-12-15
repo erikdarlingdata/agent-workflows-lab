@@ -18,6 +18,7 @@ Three kinds of test:
    connects as a login that can create logins and change the copy, after it has checked
    which server it is on. The live cases are skipped unless the settings file and both variables are there.
 """
+import ast
 import atexit
 import base64
 import contextlib
@@ -2675,6 +2676,54 @@ def problems_install_twin():
     return problems
 
 
+def problems_install_twin_overflow():
+    """#398: the round function of the permutation never overflows a bigint. The facts that its bound needs are read from install.sql: a column with a range of 2^40
+    or wider is left out (so h is at most 20 and a half is below 2^20), and a key is drawn below 2^31. The three rounds of the statement are then evaluated in
+    Python at the worst case (the largest half and the largest key, and a few others), with every intermediate value checked against 2^63 - 1, and each result
+    must be in range."""
+    problems = Problems()
+    text = without_comments(INSTALL_TEXT)
+    if "g.span >= 1099511627776" not in text or "WHEN MIN(c.kind) = 'I'" not in text:
+        problems.append("install.sql does not leave out a group with a range of 2^40 or wider (g.span >= 1099511627776), so a half is not below 2^20")
+    if len(re.findall(r"\(CONVERT\(integer, CRYPT_GEN_RANDOM\(4\)\) & 2147483647\) \| 1073741824", text)) != 3:
+        problems.append("the three keys of a group are not drawn as (CRYPT_GEN_RANDOM(4) as an integer & 2147483647) | 1073741824, so a key is not below 2^31")
+    if "POWER(CONVERT(bigint, 2), 2 * g.h) <= g.span" not in text:
+        problems.append("h is not the smallest value with 2^(2h) above the span of the group")
+    rounds = re.findall(r"r = (x\d)\.l \^ \((.*?) & ' \+ @mask", text)
+    if len(rounds) != 3:
+        problems.append(f"install.sql does not hold three rounds of the permutation of the form r = x.l ^ (<expression> & ' + @mask: {len(rounds)}")
+        return problems
+    limit, half_limit, key_limit = 2 ** 63 - 1, 2 ** 20, 2 ** 31
+    mask = half_limit - 1
+
+    def evaluate(node, values):
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name):
+            return values[node.id]
+        if isinstance(node, ast.BinOp) and type(node.op) in (ast.BitXor, ast.Mult, ast.Mod):
+            left, right = evaluate(node.left, values), evaluate(node.right, values)
+            result = left ^ right if isinstance(node.op, ast.BitXor) else left * right if isinstance(node.op, ast.Mult) else left % right
+            if not -limit - 1 <= result <= limit:
+                raise OverflowError(f"{left} {type(node.op).__name__} {right} = {result}")
+            return result
+        raise ValueError("an operator or a name that the check does not read: " + ast.dump(node)[:60])
+
+    for half, expression in rounds:
+        python = re.sub(r"CONVERT\(bigint, (\d+)\)", r"\1", expression)
+        python = re.sub(rf"{half}\.r", "r", python)
+        python = re.sub(r"k\.k\d", "k", python)
+        try:
+            tree = ast.parse(python, mode="eval").body
+            for r, k in ((half_limit - 1, key_limit - 1), (half_limit - 1, 1073741824), (0, key_limit - 1), (524287, 1999999999), (1, 1073741824)):
+                result = evaluate(tree, {"r": r, "k": k}) & mask
+                if not 0 <= result < half_limit:
+                    problems.append(f"the round of {half} gives {result} for r = {r} and k = {k}, which is not in 0 to 2^20 - 1")
+        except (OverflowError, ValueError, SyntaxError) as error:
+            problems.append(f"the round of {half} overflows a bigint, or cannot be read, at the largest half and the largest key: {error}")
+    return problems
+
+
 def problems_install_stops_at_an_error():
     """t4 (#137 item 5, field-1 finding 5 of PR 130): install.sql holds the line :on error exit outside its comments, before its first GO. That
     line is what stops the script at a THROW when it runs without -b, and the GRANT of the last batch is last only if the script stops. The
@@ -3713,7 +3762,7 @@ CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, pro
           problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
           problems_input_limits, problems_home_in_settings, problems_install_plants_match_the_text, problems_install_hidden_check_rights,
-          problems_install_stops_at_an_error, problems_install_twin, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
+          problems_install_stops_at_an_error, problems_install_twin, problems_install_twin_overflow, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
           problems_long_check_values, problems_long_check_value_at_the_limit,
           problems_result_dir_characters, problems_key_reader_minimum_size,
           problems_key_reader_one_block, problems_key_reader_number_sizes]
@@ -6112,12 +6161,15 @@ INSTALL_PLANTS.extend([
      "@sql = @set + N'DROP TABLE dbo.' + QUOTENAME(@work) + N';' + ISNULL((SELECT STRING_AGG(CONVERT(nvarchar(max), N'DROP INDEX ' + QUOTENAME(i.name) + N' ON ' + @target + N';'), N' ') "
      "FROM [$(control_db)].sys.indexes AS i WHERE i.object_id = OBJECT_ID(N'[$(control_db)].' + @target) AND i.type = 2 AND i.is_primary_key = 0 AND i.is_unique_constraint = 0), N'');", "twinindexes"),
     ("install.sql puts CHECKSUM back as the round function of the permutation, which is linear over XOR in the half and leaves many values where they are (#395)",
-     ("^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x0.r) + CONVERT(binary(4), k.k1)), 1, 8)) & ' + @mask", "^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x1.r) + CONVERT(binary(4), k.k2)), 1, 8)) & ' + @mask", "^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x2.r) + CONVERT(binary(4), k.k3)), 1, 8)) & ' + @mask"),
+     ("^ (((((((x0.r ^ k.k1) * CONVERT(bigint, 1103515245)) % CONVERT(bigint, 2147483659)) ^ x0.r) * CONVERT(bigint, 1597334677)) % CONVERT(bigint, 2147483659)) & ' + @mask", "^ (((((((x1.r ^ k.k2) * CONVERT(bigint, 1103515245)) % CONVERT(bigint, 2147483659)) ^ x1.r) * CONVERT(bigint, 1597334677)) % CONVERT(bigint, 2147483659)) & ' + @mask", "^ (((((((x2.r ^ k.k3) * CONVERT(bigint, 1103515245)) % CONVERT(bigint, 2147483659)) ^ x2.r) * CONVERT(bigint, 1597334677)) % CONVERT(bigint, 2147483659)) & ' + @mask"),
      ("^ (CONVERT(bigint, CHECKSUM(x0.r, k.k1)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x1.r, k.k2)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x2.r, k.k3)) & ' + @mask"), "twinhash"),
 ])
 OFFLINE_INSTALL_PLANTS.append(
     ("install.sql passes a key to sp_executesql as a parameter (#395)", "INSTALL_TEXT", "            N'@g integer, @span bigint',\n            @g = @g,\n            @span = @span;",
      "            N'@g integer, @span bigint, @k1 integer',\n            @g = @g,\n            @span = @span,\n            @k1 = 1;", "problems_install_twin", "is in a variable or a parameter"))
+OFFLINE_INSTALL_PLANTS.append(
+    ("install.sql multiplies by a constant that overflows a bigint at the largest half and the largest key (#398)", "INSTALL_TEXT", "^ x2.r) * CONVERT(bigint, 1597334677))",
+     "^ x2.r) * CONVERT(bigint, 4597334677))", "problems_install_twin_overflow", "overflows a bigint"))
 # #188 item 2 and #206: controls of the plant check, not plants of the step, so PLANT_TOTAL does not count them. Each case catches its text, but the
 # reason named is empty or is not in its problem after the case name, so offline_plant_miss must refuse each one. A rule that reads no reason counts all
 # four, one that reads a part of the reason counts the second, one that takes an empty reason counts the third, and one that also reads the case
@@ -6174,7 +6226,7 @@ LIVE_CONTROL_PLANTS = [
     ("V395-L2 the witness is not read, so a vacuous control counts a variant",
      "control_verdict", lambda: planted_function("control_verdict", 'if witness["results_match"] != "NO":', "if False:"), "test_a_vacuous_control_counts_nothing", "[2]"),
 ]
-PLANT_TOTAL = 597
+PLANT_TOTAL = 598
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
