@@ -4804,7 +4804,7 @@ def twin_change_sql():
 
 
 def twin_posts_sql():
-    """A script that pairs each row of dbo.Posts in the copy with its changed row in the twin through Title, a column that the change leaves alone (#395 round 3), and prints
+    """A script that pairs each row of dbo.Posts in the copy with its changed row in the twin through Title, a column that the change leaves alone (#395), and prints
     how many rows are paired, how many ids are unchanged, how many distinct non-negative Score values are unchanged, and how many such values there are. A random
     permutation leaves about one in place of each, so a round function that is linear in the half leaves far more."""
     c, t = SETTINGS["database"], twin_name()
@@ -6111,7 +6111,7 @@ INSTALL_PLANTS.extend([
     ("install.sql loses the indexes other than the keys of an identity table in the twin, as a table that is made again does (#395)", "@sql = @set + N'DROP TABLE dbo.' + QUOTENAME(@work) + N';';",
      "@sql = @set + N'DROP TABLE dbo.' + QUOTENAME(@work) + N';' + ISNULL((SELECT STRING_AGG(CONVERT(nvarchar(max), N'DROP INDEX ' + QUOTENAME(i.name) + N' ON ' + @target + N';'), N' ') "
      "FROM [$(control_db)].sys.indexes AS i WHERE i.object_id = OBJECT_ID(N'[$(control_db)].' + @target) AND i.type = 2 AND i.is_primary_key = 0 AND i.is_unique_constraint = 0), N'');", "twinindexes"),
-    ("install.sql puts CHECKSUM back as the round function of the permutation, which is linear over XOR in the half and leaves many values where they are (#395 round 3)",
+    ("install.sql puts CHECKSUM back as the round function of the permutation, which is linear over XOR in the half and leaves many values where they are (#395)",
      ("^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x0.r) + CONVERT(binary(4), k.k1)), 1, 8)) & ' + @mask", "^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x1.r) + CONVERT(binary(4), k.k2)), 1, 8)) & ' + @mask", "^ (CONVERT(bigint, SUBSTRING(HASHBYTES(''SHA2_256'', CONVERT(binary(8), x2.r) + CONVERT(binary(4), k.k3)), 1, 8)) & ' + @mask"),
      ("^ (CONVERT(bigint, CHECKSUM(x0.r, k.k1)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x1.r, k.k2)) & ' + @mask", "^ (CONVERT(bigint, CHECKSUM(x2.r, k.k3)) & ' + @mask"), "twinhash"),
 ])
