@@ -2221,6 +2221,28 @@ class ToolReads(unittest.TestCase):
         got = tool_read(self.TEXT, window_goes_on=False)
         self.assertEqual(got, {"whole": None})
 
+    def read_text(self, text, **flags):
+        """What the read expression of the export gives for a node output with `text` as content[0].text (none when `text` is None)."""
+        block = {"type": "text"} if text is None else {"type": "text", "text": text}
+        parsed = generate.Builder.parsed(None, "$json", TOOL_NAME)
+        evaluator = n8n_offline.Evaluator()
+        try:
+            return evaluator.value(generate.expression(parsed), {"content": [block], **flags}, {}, "x", "1")
+        finally:
+            evaluator.close()
+
+    def test_the_read_takes_a_text_or_the_value_that_n8n_has_parsed_and_refuses_the_rest(self):
+        value = {"status": "ok", "requests": [{"id": "r1"}]}
+        self.assertEqual(self.read_text(self.TEXT), value)
+        self.assertEqual(self.read_text(value), value)
+        self.assertEqual(self.read_text([value]), [value])
+        no_text = {"status": "error", "message": f"{TOOL_NAME} gave no text"}
+        self.assertEqual(self.read_text(None), no_text)
+        self.assertEqual(self.read_text(None, isError=True), no_text)
+        self.assertEqual(self.read_text("it failed", isError=True), {"status": "error", "message": "it failed"})
+        long = {"error": "x" * 400}
+        self.assertEqual(self.read_text(long, isError=True), {"status": "error", "message": ('{"error":"' + "x" * 400)[:300]})
+
 
 class OfflineSetTypes(unittest.TestCase):
     """The offline run checks the type of each Set field as n8n 2.50 does (n8n_offline.set_value), so a value of another type stops the run."""

@@ -7,8 +7,9 @@ The calls leave through two hooks, which the caller gives:
 
 * `step(name, body)` for an HTTP Request to the runner (`.../steps/<name>`): returns the runner's answer (a dict with `output` and
   `continue`) or None when the runner gave no usable answer.
-* `lite(tool, arguments)` for an MCP Client step: returns what Lite answered, as the object that the node holds in `content[0].text`, or
-  an McpResult, which is the whole result of the node (a result with isError, content that is no list).
+* `lite(tool, arguments)` for an MCP Client step: returns the text that Lite answered, or an McpResult, which is the whole result of the
+  node (a result with isError, content that is no list). The node holds that text in `content[0].text` as n8n 2.50.7 does: JSON text is
+  parsed to its value, and other text stays a text. `parses_text = False` keeps every text a text.
 
 Set nodes check the type of each field as n8n 2.50 does (set_value): a value of the wrong type stops the run with SetTypeError.
 
@@ -56,6 +57,14 @@ rl.on('line', (line) => {
   process.stdout.write(JSON.stringify(out) + '\n');
 });
 """
+
+
+def _parsed_text(text):
+    """`text` as n8n's MCP Client hands it on: the value of JSON text, or the text when it is not JSON."""
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return text
 
 
 class McpResult(dict):
@@ -181,6 +190,7 @@ class McpFailed(Exception):
 
 class Run:
     failed_node_passes_input = True  # what a failed MCP Client node outputs: its input item with an `error`, or only the `error`
+    parses_text = True  # n8n 2.50.7's MCP Client hands JSON text on as its parsed value
 
     def __init__(self, workflow, step, lite, execution_id, max_nodes=2000, clock=None, resume_url=None):
         self.wf, self.step, self.lite, self.execution_id = workflow, step, lite, execution_id
@@ -281,8 +291,13 @@ class Run:
                     found.append({**item, "error": "could not connect"} if self.failed_node_passes_input else {"error": "could not connect"})
                     continue
                 # an McpResult is the whole result of the MCP Client (an isError result, content that is no list), any other answer is
-                # what content[0].text holds
-                found.append(dict(answered) if isinstance(answered, McpResult) else {"content": [{"type": "text", "text": answered}]})
+                # the text that Lite sent
+                if isinstance(answered, McpResult):
+                    found.append(dict(answered))
+                    continue
+                if self.parses_text:
+                    answered = _parsed_text(answered)
+                found.append({"content": [{"type": "text", "text": answered}]})
             return [found]
         raise NotImplementedError(node["type"])
 
