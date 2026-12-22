@@ -255,12 +255,14 @@ class Builder:
     def parsed(self, read, tool):
         """What a read of a tool's answer gives: the parsed JSON of the text of the MCP result (`content[0].text`), as the interpreter's lite
         hook gives it to a step (#148 8c, step 2: the pick step wants a parsed answer for each family, and the MCP Client node's result
-        is the envelope). The refusals are the hook's: a result whose content is no list, an isError result or one with no text, and a
-        text that is not JSON, are {status: error, message} and never an exception; a node that did not run (null) stays null."""
+        is the envelope). n8n 2.50.7's MCP Client parses JSON text itself, so `text` is an object or an array there, and it is used as it
+        is; a text is parsed here. The refusals are the hook's: a result whose content is no list, an isError result or one with no text,
+        and a text that is not JSON, are {status: error, message} and never an exception; a node that did not run (null) stays null."""
         name = js(tool)
         return ("((j) => { if (j == null) return j; const c = j.content; if (!Array.isArray(c)) return { status: 'error', message: 'the content in the "
-                f"result of ' + {name} + ' is not a list' }}; const t = c.find((b) => b?.type === 'text')?.text; if (j.isError === true || typeof t !== 'string') "
-                f"return {{ status: 'error', message: (typeof t === 'string' ? t : {name} + ' gave no text').slice(0, 300) }}; try {{ return JSON.parse(t); }} "
+                f"result of ' + {name} + ' is not a list' }}; const t = c.find((b) => b?.type === 'text')?.text; const o = t !== null && typeof t === 'object'; "
+                f"if (j.isError === true || (!o && typeof t !== 'string')) return {{ status: 'error', message: (o ? JSON.stringify(t) : typeof t === 'string' ? t : {name} + ' gave no text').slice(0, 300) }}; "
+                "if (o) return t; try { return JSON.parse(t); } "
                 f"catch (e) {{ return {{ status: 'error', message: 'the text of ' + {name} + ' is not JSON' }}; }} }})({read})")
 
     def path(self, text, scope):
