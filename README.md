@@ -20,7 +20,7 @@ A regressed query with parameters gets a fix request when Lite's regression read
 
 The lab builds one workflow, the morning check. It runs every morning at 7:00 and has these steps:
 
-1. Read last night's blocking, deadlocks, failed jobs and CPU regressions from Performance Monitor Lite.
+1. Read last night's blocking, deadlocks and CPU regressions from Performance Monitor Lite.
 2. Check the health of collection first. If collection was not healthy, report "could not check", not "clean".
 3. Give each finding to an agent that has read-only tools and a cost limit.
 4. Check that every number in the agent's report exists in the data from step 1.
