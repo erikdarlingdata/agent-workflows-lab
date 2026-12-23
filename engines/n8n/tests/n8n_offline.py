@@ -9,7 +9,7 @@ The calls leave through two hooks, which the caller gives:
   `continue`) or None when the runner gave no usable answer.
 * `lite(tool, arguments)` for an MCP Client step: returns the text that Lite answered, or an McpResult, which is the whole result of the
   node (a result with isError, content that is no list). The node holds that text in `content[0].text` as n8n 2.50.7 does: JSON text is
-  parsed to its value, and other text stays a text. `parses_text = False` keeps every text a text.
+  parsed to its value, and other text stays a text (_parsed_text).
 
 Set nodes check the type of each field as n8n 2.50 does (set_value): a value of the wrong type stops the run with SetTypeError.
 
@@ -60,7 +60,9 @@ rl.on('line', (line) => {
 
 
 def _parsed_text(text):
-    """`text` as n8n's MCP Client hands it on: the value of JSON text, or the text when it is not JSON."""
+    """`text` as n8n's MCP Client hands it on: the value of JSON text, or the text when it is not JSON. In n8n 2.50.7 that is
+    `jsonParse(contentItem.text, ...)` in McpClient.node.js. Two things differ here, because json.loads is not JSON.parse: it takes NaN,
+    Infinity and -Infinity, which JSON.parse refuses, and it keeps an integer above 2^53 exact, which JavaScript rounds."""
     try:
         return json.loads(text)
     except (TypeError, ValueError):
@@ -190,7 +192,6 @@ class McpFailed(Exception):
 
 class Run:
     failed_node_passes_input = True  # what a failed MCP Client node outputs: its input item with an `error`, or only the `error`
-    parses_text = True  # n8n 2.50.7's MCP Client hands JSON text on as its parsed value
 
     def __init__(self, workflow, step, lite, execution_id, max_nodes=2000, clock=None, resume_url=None):
         self.wf, self.step, self.lite, self.execution_id = workflow, step, lite, execution_id
@@ -295,9 +296,7 @@ class Run:
                 if isinstance(answered, McpResult):
                     found.append(dict(answered))
                     continue
-                if self.parses_text:
-                    answered = _parsed_text(answered)
-                found.append({"content": [{"type": "text", "text": answered}]})
+                found.append({"content": [{"type": "text", "text": _parsed_text(answered)}]})
             return [found]
         raise NotImplementedError(node["type"])
 
