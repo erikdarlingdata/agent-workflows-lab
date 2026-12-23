@@ -173,7 +173,7 @@ def check_row(**changes):
 
 
 def harness_row(vid, name, match, rows="5", missing="0", extra="0", error="NULL", types="yes", control="yes", counts="0", differences="NULL", order="not checked"):
-    """One row of the 21 columns of sp_CompareQueryVariants, in its order (the cpu and duration cells are decimals, as sqlcmd prints them).
+    """One row of the 31 columns of sp_CompareQueryVariants, in its order (the cpu and duration cells are decimals, as sqlcmd prints them).
     order_matches is `not checked` for every variant, as the procedure gives it with @check_order 0."""
     cells = [str(vid), name, match, types, differences, control, rows, missing, extra, counts, order, "2.00", "2", "2.00", "2", "1.00", ".000", "1.00", "1", ".50", error]
     if match == "original":
@@ -184,7 +184,14 @@ def harness_row(vid, name, match, rows="5", missing="0", extra="0", error="NULL"
         cells[3] = "not checked"
         cells[6:20] = ["NULL"] * 14
         cells[10] = "not checked"
-    return S.join(cells) + "\r\n"
+    difference = ["2 rows missing, 1 extra.", '[{"side":"missing","Id":1}]'] if match == "NO" else ["NULL", "NULL"]
+    more = ["1.00", ".50", "1", "0", "SOS_SCHEDULER_YIELD 1 ms", '<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.599"', "estimated"]
+    return S.join(cells[:6] + ["yes"] + cells[6:10] + difference + cells[10:20] + more + cells[20:]) + "\r\n"
+
+
+def run_row(vid, name, run):
+    """One row of the second result set of sp_CompareQueryVariants: a timed run of a variant."""
+    return S.join([str(vid), name, str(run), "1", "2", ".500", "1.00", ".50", "1", "0", "NULL"]) + "\r\n"
 
 
 def harness_row_set(row, **cells):
@@ -197,6 +204,11 @@ def harness_row_set(row, **cells):
 
 GOOD_RUN = (harness_row(1, "original", "original") + harness_row(2, "rewrite caf?? 'quoted'", "yes")
             + harness_row(3, "rewrite 3", "NO", missing="2", extra="1"))
+RUN_ROWS = "\r\n" + "".join(run_row(vid, name, run) for vid, name in ((1, "original"), (2, "a"), (3, "b")) for run in (1, 2))
+# The keys of a variant in the output of the step
+READ_COLUMNS = ["variant_id", "variant_name", "results_match", "types_match", "type_differences", "control_caught", "result_rows", "missing_rows", "extra_rows",
+                "counts_differ", "order_matches", "cpu_ms_avg", "cpu_ms_min", "cpu_ms_median", "cpu_ms_max", "duration_ms_avg", "duration_ms_min",
+                "duration_ms_median", "duration_ms_max", "duration_vs_original", "error_message"]
 
 
 def b64(data):
@@ -842,7 +854,7 @@ def problems_parse():
     problems = Problems()
     cases = [
         ("a short row", harness_row(1, "original", "original") + S.join(["2", "x", "yes", "5"]) + "\r\n" + harness_row(3, "r", "NO"),
-         ["the harness output could not be read: row 2 has 4 values, not 21"]),
+         ["the harness output could not be read: row 2 has 4 values, not 31"]),
         ("no rows", "", ["the harness output could not be read: the harness returned no rows"]),
         ("an order_matches the harness does not give", harness_row(1, "original", "original") + harness_row(2, "a", "yes", order="maybe") + harness_row(3, "b", "NO"),
          ["the harness output could not be read: row 2 has a order_matches that the harness does not give"]),
@@ -880,6 +892,28 @@ def problems_parse():
                 problems.append(f"{name}: the claim was not kept")
         finally:
             fake.close()
+    return problems
+
+
+def problems_result_sets():
+    """#417: the second result set is skipped, a cell of a new column holds what the data holds, and the output has the columns that the step reads."""
+    problems = Problems()
+    first = harness_row(1, "original", "original") + harness_row(2, "a", "yes")
+    odd_cell = harness_row_set(harness_row(3, "b", "NO", missing="2", extra="1"), difference_sample='[{"side":"missing","s":"a\u2028b\u2029c\x85d"}]')
+    for name, stdout in (("one result set", GOOD_RUN), ("a second result set", GOOD_RUN + RUN_ROWS), ("a cell with U+2028, U+2029 and U+0085", first + odd_cell + RUN_ROWS)):
+        fake, out, doc = run_with(ok_scenario(stdout))
+        try:
+            keys = [list(variant) for variant in out.get("variants") or []]
+            if (out["status"], out.get("matching"), keys) != ("ok", [2], [READ_COLUMNS] * 3):
+                problems.append(f"{name}: gave {out['status']} {out.get('matching')} {out['reasons']} and variants with the keys {keys}")
+        finally:
+            fake.close()
+    fake, out, doc = run_with(ok_scenario(first + run_row(2, "a", 1) + harness_row(3, "b", "NO") + RUN_ROWS))
+    try:
+        if (out["status"], out["reasons"]) != ("error", [f"the harness output could not be read: row 3 has 11 values, not 31. {RETRY}"]):
+            problems.append(f"a run row between the variants gave {out['status']} {out['reasons']}")
+    finally:
+        fake.close()
     return problems
 
 
@@ -929,7 +963,13 @@ def problems_harness_errors():
     capture = ("Couldn't build the capture tables from the result columns. Check @result_columns: it has to be a column list for a table definition, "
                "e.g. N'user_id integer NULL, display_name nvarchar(40) NULL'.")
     not_null = "Column user_id in @result_columns is NOT NULL. Every column has to allow NULL, because the check on the comparison sets a value to NULL."
-    for label, refusal_text in (("the capture tables", capture), ("a NOT NULL column", not_null)):
+    # #417: the refusals that DarlingData aa356027 added
+    not_integer = "Every variant_id in #variants has to be an integer, and at least one is not, or is too big for one."
+    too_wide = ("Couldn't build the capture tables: the original's rows are too wide, or have too many columns, for a table. A table holds up to 1,023 of the "
+                "original's columns, and about 8,060 bytes in a row. Return fewer or narrower columns.")
+    unusable = "Column body in @result_columns is ntext, which can't be captured and compared. Use nvarchar(max) for it instead."
+    for label, refusal_text in (("the capture tables", capture), ("a NOT NULL column", not_null), ("a variant_id that is no integer", not_integer),
+                                ("rows that are too wide", too_wide), ("a column that cannot be captured", unusable)):
         fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}50000{S}11{S}{refusal_text}\r\n"))
         try:
             want = [f"master.dbo.sp_CompareQueryVariants refused its input: {refusal_text}"]
@@ -939,6 +979,7 @@ def problems_harness_errors():
             fake.close()
     for label, other in (("a text that goes on after the NOT NULL refusal", not_null + " And more."),
                          ("a text that starts before the NOT NULL refusal", "The original says: " + not_null),
+                         ("a text that goes on after the refusal of a column that cannot be captured", unusable + " And more."),
                          ("a NOT NULL refusal with no column name", "Column in @result_columns is NOT NULL. Every column has to allow NULL, because the check on the comparison sets a value to NULL.")):
         fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}50000{S}11{S}{other}\r\n"))
         try:
@@ -3856,7 +3897,7 @@ def run_sqlcmd_without_cap(command, env, timeout):
 
 CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, problems_error_message_cap, problems_result_columns,
           problems_nulls, problems_target, problems_hash, problems_rights, problems_claim,
-          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_variant_reads_390, problems_wrapped_394, problems_control_395, problems_statuses, problems_password_is_not_printed, problems_input,
+          problems_parse, problems_result_sets, problems_harness_errors, problems_unnamed_reads, problems_variant_reads_390, problems_wrapped_394, problems_control_395, problems_statuses, problems_password_is_not_printed, problems_input,
           problems_approval, problems_input_keys, problems_result_dir, problems_stored_result, problems_settings_file,
           problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
@@ -4569,6 +4610,16 @@ DEFECTS = [
     ("F2-2 the refusal of a NOT NULL column is the original failing", "HARNESS_REFUSAL_PATTERNS", (), "problems_harness_errors"),
     ("F2-3 the refusal of a NOT NULL column is matched by its start", "HARNESS_REFUSAL_PATTERNS",
      (re.compile(r"Column .+ in @result_columns is NOT NULL.*"),), "problems_harness_errors"),
+    # #417: the result sets and the refusals of the new version of the procedure
+    ("V417-1 the rows of the timed runs are read as variants", "RUN_COLUMNS", (), "problems_result_sets"),
+    ("V417-2 the new columns go into the output", "UNREAD_COLUMNS", (), "problems_result_sets"),
+    ("V417-3 a line separator in a cell ends the row", "lines_of", lambda stdout: [line for line in stdout.splitlines() if line.strip()], "problems_result_sets"),
+    ("V417-4 the refusal of a variant_id that is no integer is the original failing", "HARNESS_REFUSALS",
+     tuple(t for t in fix_test.HARNESS_REFUSALS if not t.startswith("Every variant_id")), "problems_harness_errors"),
+    ("V417-5 the refusal of rows that are too wide is the original failing", "HARNESS_REFUSALS",
+     tuple(t for t in fix_test.HARNESS_REFUSALS if "too wide" not in t), "problems_harness_errors"),
+    ("V417-6 the refusal of a column that cannot be captured is the original failing", "HARNESS_REFUSAL_PATTERNS",
+     fix_test.HARNESS_REFUSAL_PATTERNS[:1], "problems_harness_errors"),
     ("F2-4 the refusal of a NOT NULL column is matched anywhere in the text", "HARNESS_REFUSAL_PATTERNS",
      (re.compile(r".*Column .+ in @result_columns is NOT NULL.*"),), "problems_harness_errors"),
     ("N5-1 the synonym check reads the name of the synonym, not its base object", "CHECKS",
@@ -6402,7 +6453,7 @@ LIVE_LEVEL_BOTH_FAIL_PLANTS = [
 # The catalog SELECT of the step as it was before the ordered lists were built with FOR XML PATH (issue 399): STRING_AGG ... WITHIN GROUP. The live case that
 # compares it with fix_test.CATALOG_SELECT keeps it as text, so the identical output of the two is proven and not assumed.
 OLD_CATALOG_SELECT = "        SELECT\n            kind = 'object',\n            schema_name = SCHEMA_NAME(o.schema_id),\n            object_name = o.name,\n            object_type = o.type,\n            object_id = o.object_id,\n            create_date = o.create_date,\n            value = CONVERT(nvarchar(max), NULL)\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'columns',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            (\n                SELECT\n                    STRING_AGG\n                    (\n                        CONVERT\n                        (\n                            nvarchar(max),\n                            CONCAT\n                            (\n                                c.column_id, N':', c.name, N':', c.user_type_id, N':', c.max_length, N':', c.precision, N':', c.scale, N':',\n                                c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',\n                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)\n                            )\n                        ),\n                        N','\n                    )\n                    WITHIN GROUP (ORDER BY c.column_id)\n                FROM sys.columns AS c\n                LEFT JOIN sys.computed_columns AS cc\n                  ON  cc.object_id = c.object_id\n                  AND cc.column_id = c.column_id\n                WHERE c.object_id = o.object_id\n            )\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n\n        UNION ALL\n\n        SELECT\n            'module',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)\n        FROM sys.sql_modules AS m\n        JOIN sys.objects AS o\n          ON o.object_id = m.object_id\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'row_count',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(30), SUM(p.rows)),\n                N':' +\n                STRING_AGG\n                (\n                    CASE\n                        WHEN o.type = 'U'\n                        THEN CONVERT(nvarchar(max), p.hobt_id)\n                    END,\n                    N','\n                )\n                WITHIN GROUP (ORDER BY p.partition_number)\n            )\n        FROM sys.objects AS o\n        JOIN sys.partitions AS p\n          ON  p.object_id = o.object_id\n          AND p.index_id IN (0, 1)\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n        GROUP BY\n            o.schema_id,\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date\n\n        UNION ALL\n\n        SELECT\n            'schema',\n            sc.name,\n            N'',\n            N'SCHEMA',\n            NULL,\n            NULL,\n            USER_NAME(sc.principal_id)\n        FROM sys.schemas AS sc\n        WHERE sc.schema_id < 16384\n        AND   sc.name NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest')\n\n        UNION ALL\n\n        SELECT\n            'type',\n            SCHEMA_NAME(t.schema_id),\n            t.name,\n            N'TYPE',\n            NULL,\n            NULL,\n            CONCAT(t.user_type_id, N':', t.system_type_id, N':', t.max_length, N':', t.precision, N':', t.scale, N':', t.is_nullable, N':', t.is_table_type)\n        FROM sys.types AS t\n        WHERE t.is_user_defined = 1\n\n        UNION ALL\n\n        SELECT\n            'xml_schema_collection',\n            SCHEMA_NAME(x.schema_id),\n            x.name,\n            N'XML SCHEMA COLLECTION',\n            NULL,\n            x.create_date,\n            CONVERT(nvarchar(20), x.xml_collection_id)\n        FROM sys.xml_schema_collections AS x\n        WHERE x.schema_id <> SCHEMA_ID(N'sys')\n\n        UNION ALL\n\n        SELECT\n            'partition_function',\n            N'',\n            pf.name,\n            N'PARTITION FUNCTION',\n            NULL,\n            pf.create_date,\n            CONCAT\n            (\n                pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',\n                (\n                    SELECT\n                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)\n                    FROM sys.partition_range_values AS r\n                    WHERE r.function_id = pf.function_id\n                )\n            )\n        FROM sys.partition_functions AS pf\n\n        UNION ALL\n\n        SELECT\n            'partition_scheme',\n            N'',\n            ps.name,\n            N'PARTITION SCHEME',\n            NULL,\n            NULL,\n            CONCAT(ps.data_space_id, N':', ps.function_id)\n        FROM sys.partition_schemes AS ps\n\n        UNION ALL\n\n        SELECT\n            'sequence',\n            SCHEMA_NAME(q.schema_id),\n            q.name,\n            q.type,\n            q.object_id,\n            q.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(100), q.start_value), N':', CONVERT(nvarchar(100), q.increment), N':', CONVERT(nvarchar(100), q.minimum_value), N':',\n                CONVERT(nvarchar(100), q.maximum_value), N':', q.is_cycling, N':', q.user_type_id\n            )\n        FROM sys.sequences AS q\n\n        UNION ALL\n\n        SELECT\n            'synonym',\n            SCHEMA_NAME(sy.schema_id),\n            sy.name,\n            sy.type,\n            sy.object_id,\n            sy.create_date,\n            sy.base_object_name\n        FROM sys.synonyms AS sy\n\n        UNION ALL\n\n        SELECT\n            'extended_property',\n            ISNULL(CASE e.class WHEN 1 THEN OBJECT_SCHEMA_NAME(e.major_id) WHEN 3 THEN SCHEMA_NAME(e.major_id) END, N''),\n            CASE e.class\n                WHEN 0 THEN N''\n                WHEN 1 THEN ISNULL(OBJECT_NAME(e.major_id), N'') + CASE WHEN e.minor_id > 0 THEN N'.' + ISNULL(COL_NAME(e.major_id, e.minor_id), N'') ELSE N'' END\n                WHEN 3 THEN N''\n                ELSE CONCAT(e.major_id, N':', e.minor_id)\n            END,\n            e.class_desc,\n            CASE e.class WHEN 1 THEN e.major_id END,\n            NULL,\n            CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))\n        FROM sys.extended_properties AS e\n\n        UNION ALL\n\n        SELECT\n            'database_ddl_trigger',\n            N'',\n            tr.name,\n            tr.type,\n            tr.object_id,\n            tr.create_date,\n            CONCAT(tr.is_disabled, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(max), m.definition)), 2))\n        FROM sys.triggers AS tr\n        LEFT JOIN sys.sql_modules AS m\n          ON m.object_id = tr.object_id\n        WHERE tr.parent_class = 0"
-PLANT_TOTAL = 619
+PLANT_TOTAL = 625
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",

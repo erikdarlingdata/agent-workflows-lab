@@ -245,8 +245,10 @@ TEMP_NAME_AT = re.compile(TEMP_NAME + AFTER_NAME + "*")
 # knows (#611, #384): #variants and #results are the batch that the variants run in, and #original_results, #variant_results and
 # #timings are the course harness's tables, which it compares each variant against and takes the reported CPU and duration from.
 # #fix_test_checks and #fix_test_objects are the fix test's own batch, in components/fix-test/fix_test.py (OBJECT_MATCHES holds
-# the INTO #fix_test_objects, and the check SELECT holds the INTO #fix_test_checks). The last six are the tables of
-# sp_CompareQueryVariants that the procedure names; a name with the prefix that is not among them is a harness table as well.
+# the INTO #fix_test_objects, and the check SELECT holds the INTO #fix_test_checks). The last six are tables of
+# sp_CompareQueryVariants; it has more, and any name with the prefix that is not among them is a harness table as well. Its optional
+# input tables #parameters and #parameter_sets are not here: the fix test makes neither, and the procedure looks for them before the
+# first variant runs, so a table of either name is the variant's own.
 BATCH_TABLES = (
     "#variants",
     "#results",

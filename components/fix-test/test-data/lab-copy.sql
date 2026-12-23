@@ -15,8 +15,8 @@ the public DarlingData repository (sp_CompareQueryVariants/sp_CompareQueryVarian
 
     sqlcmd -S <your test instance> -E -b -I -d master -i sp_CompareQueryVariants.sql
 
-The step is tested against DarlingData commit b48695547c1514f5f66b0058939e3254692a1ab5 of dev (version 1.12). install.sql prints
-the SHA-256 8DC606EB9EA09359F45CD2BC05CD80639F0855E995D4A6C5F53CA56FD38FB0C0 for it.
+The step is made for DarlingData commit aa356027913c336f2940e5fc9f1a5fa4cfe8a4b3 of dev. components/fix-test/README.md says what
+ran on it. install.sql prints the SHA-256 5E05B0EF866C374EF521093D0A4BA32489B4256799DC4C3FD808BF17C7862C60 for it.
 
 Then run components/fix-test/install.sql. The copy holds no object of that name: the step
 calls dbo.sp_CompareQueryVariants from the copy, and the procedure of master runs there.
