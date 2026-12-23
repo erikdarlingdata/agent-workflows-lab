@@ -75,7 +75,9 @@ What it does:
        changes something on an object that a DENY VIEW DEFINITION hides from it, because the step
        finds objects through sys.objects, which shows the login only what it can see. Before it
        refuses, EXECUTE on the procedure stays denied to fix_test, so the step's own check refuses
-       every run until an install that finishes grants it.
+       every run until an install that finishes grants it. In the same way it then stops with error 50019 when the copy has a DENY for fix_test,
+       for public or for a role of fix_test, other than the database-level DENY EXECUTE of step 1, because the step refuses every run on such a
+       copy (check 16, no_other_deny). The message names each DENY: revoke it and run this again. Step 12 reads the twin in the same way.
     7. Prints the SHA-256 of the procedure, read from master.sys.sql_modules. Put it in config.harness_sha256: the step refuses a
        procedure whose text has changed since this run. Next to it, prints whether the procedure was
        made with QUOTED_IDENTIFIER and ANSI_NULLS on (yes or no): the live cases need both on, and
@@ -1078,7 +1080,8 @@ GO
 A DENY VIEW DEFINITION hides an object from sys.objects and sys.columns for fix_test, while a grant of UPDATE or EXECUTE on it
 still works, and the step finds the objects that it counts in sys.objects. So an object that holds a right that changes
 something and that fix_test cannot see would not be counted. The objects are listed here as the login that runs this
-script, and then looked at as fix_test. An object that fix_test cannot see and has no such right on is no risk, and is not refused.
+script, and then looked at as fix_test. An object that fix_test cannot see and has no such right on is not refused here: the next batch names
+the DENY that hides it.
 The step does not see a DENY that is made after this runs: run this again after a change of rights in the copy.
 */
 CREATE TABLE
@@ -1177,6 +1180,108 @@ BEGIN
             + N'. A DENY VIEW DEFINITION hides an object from the step''s check, and the right on it still works. Remove the DENY or the right and run this again.';
 
     THROW 50007, @message, 1;
+END;
+GO
+
+/*
+The step refuses every run while the copy has a DENY for fix_test, for public or for a role of fix_test, other than the database-level DENY
+EXECUTE that this script makes (check 16, no_other_deny), and it reads the twin with the same check. So the install stops here with error 50019 and
+names each one. The condition is the one of the step. The step also refuses a DENY to a principal that fix_test cannot name: only another DENY to
+fix_test or to public can hide a principal from it, since it holds VIEW DEFINITION on the database, and that one is found here.
+This comes after the check of the hidden objects, which names the right that makes such a DENY a danger. EXECUTE on the procedure is still denied,
+as at every other stop. The text of the read is kept in the temp table #fix_test_denies, and the batch after the users of the twin runs it there.
+*/
+DECLARE
+    @denies nvarchar(max),
+    @message nvarchar(2048),
+    @read_denies nvarchar(max) = N'
+WITH
+    grantees
+(
+    principal_id
+)
+AS
+(
+    SELECT
+        dp.principal_id
+    FROM sys.database_principals AS dp
+    WHERE dp.principal_id IN (DATABASE_PRINCIPAL_ID(N''fix_test''), DATABASE_PRINCIPAL_ID(N''public''))
+
+    UNION ALL
+
+    SELECT
+        drm.role_principal_id
+    FROM grantees AS g
+    JOIN sys.database_role_members AS drm
+      ON drm.member_principal_id = g.principal_id
+)
+SELECT
+    @denies =
+        STRING_AGG
+        (
+            CONVERT
+            (
+                nvarchar(max),
+                N''DENY '' + pe.permission_name COLLATE DATABASE_DEFAULT
+                + CASE
+                      WHEN pe.class = 0
+                      THEN N''''
+                      WHEN pe.class = 1
+                      AND  OBJECT_NAME(pe.major_id) IS NOT NULL
+                      THEN N'' ON OBJECT::'' + QUOTENAME(OBJECT_SCHEMA_NAME(pe.major_id)) + N''.'' + QUOTENAME(OBJECT_NAME(pe.major_id))
+                           + ISNULL(N'' ('' + QUOTENAME(COL_NAME(pe.major_id, NULLIF(pe.minor_id, 0))) + N'')'', N'''')
+                      WHEN pe.class = 3
+                      THEN N'' ON SCHEMA::'' + QUOTENAME(SCHEMA_NAME(pe.major_id))
+                      ELSE N'' ON '' + pe.class_desc COLLATE DATABASE_DEFAULT + N'' '' + CONVERT(nvarchar(11), pe.major_id)
+                  END
+                + N'' TO '' + QUOTENAME(USER_NAME(pe.grantee_principal_id))
+            ),
+            N'', ''
+        )
+FROM sys.database_permissions AS pe
+WHERE pe.state = ''D''
+AND   NOT
+      (
+          pe.class = 0
+          AND pe.permission_name = N''EXECUTE''
+          AND pe.grantee_principal_id = DATABASE_PRINCIPAL_ID(N''fix_test'')
+      )
+AND   EXISTS
+      (
+          SELECT
+              1/0
+          FROM grantees AS g
+          WHERE g.principal_id = pe.grantee_principal_id
+      );';
+
+CREATE TABLE
+    #fix_test_denies
+(
+    read_denies nvarchar(max) NOT NULL
+);
+
+INSERT INTO
+    #fix_test_denies
+(
+    read_denies
+)
+VALUES
+(
+    @read_denies
+);
+
+EXECUTE [$(copy_db)].sys.sp_executesql
+    @read_denies,
+    N'@denies nvarchar(max) OUTPUT',
+    @denies = @denies OUTPUT;
+
+IF @denies IS NOT NULL
+BEGIN
+    SELECT
+        @message = N'$(copy_db) has a DENY for fix_test, for public or for a role of fix_test that this script did not make, and the step refuses every run while it is there (no_other_deny): '
+                 + LEFT(@denies, 1400) + N'. Each one has to be revoked in $(copy_db). Then run this again.';
+
+    THROW 50019, @message, 1;
 END;
 GO
 
@@ -2091,6 +2196,30 @@ END;
     FROM #ctl_state AS s;
 
     PRINT N'Twin build: ' + N'removal of the agents' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+END;
+GO
+
+/*
+The same read in the twin, which the step holds to the same check. A twin that is made in this run comes from a copy that passed. A twin of an
+earlier install (retake_snapshot 0) can still hold a DENY to public that the copy had then.
+*/
+DECLARE
+    @twin_denies nvarchar(max),
+    @message nvarchar(2048),
+    @read_denies nvarchar(max) = (SELECT d.read_denies FROM #fix_test_denies AS d);
+
+EXECUTE [$(control_db)].sys.sp_executesql
+    @read_denies,
+    N'@denies nvarchar(max) OUTPUT',
+    @denies = @twin_denies OUTPUT;
+
+IF @twin_denies IS NOT NULL
+BEGIN
+    SELECT
+        @message = N'$(control_db), the twin of $(copy_db), has a DENY for fix_test, for public or for a role of fix_test that this script did not make, and the step refuses its control on the twin while it is there (no_other_deny): '
+                 + LEFT(@twin_denies, 1400) + N'. Each one has to be revoked in $(control_db). Then run this again.';
+
+    THROW 50019, @message, 1;
 END;
 GO
 
