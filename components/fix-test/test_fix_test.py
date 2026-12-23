@@ -4871,7 +4871,8 @@ INSTALL_PLANTS = [
      "THROW 50015, @message, 1;", "PRINT @message;", "stray"),
     ("install.sql lets any text pass under the name fix_test_no_switch, since the hash of the definition is not compared (#391 round 2, the owner's High)",
      "    OR ISNULL(HASHBYTES('SHA2_256', sm.definition), 0x00) <> HASHBYTES('SHA2_256', @no_switch)\n", "    OR 1 = 0\n", "strayhash"),
-    ("install.sql does not refuse a three-part name", "        OR d.referenced_database_name IS NOT NULL\n", "", "names"),
+    ("install.sql does not refuse a three-part name", "            d.referenced_database_name IS NOT NULL\n", "            1 = 0\n", "names"),
+    ("install.sql takes a call in a database that exists for an XML method", "                OR DB_ID(d.referenced_database_name) IS NOT NULL\n", "", "xmlmethod"),
     ("install.sql does not refuse a one-part name of a user object (EXECUTE awl_test_proc;)",
      "        OR\n        (\n            d.referenced_database_name IS NULL\n            AND d.referenced_id IS NULL\n            AND EXISTS\n"
      "                (\n                    SELECT\n                        1/0\n                    FROM [$(copy_db)].sys.objects AS u\n"
@@ -6112,9 +6113,9 @@ USER_BATCH = cut_out(INSTALL_TEXT, "IF USER_ID(N'fix_test') IS NULL\nBEGIN\n    
 # Planted defects of the offline cases above, each (description, name of the text that it changes in this file, old, new, case, reason). The text
 # is install.sql (INSTALL_TEXT) or a part of the restore of the harness.
 OFFLINE_INSTALL_PLANTS = [
-    ("t1: a plant text that is not in install.sql", "INSTALL_TEXT", "        OR d.referenced_database_name IS NOT NULL\n", "", "problems_install_plants_match_the_text", "is in install.sql 0 times"),
-    ("t1: a plant text that is in install.sql twice", "INSTALL_TEXT", "        OR d.referenced_database_name IS NOT NULL\n",
-     "        OR d.referenced_database_name IS NOT NULL\n        OR d.referenced_database_name IS NOT NULL\n", "problems_install_plants_match_the_text", "is in install.sql 2 times"),
+    ("t1: a plant text that is not in install.sql", "INSTALL_TEXT", "            d.referenced_database_name IS NOT NULL\n", "", "problems_install_plants_match_the_text", "is in install.sql 0 times"),
+    ("t1: a plant text that is in install.sql twice", "INSTALL_TEXT", "            d.referenced_database_name IS NOT NULL\n",
+     "            d.referenced_database_name IS NOT NULL\n            d.referenced_database_name IS NOT NULL\n", "problems_install_plants_match_the_text", "is in install.sql 2 times"),
     ("t2: the hidden check does not ask EXECUTE", "INSTALL_TEXT", "(\n    HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n",
      "(\n    1 = 0\n", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
     ("t2: the hidden check leaves the harness out of EXECUTE (#384 D3)", "INSTALL_TEXT", "(\n    HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n",
@@ -7142,6 +7143,40 @@ class LiveTests(unittest.TestCase):
                 "END;\n"
                 "GO\n")
             self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+        self.assertEqual(live_read_hash(SETTINGS).upper(), installed, "the harness is not the one that was installed")
+        code, text = self.run_install_sql()
+        self.assertEqual(code, 0, text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so the harness cannot be changed")
+    def test_install_sql_refuses_a_call_in_another_database_and_passes_an_xml_method(self):
+        require_harness_options(self)
+        self.install_sql_tells_a_call_in_another_database_from_an_xml_method(INSTALL_SQL)
+
+    def install_sql_tells_a_call_in_another_database_from_an_xml_method(self, install_sql):
+        """#417: SQL Server records <alias>.query_plan.value(...) as a three-part name with is_ambiguous 1, and a function call in another
+        database gives the same row when its statement reads a temp table. Each refused shape misses one condition of the exemption: the
+        database exists, the schema has another name, or the row is not ambiguous. The XML method passes."""
+        installed = live_with_hash(SETTINGS)["harness_sha256"].upper()
+        shapes = (
+            ("a function in a database that exists", "SELECT TOP (0) tempdb.query_plan.value(''a'', ''b'') AS a FROM #awl_x AS x;", True),
+            ("a function in another schema", "SELECT TOP (0) awl_no_db.dbo.value(''a'', ''b'') AS a FROM #awl_x AS x;", True),
+            ("a function in a statement with no FROM", "SELECT awl_no_db.query_plan.value(''a'', ''b'') AS a;", True),
+            ("an XML method", "SELECT TOP (0) awl_x.query_plan.value(''(/a)[1]'', ''integer'') AS a FROM #awl_x AS awl_x;", False),
+        )
+        for label, appended, refused in shapes:
+            try:
+                code, text = live_admin(USE_MASTER + HARNESS_SAVE + HARNESS_AS_ALTER
+                                        + f"SET @t += NCHAR(10) + N'CREATE TABLE #awl_x (query_plan xml NULL); {appended}';\nEXECUTE sys.sp_executesql\n    @t;\nGO\n")
+                self.assertEqual(code, 0, label + ": " + text[:300])
+                code, text = self.run_install_sql(install_sql)
+                if refused:
+                    self.assertNotEqual(code, 0, label + ": " + text[:600])
+                    self.assertIn("sp_CompareQueryVariants in master names a user object of", text, label)
+                else:
+                    self.assertEqual(code, 0, label + ": " + text[:600])
+            finally:
+                code, text = live_admin(USE_MASTER + HARNESS_RESTORE)
+                self.assertEqual(code, 0, "the harness could not be put back: " + text[:900])
         self.assertEqual(live_read_hash(SETTINGS).upper(), installed, "the harness is not the one that was installed")
         code, text = self.run_install_sql()
         self.assertEqual(code, 0, text[:600])
@@ -9426,6 +9461,7 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "owners": ("install_sql_proof_stops_for_an_owned_schema_and_object", "test_install_sql_stops_when_the_agents_user_or_a_role_of_it_owns_a_schema_or_an_object"),
                  "proofsynonym": ("install_sql_proof_stops_for_create_synonym", "test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy"),
                  "names": ("install_sql_refuses_a_harness_that_names", "test_install_sql_refuses_a_harness_that_calls_a_user_object"),
+                 "xmlmethod": ("install_sql_tells_a_call_in_another_database_from_an_xml_method", "test_install_sql_refuses_a_call_in_another_database_and_passes_an_xml_method"),
                  "denies": ("install_sql_leaves_the_step_refused", "test_a_refused_or_failed_install_leaves_the_step_refused"),
                  "first": ("install_sql_leaves_a_first_install_refused", "test_a_first_install_that_stops_leaves_the_step_refused"),
                  "hidden": ("install_sql_refuses_a_hidden_object_with_a_right", "test_install_sql_refuses_a_table_that_a_deny_of_view_definition_hides_from_fix_test"),
@@ -9591,7 +9627,8 @@ class HarnessOptionsOffTests(unittest.TestCase):
     """#221: with one setting off, each harness case fails at once with the one reason, and runs no admin script and no step."""
 
     HARNESS_CASES = [(LiveTests, name) for name in (
-        "test_install_sql_refuses_a_harness_that_calls_a_user_object", "test_a_harness_changed_after_install_is_refused",
+        "test_install_sql_refuses_a_harness_that_calls_a_user_object", "test_install_sql_refuses_a_call_in_another_database_and_passes_an_xml_method",
+        "test_a_harness_changed_after_install_is_refused",
         "test_a_harness_with_execute_as_owner_is_refused", "test_the_agents_user_cannot_alter_the_harness",
         "test_the_check_of_the_harness_options_names_the_setting_that_is_off", "test_the_check_of_the_harness_names_the_tables_of_an_earlier_run",
         "test_a_restore_of_the_harness_gives_back_the_denies_of_every_user")] + [

@@ -22,12 +22,12 @@ What it does:
     1. Refuses to run unless the copy has the extended property agent_workflows_copy, with the
        value <this instance>/<the copy> that the README gives, and agents_principal exists in
        the copy, and master.dbo.sp_CompareQueryVariants is installed with QUOTED_IDENTIFIER and ANSI_NULLS on, and it
-       names no server, no database (any database name) and no user object (by a
+       names no server, no database (any database name, except the row of an XML method call, see the check below) and no user object (by a
        one-part or a two-part name) in sys.sql_expression_dependencies. The hash of the procedure
        covers only its own text, so an object that it calls could be changed and
-       would run through the ownership chain. The procedure has two rows there, for the aliases r and t, with no object behind them. The
-       fourth case of the check below matches such a name against the user objects of the copy, so a copy that holds a user object named r or t
-       is refused.
+       would run through the ownership chain. The procedure has rows there for aliases of its UPDATE and DELETE statements, with no object
+       behind them. The fourth case of the check below matches such a name against the user objects of the copy, so a copy that holds a user
+       object with the name of such an alias is refused, and the message names the object.
        Deny first, grant last (#111): when the copy has the user fix_test, a database-level DENY EXECUTE to it in the copy and a DENY
        EXECUTE on the procedure to its user in master come before anything else is changed, and also in the refusal of step 1 for
        a procedure that names an object, and again at the end of the batch that makes the user (a user
@@ -283,14 +283,22 @@ procedure calls is not in it, and the agents' principal holds db_ddladmin, so it
 the change would run with the procedure. The contract is that it calls no object of the copy and none of master.
 A row of sys.sql_expression_dependencies is refused in four cases (#93 N1):
   1. it names a server (a four-part name),
-  2. it names a database (a three-part name), whatever the database,
+  2. it names a database (a three-part name), whatever the database, unless it is the row of <alias>.query_plan.value(...) (below),
   3. it has no database name and its referenced_id is a user object (a two-part name of an object that exists),
   4. it has no database name and no referenced_id, and its referenced_entity_name is the name of a user object of
      the copy. A one-part name after EXECUTE (EXECUTE awl_helper;) is this row, with is_caller_dependent 1: at run
      time the call finds dbo.awl_helper through the ownership chain, and the agents' principal can change it.
 The fourth case matches the name alone, in any schema, so it can refuse a procedure that has a row for a name that
-only looks like an object of the copy. sp_CompareQueryVariants has two rows, for the aliases r and t of its DELETE statements, which are
-no object, so a copy that holds a user object named r or t is refused (rename it). The third case reads the objects of master.
+only looks like an object of the copy. sp_CompareQueryVariants has such rows for aliases of its UPDATE and DELETE statements, which are
+no object, so a copy that holds a user object with the name of one is refused, and the message names the object (rename it). The third
+case reads the objects of master.
+The second case lets one row pass: the XML method call <alias>.query_plan.value(...), which SQL Server records as database <alias>, schema
+query_plan, entity value, with no referenced_id and is_ambiguous 1. A call of a scalar function in another database gives the same row when
+its statement also reads a temp table, so is_ambiguous alone is no proof. The row passes only when the schema and the entity are exactly
+these two names and no database has the name of the alias, the twin that this script makes later included. A procedure that uses another
+XML method or another column is refused until its name is added here. What can still pass is a call of <database>.query_plan.value() for a
+database that does not exist: it fails when it runs (Msg 4121), and when the database is made later, check 9 of the step refuses a login
+that can open it.
 Not seen, because they have no row there: dynamic SQL in the procedure (the variants run through sys.sp_executesql with the caller's
 rights) and a procedure name in a variable
 (EXECUTE @name;, measured on the SQL Server 2025 that the live cases ran on: no row, #111), which run with the
@@ -299,6 +307,10 @@ a four-part name through a linked server (no row on the
 SQL Server 2025 that the live cases ran on, and check 10 of the step refuses an instance with a linked server),
 and a two-part name of an object that is made after this runs.
 */
+DECLARE
+    @objects nvarchar(max),
+    @message nvarchar(2048);
+
 IF EXISTS
 (
     SELECT
@@ -310,7 +322,19 @@ IF EXISTS
     AND
     (
         d.referenced_server_name IS NOT NULL
-        OR d.referenced_database_name IS NOT NULL
+        OR
+        (
+            d.referenced_database_name IS NOT NULL
+            AND
+            (
+                d.is_ambiguous = 0
+                OR d.referenced_id IS NOT NULL
+                OR ISNULL(d.referenced_schema_name, N'') COLLATE Latin1_General_100_BIN2 <> N'query_plan'
+                OR d.referenced_entity_name COLLATE Latin1_General_100_BIN2 <> N'value'
+                OR DB_ID(d.referenced_database_name) IS NOT NULL
+                OR d.referenced_database_name = N'$(control_db)'
+            )
+        )
         OR
         (
             d.referenced_database_name IS NULL
@@ -360,7 +384,30 @@ BEGIN
             N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';
     END;
 
-    THROW 50006, N'sp_CompareQueryVariants in master names a user object of $(copy_db), or an object in another database or on another server, in sys.sql_expression_dependencies. A change to that object would run with the procedure, and the hash covers only the procedure. A user object of the copy named r or t has the name of an alias of the procedure and is refused too: rename it and run this again.', 1;
+    SELECT
+        @objects = STRING_AGG(CONVERT(nvarchar(max), QUOTENAME(s.name) + N'.' + QUOTENAME(u.name)), N', ')
+    FROM [$(copy_db)].sys.objects AS u
+    JOIN [$(copy_db)].sys.schemas AS s
+      ON s.schema_id = u.schema_id
+    WHERE u.is_ms_shipped = 0
+    AND   EXISTS
+          (
+              SELECT
+                  1/0
+              FROM [master].sys.sql_expression_dependencies AS e
+              WHERE e.referencing_id = OBJECT_ID(N'master.dbo.sp_CompareQueryVariants', N'P')
+              AND   e.referenced_database_name IS NULL
+              AND   e.referenced_id IS NULL
+              AND   e.referenced_entity_name = u.name
+          );
+
+    SELECT
+        @message = N'sp_CompareQueryVariants in master names a user object of $(copy_db), or an object in another database or on another server, in sys.sql_expression_dependencies. A change to that object would run with the procedure, and the hash covers only the procedure. '
+                 + N'A user object of the copy with the name of an alias of the procedure is refused too, and so is a database with the name of an alias in <alias>.query_plan.value(...). '
+                 + ISNULL(N'User objects of $(copy_db) that the procedure names, or that have the name of an alias: ' + LEFT(@objects, 1000) + N'. If the name is only an alias, rename the object and run this again.',
+                          N'No user object of $(copy_db) has a name that the procedure uses in one part.');
+
+    THROW 50006, @message, 1;
 END;
 GO
 
