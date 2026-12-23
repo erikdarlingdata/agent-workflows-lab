@@ -10,12 +10,12 @@ The commands of this README that start Python write `python3` for Linux and macO
 
 If you want the first run with no SQL Server (see "First run"), read that section before you run the commands below.
 
-n8n 2.50.7 needs Node.js 24 or later. Docker removes that requirement, so the lab runs n8n in a container. Run these commands one at a time. In Git Bash, put `MSYS_NO_PATHCONV=1` before each `docker` command that has a container path, so that Git Bash does not change the path.
+n8n 2.50.19 needs Node.js 24 or later. Docker removes that requirement, so the lab runs n8n in a container. Run these commands one at a time. In Git Bash, put `MSYS_NO_PATHCONV=1` before each `docker` command that has a container path, so that Git Bash does not change the path.
 
 ```
-docker pull docker.n8n.io/n8nio/n8n:2.50.7
+docker pull docker.n8n.io/n8nio/n8n:2.50.19
 docker volume create n8n_lab_data
-docker run -d --name n8n-lab -p 127.0.0.1:5678:5678 -v n8n_lab_data:/home/node/.n8n -v <full path to this folder>/lite-relay.js:/relay/lite-relay.js:ro -e GENERIC_TIMEZONE=America/New_York -e TZ=America/New_York -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_PERSONALIZATION_ENABLED=false --entrypoint tini docker.n8n.io/n8nio/n8n:2.50.7 -- sh -c "node /relay/lite-relay.js & exec /docker-entrypoint.sh"
+docker run -d --name n8n-lab -p 127.0.0.1:5678:5678 -v n8n_lab_data:/home/node/.n8n -v <full path to this folder>/lite-relay.js:/relay/lite-relay.js:ro -e GENERIC_TIMEZONE=America/New_York -e TZ=America/New_York -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_PERSONALIZATION_ENABLED=false --entrypoint tini docker.n8n.io/n8nio/n8n:2.50.19 -- sh -c "node /relay/lite-relay.js & exec /docker-entrypoint.sh"
 ```
 
 Set `GENERIC_TIMEZONE` and `TZ` to your time zone. The morning check sets its own zone to UTC (see "Turn the schedule on"). The port mapping `127.0.0.1:5678` keeps n8n on this computer only. The volume `n8n_lab_data` holds the n8n database, so waiting runs survive a restart.
@@ -29,7 +29,7 @@ The `docker run` line above is for Docker Desktop (Windows and macOS), where the
 The Docker Engine on Linux has no name `host.docker.internal` unless the container is started with it. Even with `--add-host=host.docker.internal:host-gateway`, the name is the address of the Docker bridge, and the runner and the recorded Lite listen on `127.0.0.1` only, so the container gets `Connection refused`. A walk on a clean Ubuntu 24.04 machine found one way that works, host networking. In place of `-p 127.0.0.1:5678:5678`, give `--network host` and `--add-host=host.docker.internal:127.0.0.1`. Run the `docker pull` and `docker volume create` lines above, then this line in place of the `docker run` line:
 
 ```
-docker run -d --name n8n-lab --network host --add-host=host.docker.internal:127.0.0.1 -v n8n_lab_data:/home/node/.n8n -e GENERIC_TIMEZONE=America/New_York -e TZ=America/New_York -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_PERSONALIZATION_ENABLED=false docker.n8n.io/n8nio/n8n:2.50.7
+docker run -d --name n8n-lab --network host --add-host=host.docker.internal:127.0.0.1 -v n8n_lab_data:/home/node/.n8n -e GENERIC_TIMEZONE=America/New_York -e TZ=America/New_York -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_PERSONALIZATION_ENABLED=false docker.n8n.io/n8nio/n8n:2.50.19
 ```
 
 Two things change with host networking:
@@ -49,6 +49,20 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:5678/healthz/readiness
 The first line is for Linux, macOS and Git Bash, and the second for a Command Prompt and PowerShell. `docker logs n8n-lab` says `Editor is now accessible` when n8n is ready too.
 
 Then open `http://localhost:5678` in a browser and fill in the form to make the owner account. The editor steps of this README need it. The `docker exec` commands do not.
+
+### Upgrade n8n
+
+Versions of n8n 2 before 2.50.19 have known security problems, which the [n8n advisories](https://github.com/n8n-io/n8n/security/advisories) list. If you installed the lab with an older version, upgrade it. The new version changes the n8n database, and the old version may not run on the changed database, so copy the volume first. Run these commands one at a time:
+
+```
+docker pull docker.n8n.io/n8nio/n8n:2.50.19
+docker stop n8n-lab
+docker volume create n8n_lab_data_backup
+docker run --rm -u root -v n8n_lab_data:/from:ro -v n8n_lab_data_backup:/to --entrypoint sh docker.n8n.io/n8nio/n8n:2.50.19 -c "cp -a /from/. /to/"
+docker rm n8n-lab
+```
+
+Then run the `docker run` line for your system again (see "Install"). The workflows, the credentials and the past runs are in the volume, so they are still there. The backup holds your n8n credentials and their encryption key, so do not share it. To go back, remove the container, and run the `docker run` line with the old version and with `n8n_lab_data_backup` in place of `n8n_lab_data`.
 
 ## Why the relay exists
 
@@ -193,7 +207,7 @@ If a production webhook answers `404` after `publish:workflow`, restart the cont
 | `spike-timed-wait.json` | `curl -H "@<the header file>" http://localhost:5678/webhook/spike-timed-wait` | Waits 120 seconds, then sets `done`. |
 | `spike-crash-step.json` | `curl -H "@<the header file>" http://localhost:5678/webhook/spike-crash-step` | Runs a Code step that sleeps 60 seconds, then sets `done`. |
 
-The scripts in `tools/` read the n8n database without the editor. `tools/status.js` lists the newest runs and their status. `tools/nodes.js <run id>` lists the steps that one run completed. `tools/resumeurl.js <run id>` prints the resume URL that the approval workflow recorded. Copy them into the container and run them with the `node` of the container. The path to the SQLite module in the scripts is the path in the 2.50.7 image.
+The scripts in `tools/` read the n8n database without the editor. `tools/status.js` lists the newest runs and their status. `tools/nodes.js <run id>` lists the steps that one run completed. `tools/resumeurl.js <run id>` prints the resume URL that the approval workflow recorded. Copy them into the container and run them with the `node` of the container.
 
 ## Check the connection to Lite
 
