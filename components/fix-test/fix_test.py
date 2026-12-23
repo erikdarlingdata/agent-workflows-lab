@@ -1931,7 +1931,8 @@ def split_check(stdout):
     lines = lines_of(stdout)
     if not lines:
         raise ValueError("the batch returned no check row")
-    row = lines[0].split(SEPARATOR)
+    # the check row holds no data of the tables, so any line separator ends it, and a refusal text before one is never read as a check row
+    row = [piece for piece in lines[0].splitlines() if piece.strip()][0].split(SEPARATOR)
     if len(row) != len(CHECK_COLUMNS):
         raise ValueError(f"the check row has {len(row)} values, not {len(CHECK_COLUMNS)}")
     return dict(zip(CHECK_COLUMNS, row)), "\n".join(lines[1:])
