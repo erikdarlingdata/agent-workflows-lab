@@ -30,7 +30,7 @@ What it does:
        object with the name of such an alias is refused, and the message names the object.
        Deny first, grant last (#111): when the copy has the user fix_test, a database-level DENY EXECUTE to it in the copy and a DENY
        EXECUTE on the procedure to its user in master come before anything else is changed, and also in the refusal of step 1 for
-       a procedure that names an object, and again at the end of the batch that makes the user (a user
+       a procedure that names an object (the stop with error 50015 below makes the one in master only, #427), and again at the end of the batch that makes the user (a user
        made by this run was not there to deny at the start, and is a member of public, #137). The
        GRANT of EXECUTE is the last batch of the script. So
        an install that stops anywhere in between, or is refused, leaves the step refused by its
@@ -49,7 +49,8 @@ What it does:
        Before the first statement that the script runs in the copy, of any kind, a batch reads sys.triggers where parent_class = 0 and stops with error 50015 when the
        copy holds a database DDL trigger, enabled or disabled, other than fix_test_no_switch with exactly the definition that this script makes (the SHA-256 of
        sys.sql_modules.definition is compared), because such a trigger would fire on the script's own DENY, GRANT and CREATE TRIGGER as the admin (#391).
-       The message names each trigger and says to read and remove it, then run the install again.
+       The message names each trigger and says to read and remove it, then run the install again. This stop changes nothing in the copy. In master it denies
+       EXECUTE on the procedure to fix_test when that user exists, so the step refuses every run until an install finishes (#427).
     2. Creates the login fix_test, or sets its password again when it exists. The password is only the value of PASSWORD in a
        plain CREATE LOGIN or ALTER LOGIN, so that no batch that SQL Server records holds it (#472). The batch after it refuses an
        empty password, and the text of an unset variable that the Go sqlcmd leaves in the script, with error 50008: it compares
@@ -214,7 +215,8 @@ of the admin who runs this script. The DENY of ALTER ANY DATABASE DDL TRIGGER be
 trigger has no owner in sys.objects), and the snapshot would take it as the baseline. The batch reads sys.triggers where parent_class = 0 (a SELECT fires nothing)
 and stops with error 50015, naming each trigger, when it holds any database DDL trigger, enabled or disabled, other than fix_test_no_switch with exactly the
 definition that this script makes: the SHA-256 of sys.sql_modules.definition is compared with that of the text below, since a trigger can be made under that name
-before the first install. A rerun over the trigger of an earlier install passes. The text of the trigger is kept here once, in the temp table #fix_test_no_switch,
+before the first install. Before it stops, it denies EXECUTE on the procedure to the user fix_test in master, and it changes nothing in the copy (#427).
+A rerun over the trigger of an earlier install passes. The text of the trigger is kept here once, in the temp table #fix_test_no_switch,
 and the batch that makes the trigger reads it from there. It is a plain CREATE TRIGGER, so it is what sys.sql_modules.definition holds (measured: SQL Server stores CREATE OR ALTER TRIGGER with the words OR ALTER blanked, so that text would not be what the hash compares). The batch that makes the trigger runs it only when the copy has no trigger of that name, and enables the one that is there otherwise, so that a rerun keeps the object_id that the snapshot holds.
 */
 DECLARE
@@ -273,6 +275,22 @@ AND
 IF @found IS NOT NULL
 BEGIN
     /*
+    A rerun that stops here must not leave the EXECUTE of an earlier install with fix_test (#427). The DENY is in master only: a DENY in the copy
+    could fire the trigger that this stop is about. The check of error 50003 above has proved that the procedure is there.
+    */
+    IF EXISTS
+    (
+        SELECT
+            1/0
+        FROM [master].sys.database_principals AS dp
+        WHERE dp.name = N'fix_test'
+    )
+    BEGIN
+        EXECUTE [master].sys.sp_executesql
+            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';
+    END;
+
+    /*
     THROW reads a % in its text as a format mark, and one % of a name would blank the whole message, so each % is doubled and comes back as one
     (#423). This holds for each THROW below whose @message carries a name. The doubling comes after the cut, so it never leaves half a pair. A list
     is cut shorter by one character for each % in it, so the doubled list stays inside its limit, and the limits keep the whole message under the
@@ -287,7 +305,7 @@ BEGIN
             (
                 (
                       N'$(copy_db) holds a database DDL trigger that this script did not make: ' + LEFT(@found, @found_cut)
-                    + N'. It would fire on each statement that this script runs in the copy, with the rights of the admin who runs it. Read it and remove it (DROP TRIGGER <name> ON DATABASE, or put back the text that this script makes for fix_test_no_switch), then run the install again. Nothing was changed.'
+                    + N'. It would fire on each statement that this script runs in the copy, with the rights of the admin who runs it. Read it and remove it (DROP TRIGGER <name> ON DATABASE, or put back the text that this script makes for fix_test_no_switch), then run the install again. The copy was not changed. If fix_test has a user in master, EXECUTE on sp_CompareQueryVariants is now denied to it, and the next install that finishes gives it back.'
                 ) COLLATE Latin1_General_100_BIN2,
                 N'%',
                 N'%%'

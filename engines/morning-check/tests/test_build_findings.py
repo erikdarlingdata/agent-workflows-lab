@@ -385,6 +385,10 @@ class ChoiceInsideTheLimit(unittest.TestCase):
         return CHOSEN_OF(kinds, limit, 0)
 
     @staticmethod
+    def the_day_of_the_clock(kinds, limit, day):
+        return CHOSEN_OF(kinds, limit, datetime.now(timezone.utc).toordinal())
+
+    @staticmethod
     def every_finding_of_a_kind_first(kinds, limit, day):
         return set(sorted(range(len(kinds)), key=lambda i: (build_findings.CHOICE_ORDER.index(kinds[i]), i))[:limit])
 
@@ -418,6 +422,20 @@ class ChoiceInsideTheLimit(unittest.TestCase):
 
     def left_out(self, window_end):
         return [f["id"] for f in self.night(self.NIGHT_SERVERS, 4, window_end)["not_investigated"]]
+
+    def rerun_problems(self):
+        """Each night leaves out its own server, so a day from any clock, which is one day for all the nights, is wrong for most of them."""
+        problems = []
+        for end, rest in self.NIGHTS:
+            out = self.night(self.NIGHT_SERVERS, 4, end)
+            with mock.patch.object(controls, "now", lambda: NIGHTLY_RUN + timedelta(days=1)):
+                again = self.night(self.NIGHT_SERVERS, 4, end)
+            if again != out:
+                problems.append(f"{end}: the rerun is not the first run")
+            got = [f["id"] for f in again["not_investigated"]]
+            if got != rest:
+                problems.append(f"{end}: {got} is not {rest}")
+        return problems
 
     def problems(self, name):
         _, limit, findings, rest = self.CASES[name]
@@ -461,15 +479,16 @@ class ChoiceInsideTheLimit(unittest.TestCase):
         self.assertEqual(len({tuple(ids) for _, ids in got}), 1)
 
     def test_a_rerun_of_a_night_gives_the_same_output_whatever_the_clock_says(self):
-        end = self.NIGHTS[1][0]
-        out = self.night(self.NIGHT_SERVERS, 4, end)
-        with mock.patch.object(controls, "now", lambda: NIGHTLY_RUN + timedelta(days=1)):
-            self.assertEqual(self.night(self.NIGHT_SERVERS, 4, end), out)
+        self.assertEqual(self.rerun_problems(), [])
+
+    def test_a_day_that_comes_from_the_clock_fails_the_rerun(self):
+        with mock.patch.object(build_findings, "chosen_of", self.the_day_of_the_clock):
+            self.assertNotEqual(self.rerun_problems(), [], "the planted defect passed the rerun")
 
     def test_the_day_is_the_utc_date_of_the_window_end(self):
-        for same_time in ("2026-01-05T00:30:00+02:00", "2026-01-04T22:30:00Z"):
+        for same_time in ("2026-01-06T00:30:00+02:00", "2026-01-05T22:30:00Z"):
             with self.subTest(window_end=same_time):
-                self.assertEqual(self.left_out(same_time), self.NIGHTS[0][1])
+                self.assertEqual(self.left_out(same_time), ["blocking-s1"])
 
 
 class MaxFindingsIsChecked(unittest.TestCase):
