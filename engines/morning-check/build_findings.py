@@ -42,7 +42,7 @@ Output: status, continue, window, findings, nothing_found, could_not_check, not_
                       ran under the gate (`not_collected`), or the read was empty and the control did not prove coverage
                       (the status word of the check, and `reasons`, its exact list). Never "nothing found".
     not_investigated  findings past max_findings of config.json. Each is listed with its count and slice_truncated,
-                      never dropped.
+                      never dropped. chosen_of says which findings are inside the limit (#420).
     status            the word of the worst could_not_check entry (precondition, error, unavailable, not_collected),
                       else `ok` with findings, else `empty`. `empty` means every category was checked and held nothing.
     continue          true when there is at least one finding to investigate. It says what was found, not whether the
@@ -70,13 +70,15 @@ import claude_cli  # noqa: E402
 from check_input import step_output  # noqa: E402
 import step_records  # noqa: E402
 
-# Order of the categories, and of the findings when there are more than max_findings.
+# Order of the categories, and of the findings of one server in the output.
 CATEGORIES = (
     # input key, kind of investigation-step, list in Lite's answer, Lite tool, what the rows are
     ("deadlocks", "deadlock", "deadlocks", "get_deadlocks", "deadlocks"),
     ("blocking", "blocking", "reports", "get_blocked_process_reports", "blocked process reports"),
     ("query_store", "cpu_regression", "regressions", "get_query_store_regressions", "Query Store regressions"),
 )
+# Order of the kinds within one round of chosen_of. A CPU regression is first, because only it can lead to a tested fix.
+CHOICE_ORDER = ("cpu_regression", "deadlock", "blocking")
 
 
 def slug(name, taken):
@@ -173,6 +175,17 @@ def message_name(server):
     return mc.name_text(server)
 
 
+def chosen_of(kinds, limit):
+    """The positions of the findings to investigate, at most `limit` of them. `kinds` is the kind of each finding, in the order of
+    the output. Each round takes the next finding of each kind, in CHOICE_ORDER, so one kind cannot use the whole limit
+    while another kind has a finding (#420)."""
+    seen, turns = dict.fromkeys(CHOICE_ORDER, 0), []
+    for i, kind in enumerate(kinds):
+        turns.append((seen[kind], CHOICE_ORDER.index(kind), i))
+        seen[kind] += 1
+    return {i for _, _, i in sorted(turns)[:limit]}
+
+
 def run(doc, config, token_reader=None):
     """token_reader takes no argument and gives Lite's token, or raises. The command line passes runner_token. Without one,
     no token is hidden, as for a test that calls run."""
@@ -258,7 +271,8 @@ def run(doc, config, token_reader=None):
 
     ids = set()
     findings, not_investigated = [], []
-    for f in found:
+    chosen = chosen_of([f["kind"] for f in found], max_findings)
+    for i, f in enumerate(found):
         fid = f["investigate"]["finding"]["id"]
         n = 1
         while fid in ids:  # two servers whose names differ only in punctuation
@@ -269,7 +283,7 @@ def run(doc, config, token_reader=None):
         item = {"id": fid, "kind": f["kind"], "server": f["server"], "category": f["kind"],
                 "investigate": f["investigate"], "data": f["data"], "slice_truncated": f["slice_truncated"],
                 "coverage_complete": f["coverage_complete"], "coverage_reasons": f["coverage_reasons"]}
-        if len(findings) < max_findings:
+        if i in chosen:
             findings.append(item)
         else:
             not_investigated.append({"id": fid, "kind": f["kind"], "server": f["server"], "category": f["kind"],

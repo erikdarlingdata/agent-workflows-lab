@@ -325,6 +325,108 @@ class Rules(unittest.TestCase):
         self.assertEqual((code, out["status"]), (1, "precondition"))
 
 
+class ChoiceInsideTheLimit(unittest.TestCase):
+    """#420: past max_findings, the step takes the next finding of each kind in turn (CPU regression, deadlock, blocking), so five
+    blocking and deadlock findings cannot push out a CPU regression. The output keeps its order, and the ids are given before
+    the choice. Each planted defect fails the cases that it names."""
+    D, B, R = "deadlock", "blocking", "cpu_regression"
+    # name: (the kinds with rows of each server, the limit, the ids of findings, the ids of not_investigated)
+    CASES = {
+        "five findings before one regression": (
+            [("s1", (D, B)), ("s2", (D, B)), ("s3", (B, R))], 5,
+            ["deadlock-s1", "blocking-s1", "deadlock-s2", "blocking-s2", "cpu_regression-s3"], ["blocking-s3"]),
+        "five blocking findings before one regression": (
+            [(f"s{i}", (B,)) for i in range(1, 6)] + [("s6", (R,))], 5,
+            ["blocking-s1", "blocking-s2", "blocking-s3", "blocking-s4", "cpu_regression-s6"], ["blocking-s5"]),
+        "limit 1": (
+            [("s1", (D, B)), ("s2", (R,))], 1, ["cpu_regression-s2"], ["deadlock-s1", "blocking-s1"]),
+        "limit 2": (
+            [("s1", (B,)), ("s2", (D, R))], 2, ["deadlock-s2", "cpu_regression-s2"], ["blocking-s1"]),
+        "two regressions on different servers": (
+            [("s1", (D, B)), ("s2", (D, B, R)), ("s3", (R,))], 4,
+            ["deadlock-s1", "blocking-s1", "cpu_regression-s2", "cpu_regression-s3"], ["deadlock-s2", "blocking-s2"]),
+        "one regression more than the limit holds": (
+            [("s1", (B, R)), ("s2", (D, R))], 3, ["blocking-s1", "cpu_regression-s1", "deadlock-s2"], ["cpu_regression-s2"]),
+        "two names with one slug": (
+            [("s 1", (B,)), ("s-1", (B, R))], 2, ["blocking-s-1", "cpu_regression-s-1"], ["blocking-s-1-2"]),
+        "under the limit": (
+            [("s1", (D, B)), ("s2", (B, R))], 5, ["deadlock-s1", "blocking-s1", "blocking-s2", "cpu_regression-s2"], []),
+        "exactly the limit": (
+            [("s1", (D, B)), ("s2", (D, B, R))], 5,
+            ["deadlock-s1", "blocking-s1", "deadlock-s2", "blocking-s2", "cpu_regression-s2"], []),
+    }
+
+    @staticmethod
+    def take_the_first(kinds, limit):
+        return set(range(min(limit, len(kinds))))
+
+    @staticmethod
+    def rounds_in_the_output_order(kinds, limit):
+        with mock.patch.object(build_findings, "CHOICE_ORDER", ("deadlock", "blocking", "cpu_regression")):
+            return CHOSEN_OF(kinds, limit)
+
+    @staticmethod
+    def every_finding_of_a_kind_first(kinds, limit):
+        return set(sorted(range(len(kinds)), key=lambda i: (build_findings.CHOICE_ORDER.index(kinds[i]), i))[:limit])
+
+    PLANTS = [
+        ("take the first N, the rule before #420", "take_the_first",
+         ["five findings before one regression", "five blocking findings before one regression", "limit 1", "limit 2",
+          "two regressions on different servers", "two names with one slug"]),
+        ("the rounds go deadlock, blocking, regression", "rounds_in_the_output_order", ["limit 1", "limit 2"]),
+        ("no rounds, every regression and then every deadlock", "every_finding_of_a_kind_first",
+         ["one regression more than the limit holds"]),
+    ]
+
+    @staticmethod
+    def output(name):
+        servers, limit = ChoiceInsideTheLimit.CASES[name][:2]
+        base = cb.load(cb.MC / "cases" / "build_findings" / "one-finding-per-server-per-category-with-its-own-slice.json")["input"]["servers"]
+        pages = {"deadlock": ("deadlocks", base[1]["deadlocks"]), "blocking": ("blocking", base[0]["blocking"]),
+                 "cpu_regression": ("query_store", {"server": "x", "hours_back": 6, "truncated": False, "regressions": [{"query_id": 1}]})}
+        entries = []
+        for server, kinds in servers:
+            entry = {"server": server, "gate": base[0]["gate"]}
+            entry.update({key: page if kind in kinds else {"status": "empty", "message": ""} for kind, (key, page) in pages.items()})
+            entries.append(entry)
+        return build_findings.run(copy.deepcopy({"servers": entries, **WINDOW}), {**CONFIG, "max_findings": limit})
+
+    def problems(self, name):
+        _, limit, findings, rest = self.CASES[name]
+        out = self.output(name)
+        got = ([f["id"] for f in out["findings"]], [f["id"] for f in out["not_investigated"]])
+        problems = [] if got == (findings, rest) else [f"{got} is not {(findings, rest)}"]
+        if any(f["reason"] != f"over the limit of {limit} findings" for f in out["not_investigated"]):
+            problems.append("a reason changed")
+        said = [m for m in out["messages"] if "not investigated" in m]
+        if said != ([f"{len(rest)} finding(s) were not investigated: over the limit of {limit}"] if rest else []):
+            problems.append(f"the message is {said}")
+        return problems
+
+    def test_each_case_gets_its_choice_and_a_second_run_gives_the_same_output(self):
+        for name in self.CASES:
+            with self.subTest(case=name):
+                self.assertEqual(self.problems(name), [])
+                self.assertEqual(self.output(name), self.output(name))
+
+    def test_a_night_with_no_more_findings_than_the_limit_is_the_output_of_the_old_rule(self):
+        for name in ("under the limit", "exactly the limit"):
+            with self.subTest(case=name):
+                out = self.output(name)
+                with mock.patch.object(build_findings, "chosen_of", self.take_the_first):
+                    self.assertEqual(out, self.output(name))
+
+    def test_each_planted_defect_fails_the_cases_that_it_names(self):
+        for description, replacement, names in self.PLANTS:
+            for name in names:
+                with self.subTest(defect=description, case=name), \
+                        mock.patch.object(build_findings, "chosen_of", getattr(self, replacement)):
+                    self.assertNotEqual(self.problems(name), [], f"the planted defect {description!r} passed the case {name!r}")
+
+
+CHOSEN_OF = build_findings.chosen_of
+
+
 class TimesWithNoUtcValue(unittest.TestCase):
     """A time at year 1 or 9999 with an offset has no UTC value. It answers as any other bad time does."""
     def setUp(self):
