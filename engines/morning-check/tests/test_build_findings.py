@@ -489,6 +489,8 @@ class ChoiceInsideTheLimit(unittest.TestCase):
         for same_time in ("2026-01-06T00:30:00+02:00", "2026-01-05T22:30:00Z"):
             with self.subTest(window_end=same_time):
                 self.assertEqual(self.left_out(same_time), ["blocking-s1"])
+        # This window starts on the day before, so the date of its start would leave out blocking-s1.
+        self.assertEqual(self.left_out("2026-01-06T02:00:00Z"), ["blocking-s2"])
 
 
 class MaxFindingsIsChecked(unittest.TestCase):
