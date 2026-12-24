@@ -76,7 +76,7 @@ docker run --rm -u root -v n8n_lab_data_backup:/from:ro -v n8n_lab_data_backup_2
 docker rm n8n-lab
 ```
 
-Then run the `docker run` line for your system (see "Install") with `-v n8n_lab_data_backup:/home/node/.n8n` in place of `-v n8n_lab_data:/home/node/.n8n`. The new version runs on `n8n_lab_data_backup`, so still do not remove that volume. The copy from before this upgrade is `n8n_lab_data_backup_2`. To go back from this upgrade, stop and remove the container as above, and run the `docker run` line with the old version and with `-v n8n_lab_data_backup_2:/home/node/.n8n`. From then on, n8n runs on `n8n_lab_data_backup_2`, so do not remove that one.
+Then run the `docker run` line for your system (see "Install") with `-v n8n_lab_data_backup:/home/node/.n8n` in place of `-v n8n_lab_data:/home/node/.n8n`. The new version runs on `n8n_lab_data_backup`, so still do not remove that volume. The copy from before this upgrade is `n8n_lab_data_backup_2`. To go back from this upgrade, stop and remove the container as above, and run the `docker run` line with the old version and with `-v n8n_lab_data_backup_2:/home/node/.n8n`. From then on, n8n runs on `n8n_lab_data_backup_2`, so do not remove that one. Do not run the commands of this section again after that: they would copy the older data over your current data. For the next upgrade, copy from `n8n_lab_data_backup_2` to a new volume, with a name that `docker volume ls` does not list yet.
 
 ## Why the relay exists
 
