@@ -239,6 +239,7 @@ BEGIN
     END;
 END;',
     @found nvarchar(max),
+    @found_cut integer,
     @message nvarchar(2048);
 
 CREATE TABLE
@@ -271,9 +272,26 @@ AND
 
 IF @found IS NOT NULL
 BEGIN
+    /*
+    THROW reads a % in its text as a format mark, and one % of a name would blank the whole message, so each % is doubled and comes back as one
+    (#423). This holds for each THROW below whose @message carries a name. The doubling comes after the cut, so it never leaves half a pair. A list
+    is cut shorter by one character for each % in it, so the doubled list stays inside its limit, and the limits keep the whole message under the
+    2048 characters of @message also when each name is 128 percent signs.
+    */
     SELECT
-        @message = N'$(copy_db) holds a database DDL trigger that this script did not make: ' + LEFT(@found, 1200)
-                 + N'. It would fire on each statement that this script runs in the copy, with the rights of the admin who runs it. Read it and remove it (DROP TRIGGER <name> ON DATABASE, or put back the text that this script makes for fix_test_no_switch), then run the install again. Nothing was changed.';
+        @found_cut = 1200 - LEN(REPLACE(LEFT(@found, 1200) COLLATE Latin1_General_100_BIN2, N'%', N'%%')) + LEN(LEFT(@found, 1200));
+
+    SELECT
+        @message =
+            REPLACE
+            (
+                (
+                      N'$(copy_db) holds a database DDL trigger that this script did not make: ' + LEFT(@found, @found_cut)
+                    + N'. It would fire on each statement that this script runs in the copy, with the rights of the admin who runs it. Read it and remove it (DROP TRIGGER <name> ON DATABASE, or put back the text that this script makes for fix_test_no_switch), then run the install again. Nothing was changed.'
+                ) COLLATE Latin1_General_100_BIN2,
+                N'%',
+                N'%%'
+            );
 
     THROW 50015, @message, 1;
 END;
@@ -312,7 +330,9 @@ and a two-part name of an object that is made after this runs.
 DECLARE
     @refused_rows bigint,
     @refused nvarchar(max),
+    @refused_cut integer,
     @objects nvarchar(max),
+    @objects_cut integer,
     @message nvarchar(2048);
 
 SELECT
@@ -423,11 +443,24 @@ BEGIN
           );
 
     SELECT
-        @message = N'sp_CompareQueryVariants in master names a user object of $(copy_db), or an object in another database or on another server, in sys.sql_expression_dependencies. A change to that object would run with the procedure, and the hash covers only the procedure. '
-                 + N'Refused: ' + LEFT(@refused, 450) + N'. '
-                 + N'A user object of the copy with the name of an alias of the procedure is refused too, and so is a database with the name of an alias in <alias>.query_plan.value(...). '
-                 + ISNULL(N'User objects of $(copy_db) that the procedure names, or that have the name of an alias: ' + LEFT(@objects, 550) + N'. If the name is only an alias, rename the object and run this again.',
-                          N'No user object of $(copy_db) has a name that the procedure uses in one part.');
+        @refused_cut = 450 - LEN(REPLACE(LEFT(@refused, 450) COLLATE Latin1_General_100_BIN2, N'%', N'%%')) + LEN(LEFT(@refused, 450)),
+        @objects_cut = 450 - LEN(REPLACE(LEFT(@objects, 450) COLLATE Latin1_General_100_BIN2, N'%', N'%%')) + LEN(LEFT(@objects, 450));
+
+    SELECT
+        @message =
+            REPLACE
+            (
+                (
+                      N'sp_CompareQueryVariants in master names a user object of $(copy_db), or an object in another database or on another server, in sys.sql_expression_dependencies. A change to that object would run with the procedure, and the hash covers only the procedure. '
+                    + N'Refused rows (' + CONVERT(nvarchar(20), @refused_rows) + N'): ' + LEFT(@refused, @refused_cut)
+                    + CASE WHEN LEN(@refused) > @refused_cut THEN N' ... (the list is cut)' ELSE N'' END + N'. '
+                    + N'A user object of the copy with the name of an alias of the procedure is refused too, and so is a database with the name of an alias in <alias>.query_plan.value(...). '
+                    + ISNULL(N'User objects of $(copy_db) that the procedure names, or that have the name of an alias: ' + LEFT(@objects, @objects_cut) + N'. If the name is only an alias, rename the object and run this again.',
+                             N'No user object of $(copy_db) has a name that the procedure uses in one part.')
+                ) COLLATE Latin1_General_100_BIN2,
+                N'%',
+                N'%%'
+            );
 
     THROW 50006, @message, 1;
 END;
@@ -887,11 +920,19 @@ BEGIN
     IF @alter + @control + @take + @master_control + @synonym + @schema + @trigger > 0
     BEGIN
         SELECT
-            @message = N'The login ' + @login + N', which maps to $(agents_principal), holds a right that the DENY does not remove (on sp_CompareQueryVariants in master: ALTER '
-                     + CONVERT(nvarchar(1), @alter) + N', CONTROL ' + CONVERT(nvarchar(1), @control) + N', TAKE OWNERSHIP ' + CONVERT(nvarchar(1), @take)
-                     + N', CONTROL on master ' + CONVERT(nvarchar(1), @master_control) + N'; in $(copy_db): CREATE SYNONYM ' + CONVERT(nvarchar(1), @synonym)
-                     + N', CREATE SCHEMA ' + CONVERT(nvarchar(1), @schema) + N', ALTER ANY DATABASE DDL TRIGGER ' + CONVERT(nvarchar(1), @trigger)
-                     + N'). It could replace the procedure, make a synonym for a table of the harness, make a schema and change rows by a SWITCH, or make a database DDL trigger. Take the right from that login (a sysadmin passes every DENY) and run this again.';
+            @message =
+                REPLACE
+                (
+                    (
+                          N'The login ' + @login + N', which maps to $(agents_principal), holds a right that the DENY does not remove (on sp_CompareQueryVariants in master: ALTER '
+                        + CONVERT(nvarchar(1), @alter) + N', CONTROL ' + CONVERT(nvarchar(1), @control) + N', TAKE OWNERSHIP ' + CONVERT(nvarchar(1), @take)
+                        + N', CONTROL on master ' + CONVERT(nvarchar(1), @master_control) + N'; in $(copy_db): CREATE SYNONYM ' + CONVERT(nvarchar(1), @synonym)
+                        + N', CREATE SCHEMA ' + CONVERT(nvarchar(1), @schema) + N', ALTER ANY DATABASE DDL TRIGGER ' + CONVERT(nvarchar(1), @trigger)
+                        + N'). It could replace the procedure, make a synonym for a table of the harness, make a schema and change rows by a SWITCH, or make a database DDL trigger. Take the right from that login (a sysadmin passes every DENY) and run this again.'
+                    ) COLLATE Latin1_General_100_BIN2,
+                    N'%',
+                    N'%%'
+                );
 
         THROW 50011, @message, 1;
     END;
@@ -949,10 +990,18 @@ BEGIN
     IF @insert + @update + @delete + @alter + @control > 0
     BEGIN
         SELECT
-            @message = N'The login ' + @login + N', which maps to $(agents_principal), holds a right on master.dbo.fix_test_copy_catalog (INSERT '
-                     + CONVERT(nvarchar(1), @insert) + N', UPDATE ' + CONVERT(nvarchar(1), @update) + N', DELETE ' + CONVERT(nvarchar(1), @delete)
-                     + N', ALTER ' + CONVERT(nvarchar(1), @alter) + N', CONTROL ' + CONVERT(nvarchar(1), @control)
-                     + N'). It could write the baseline that the step compares the copy with. Take the right from that login (a sysadmin passes every DENY) and run this again.';
+            @message =
+                REPLACE
+                (
+                    (
+                          N'The login ' + @login + N', which maps to $(agents_principal), holds a right on master.dbo.fix_test_copy_catalog (INSERT '
+                        + CONVERT(nvarchar(1), @insert) + N', UPDATE ' + CONVERT(nvarchar(1), @update) + N', DELETE ' + CONVERT(nvarchar(1), @delete)
+                        + N', ALTER ' + CONVERT(nvarchar(1), @alter) + N', CONTROL ' + CONVERT(nvarchar(1), @control)
+                        + N'). It could write the baseline that the step compares the copy with. Take the right from that login (a sysadmin passes every DENY) and run this again.'
+                    ) COLLATE Latin1_General_100_BIN2,
+                    N'%',
+                    N'%%'
+                );
 
         THROW 50012, @message, 1;
     END;
@@ -1054,7 +1103,9 @@ WHERE NOT EXISTS
 
 DECLARE
     @schemas nvarchar(max),
+    @schemas_cut integer,
     @objects nvarchar(max),
+    @objects_cut integer,
     @message nvarchar(2048);
 
 SELECT
@@ -1088,9 +1139,21 @@ IF @schemas IS NOT NULL
 OR @objects IS NOT NULL
 BEGIN
     SELECT
-        @message = N'$(copy_db) holds a schema or an object that $(agents_principal), or a role that it belongs to, owns. Schemas: '
-                 + ISNULL(LEFT(@schemas, 600), N'none') + N'. Objects: ' + ISNULL(LEFT(@objects, 600), N'none')
-                 + N'. The owner of a table can SWITCH the storage of a table of the snapshot into it, change the rows and switch it back, with the same hobt_id and row count. Drop it, or give it to dbo, and run this again.';
+        @schemas_cut = 600 - LEN(REPLACE(LEFT(@schemas, 600) COLLATE Latin1_General_100_BIN2, N'%', N'%%')) + LEN(LEFT(@schemas, 600)),
+        @objects_cut = 600 - LEN(REPLACE(LEFT(@objects, 600) COLLATE Latin1_General_100_BIN2, N'%', N'%%')) + LEN(LEFT(@objects, 600));
+
+    SELECT
+        @message =
+            REPLACE
+            (
+                (
+                      N'$(copy_db) holds a schema or an object that $(agents_principal), or a role that it belongs to, owns. Schemas: '
+                    + ISNULL(LEFT(@schemas, @schemas_cut), N'none') + N'. Objects: ' + ISNULL(LEFT(@objects, @objects_cut), N'none')
+                    + N'. The owner of a table can SWITCH the storage of a table of the snapshot into it, change the rows and switch it back, with the same hobt_id and row count. Drop it, or give it to dbo, and run this again.'
+                ) COLLATE Latin1_General_100_BIN2,
+                N'%',
+                N'%%'
+            );
 
     THROW 50013, @message, 1;
 END;
@@ -1195,9 +1258,16 @@ BEGIN
     */
     DECLARE
         @message nvarchar(2048) =
-            N'fix_test holds a right that can change data on ' + CONVERT(nvarchar(20), @hidden)
-            + N' object(s) in $(copy_db) that it cannot see, for example ' + @hidden_name
-            + N'. A DENY VIEW DEFINITION hides an object from the step''s check, and the right on it still works. Remove the DENY or the right and run this again.';
+            REPLACE
+            (
+                (
+                    N'fix_test holds a right that can change data on ' + CONVERT(nvarchar(20), @hidden)
+                    + N' object(s) in $(copy_db) that it cannot see, for example ' + @hidden_name
+                    + N'. A DENY VIEW DEFINITION hides an object from the step''s check, and the right on it still works. Remove the DENY or the right and run this again.'
+                ) COLLATE Latin1_General_100_BIN2,
+                N'%',
+                N'%%'
+            );
 
     THROW 50007, @message, 1;
 END;
@@ -1206,13 +1276,15 @@ GO
 /*
 The step refuses every run while the copy has a DENY for fix_test, for public or for a role of fix_test, other than the database-level DENY
 EXECUTE that this script makes (check 16, no_other_deny), and it reads the twin with the same check. So the install stops here with error 50019 and
-names each one. The condition is the one of the step. The step also refuses a DENY to a principal that fix_test cannot name: only another DENY to
+names each one, with a user, a role or an application role written as REVOKE takes it (USER::, ROLE::,
+APPLICATION ROLE::). The condition is the one of the step. The step also refuses a DENY to a principal that fix_test cannot name: only another DENY to
 fix_test or to public can hide a principal from it, since it holds VIEW DEFINITION on the database, and that one is found here.
 This comes after the check of the hidden objects, which names the right that makes such a DENY a danger. EXECUTE on the procedure is still denied,
 as at every other stop. The text of the read is kept in the temp table #fix_test_denies, and the batch after the users of the twin runs it there.
 */
 DECLARE
     @denies nvarchar(max),
+    @denies_cut integer,
     @message nvarchar(2048),
     @read_denies nvarchar(max) = N'
 WITH
@@ -1253,8 +1325,9 @@ SELECT
                       WHEN pe.class = 3
                       THEN N'' ON SCHEMA::'' + QUOTENAME(SCHEMA_NAME(pe.major_id))
                       WHEN pe.class = 4
-                      AND  USER_NAME(pe.major_id) IS NOT NULL
-                      THEN N'' ON DATABASE_PRINCIPAL '' + QUOTENAME(USER_NAME(pe.major_id))
+                      AND  mp.type IN (N''S'', N''U'', N''E'', N''C'', N''K'', N''G'', N''X'', N''R'', N''A'')
+                      THEN N'' ON '' + CASE mp.type WHEN N''R'' THEN N''ROLE'' WHEN N''A'' THEN N''APPLICATION ROLE'' ELSE N''USER'' END
+                           + N''::'' + QUOTENAME(mp.name COLLATE DATABASE_DEFAULT)
                       ELSE N'' ON '' + pe.class_desc COLLATE DATABASE_DEFAULT + N'' '' + CONVERT(nvarchar(11), pe.major_id)
                   END
                 + N'' TO '' + QUOTENAME(USER_NAME(pe.grantee_principal_id))
@@ -1262,6 +1335,9 @@ SELECT
             N'', ''
         )
 FROM sys.database_permissions AS pe
+LEFT JOIN sys.database_principals AS mp
+  ON  mp.principal_id = pe.major_id
+  AND pe.class = 4
 WHERE pe.state = ''D''
 AND   NOT
       (
@@ -1301,8 +1377,19 @@ EXECUTE [$(copy_db)].sys.sp_executesql
 IF @denies IS NOT NULL
 BEGIN
     SELECT
-        @message = N'$(copy_db) has a DENY for fix_test, for public or for a role of fix_test that this script did not make, and the step refuses every run while it is there (no_other_deny): '
-                 + LEFT(@denies, 1400) + N'. Each one has to be revoked in $(copy_db). Then run this again.';
+        @denies_cut = 1300 - LEN(REPLACE(LEFT(@denies, 1300) COLLATE Latin1_General_100_BIN2, N'%', N'%%')) + LEN(LEFT(@denies, 1300));
+
+    SELECT
+        @message =
+            REPLACE
+            (
+                (
+                      N'$(copy_db) has a DENY for fix_test, for public or for a role of fix_test that this script did not make, and the step refuses every run while it is there (no_other_deny): '
+                    + LEFT(@denies, @denies_cut) + N'. Each one has to be revoked in $(copy_db). Then run this again.'
+                ) COLLATE Latin1_General_100_BIN2,
+                N'%',
+                N'%%'
+            );
 
     THROW 50019, @message, 1;
 END;
@@ -2228,6 +2315,7 @@ earlier install (retake_snapshot 0) can still hold a DENY to public that the cop
 */
 DECLARE
     @twin_denies nvarchar(max),
+    @twin_denies_cut integer,
     @message nvarchar(2048),
     @read_denies nvarchar(max) = (SELECT d.read_denies FROM #fix_test_denies AS d);
 
@@ -2239,8 +2327,19 @@ EXECUTE [$(control_db)].sys.sp_executesql
 IF @twin_denies IS NOT NULL
 BEGIN
     SELECT
-        @message = N'$(control_db), the twin of $(copy_db), has a DENY for fix_test, for public or for a role of fix_test that this script did not make, and the step refuses its control on the twin while it is there (no_other_deny): '
-                 + LEFT(@twin_denies, 1400) + N'. Each one has to be revoked in $(control_db). Then run this again.';
+        @twin_denies_cut = 1000 - LEN(REPLACE(LEFT(@twin_denies, 1000) COLLATE Latin1_General_100_BIN2, N'%', N'%%')) + LEN(LEFT(@twin_denies, 1000));
+
+    SELECT
+        @message =
+            REPLACE
+            (
+                (
+                      N'$(control_db), the twin of $(copy_db), has a DENY for fix_test, for public or for a role of fix_test that this script did not make, and the step refuses its control on the twin while it is there (no_other_deny): '
+                    + LEFT(@twin_denies, @twin_denies_cut) + N'. Each one has to be revoked in $(control_db). Then run this again.'
+                ) COLLATE Latin1_General_100_BIN2,
+                N'%',
+                N'%%'
+            );
 
     THROW 50019, @message, 1;
 END;
@@ -3849,8 +3948,16 @@ BEGIN
     IF @access + @use > 0
     BEGIN
         SELECT
-            @message = N'The login ' + @login + N', which maps to $(agents_principal), can reach the twin $(control_db) (HAS_DBACCESS ' + CONVERT(nvarchar(1), @access)
-                     + N', USE ' + CONVERT(nvarchar(1), @use) + N'). The twin is for the step only: take the access from that login (a sysadmin or the owner of the twin passes every drop of a user, and a guest user that is enabled in the twin gives access) and run this again.';
+            @message =
+                REPLACE
+                (
+                    (
+                          N'The login ' + @login + N', which maps to $(agents_principal), can reach the twin $(control_db) (HAS_DBACCESS ' + CONVERT(nvarchar(1), @access)
+                        + N', USE ' + CONVERT(nvarchar(1), @use) + N'). The twin is for the step only: take the access from that login (a sysadmin or the owner of the twin passes every drop of a user, and a guest user that is enabled in the twin gives access) and run this again.'
+                    ) COLLATE Latin1_General_100_BIN2,
+                    N'%',
+                    N'%%'
+                );
 
         THROW 50018, @message, 1;
     END;

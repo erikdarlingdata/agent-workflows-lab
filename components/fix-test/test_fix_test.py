@@ -2850,6 +2850,24 @@ def problems_install_twin_overflow():
 LEVEL_110_FORMS = re.compile(r"(?i)\bWITHIN\s+GROUP\b|\b(STRING_SPLIT|OPENJSON|GENERATE_SERIES|APPROX_\w+|DATE_BUCKET|DATETRUNC|JSON_OBJECT|GREATEST|LEAST)\s*\(")
 
 
+MESSAGE_THROW = re.compile(r"THROW (\d+), @message, 1;")
+DOUBLED_PERCENT = re.compile(r"\) COLLATE Latin1_General_100_BIN2,\n +N'%',\n +N'%%'\n +\);\n\n +$")
+
+
+def problems_install_doubles_each_percent():
+    """#423: THROW reads a % in its text as a format mark, and one in a name blanks the whole message. So each THROW of install.sql that gives @message comes
+    right after the REPLACE that doubles each % of the whole message. The message of 50008 holds no name."""
+    problems = Problems()
+    install = INSTALL_TEXT.replace("\r\n", "\n")
+    thrown = [m for m in MESSAGE_THROW.finditer(install) if m.group(1) != "50008"]
+    if len(thrown) != 9:
+        problems.append(f"install.sql has {len(thrown)} THROW statements with a name in @message, and 9 are expected")
+    for m in thrown:
+        if not DOUBLED_PERCENT.search(install[:m.start()]):
+            problems.append(f"the message of error {m.group(1)} does not double each %, so a % in a name blanks it")
+    return problems
+
+
 def problems_no_level_110_forms():
     """Issue 399: install.sql and the batch of the step build their ordered string lists with FOR XML PATH and hold no WITHIN GROUP (SQL Server compiles it
     only at compatibility level 110 or higher in the current database, which is the copy or the twin, and a copy of StackOverflow2013 attaches at 100), and
@@ -3904,7 +3922,7 @@ CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, pro
           problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
           problems_input_limits, problems_home_in_settings, problems_install_plants_match_the_text, problems_install_hidden_check_rights,
-          problems_install_stops_at_an_error, problems_no_level_110_forms, problems_install_twin, problems_install_twin_reads_a_table_once, problems_install_truncates_by_the_catalog, problems_install_reads_generated_always_in_dynamic_sql, problems_install_twin_overflow, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
+          problems_install_stops_at_an_error, problems_install_doubles_each_percent, problems_no_level_110_forms, problems_install_twin, problems_install_twin_reads_a_table_once, problems_install_truncates_by_the_catalog, problems_install_reads_generated_always_in_dynamic_sql, problems_install_twin_overflow, problems_install_master_rights, problems_install_refuses_an_unset_password, problems_restore_sets_both_options, problems_harness_options_reasons, problems_each_harness_case_fails_with_the_one_reason_and_runs_nothing,
           problems_long_check_values, problems_long_check_value_at_the_limit,
           problems_result_dir_characters, problems_key_reader_minimum_size,
           problems_key_reader_one_block, problems_key_reader_number_sizes]
@@ -4870,6 +4888,16 @@ INSTALL_PLANTS = [
      "THROW 50013, @message, 1;", "PRINT @message;", "owners"),
     ("install.sql does not stop for a DENY in the copy that no_other_deny refuses, so it shows only after a signed approval", "IF @denies IS NOT NULL\n", "IF 1 = 0\n", "otherdeny"),
     ("install.sql does not stop for a DENY in the twin that no_other_deny refuses", "IF @twin_denies IS NOT NULL\n", "IF 1 = 0\n", "otherdeny"),
+    ("install.sql names the class and the id of a user, a role or an application role that a DENY is on, and not the principal (#423)",
+     "                      WHEN pe.class = 4\n                      AND  mp.type IN (N''S'', N''U'', N''E'', N''C'', N''K'', N''G'', N''X'', N''R'', N''A'')\n"
+     "                      THEN N'' ON '' + CASE mp.type WHEN N''R'' THEN N''ROLE'' WHEN N''A'' THEN N''APPLICATION ROLE'' ELSE N''USER'' END\n"
+     "                           + N''::'' + QUOTENAME(mp.name COLLATE DATABASE_DEFAULT)\n", "", "otherdeny"),
+    ("install.sql does not double a % in the message of 50019, so a % in a name blanks it (#423)",
+     "Each one has to be revoked in $(copy_db). Then run this again.'\n                ) COLLATE Latin1_General_100_BIN2,\n                N'%',\n                N'%%'\n",
+     "Each one has to be revoked in $(copy_db). Then run this again.'\n                ) COLLATE Latin1_General_100_BIN2,\n                N'%',\n                N'%'\n", "otherdeny"),
+    ("install.sql does not double a % in the message of 50006, so a % in a name blanks it (#423)",
+     "                N'%%'\n            );\n\n    THROW 50006, @message, 1;", "                N'%'\n            );\n\n    THROW 50006, @message, 1;", "names"),
+    ("install.sql cuts the list of the refused rows of 50006 with no mark (#423)", "THEN N' ... (the list is cut)' ELSE", "THEN N'' ELSE", "names"),
     ("install.sql makes no trigger that refuses a SWITCH, so the agents' login rewrites a twin of a table of dbo by DDL and switches it back (#391 round 2)",
      "EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;", "PRINT @no_switch;", "noswitch"),
     ("the trigger that refuses a SWITCH looks for another word, so it never fires (#391 round 2)", "N''switch'',", "N''switchx'',", "noswitch"),
@@ -6366,6 +6394,9 @@ OFFLINE_INSTALL_PLANTS.append(
     ("install.sql builds the list of the principals to drop with WITHIN GROUP again (issue 399)", "INSTALL_TEXT", "                FOR XML PATH(N''''), TYPE\n",
      "                FOR XML PATH(N''''), TYPE\n                WITHIN GROUP (ORDER BY 1)\n", "problems_no_level_110_forms", "holds WITHIN GROUP"))
 OFFLINE_INSTALL_PLANTS.append(
+    ("install.sql does not double a % in the message of 50007, so a % in a name blanks it (#423)", "INSTALL_TEXT", "                N'%%'\n            );\n\n    THROW 50007, @message, 1;",
+     "                N'%'\n            );\n\n    THROW 50007, @message, 1;", "problems_install_doubles_each_percent", "the message of error 50007 does not double each %"))
+OFFLINE_INSTALL_PLANTS.append(
     ("install.sql passes a key to sp_executesql as a parameter (#395)", "INSTALL_TEXT", "            N'@g integer, @span bigint',\n            @g = @g,\n            @span = @span;",
      "            N'@g integer, @span bigint, @k1 integer',\n            @g = @g,\n            @span = @span,\n            @k1 = 1;", "problems_install_twin", "is in a variable or a parameter"))
 OFFLINE_INSTALL_PLANTS.append(
@@ -6461,7 +6492,7 @@ LIVE_LEVEL_BOTH_FAIL_PLANTS = [
 # The catalog SELECT of the step as it was before the ordered lists were built with FOR XML PATH (issue 399): STRING_AGG ... WITHIN GROUP. The live case that
 # compares it with fix_test.CATALOG_SELECT keeps it as text, so the identical output of the two is proven and not assumed.
 OLD_CATALOG_SELECT = "        SELECT\n            kind = 'object',\n            schema_name = SCHEMA_NAME(o.schema_id),\n            object_name = o.name,\n            object_type = o.type,\n            object_id = o.object_id,\n            create_date = o.create_date,\n            value = CONVERT(nvarchar(max), NULL)\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'columns',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            (\n                SELECT\n                    STRING_AGG\n                    (\n                        CONVERT\n                        (\n                            nvarchar(max),\n                            CONCAT\n                            (\n                                c.column_id, N':', c.name, N':', c.user_type_id, N':', c.max_length, N':', c.precision, N':', c.scale, N':',\n                                c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',\n                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)\n                            )\n                        ),\n                        N','\n                    )\n                    WITHIN GROUP (ORDER BY c.column_id)\n                FROM sys.columns AS c\n                LEFT JOIN sys.computed_columns AS cc\n                  ON  cc.object_id = c.object_id\n                  AND cc.column_id = c.column_id\n                WHERE c.object_id = o.object_id\n            )\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n\n        UNION ALL\n\n        SELECT\n            'module',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)\n        FROM sys.sql_modules AS m\n        JOIN sys.objects AS o\n          ON o.object_id = m.object_id\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'row_count',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(30), SUM(p.rows)),\n                N':' +\n                STRING_AGG\n                (\n                    CASE\n                        WHEN o.type = 'U'\n                        THEN CONVERT(nvarchar(max), p.hobt_id)\n                    END,\n                    N','\n                )\n                WITHIN GROUP (ORDER BY p.partition_number)\n            )\n        FROM sys.objects AS o\n        JOIN sys.partitions AS p\n          ON  p.object_id = o.object_id\n          AND p.index_id IN (0, 1)\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n        GROUP BY\n            o.schema_id,\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date\n\n        UNION ALL\n\n        SELECT\n            'schema',\n            sc.name,\n            N'',\n            N'SCHEMA',\n            NULL,\n            NULL,\n            USER_NAME(sc.principal_id)\n        FROM sys.schemas AS sc\n        WHERE sc.schema_id < 16384\n        AND   sc.name NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest')\n\n        UNION ALL\n\n        SELECT\n            'type',\n            SCHEMA_NAME(t.schema_id),\n            t.name,\n            N'TYPE',\n            NULL,\n            NULL,\n            CONCAT(t.user_type_id, N':', t.system_type_id, N':', t.max_length, N':', t.precision, N':', t.scale, N':', t.is_nullable, N':', t.is_table_type)\n        FROM sys.types AS t\n        WHERE t.is_user_defined = 1\n\n        UNION ALL\n\n        SELECT\n            'xml_schema_collection',\n            SCHEMA_NAME(x.schema_id),\n            x.name,\n            N'XML SCHEMA COLLECTION',\n            NULL,\n            x.create_date,\n            CONVERT(nvarchar(20), x.xml_collection_id)\n        FROM sys.xml_schema_collections AS x\n        WHERE x.schema_id <> SCHEMA_ID(N'sys')\n\n        UNION ALL\n\n        SELECT\n            'partition_function',\n            N'',\n            pf.name,\n            N'PARTITION FUNCTION',\n            NULL,\n            pf.create_date,\n            CONCAT\n            (\n                pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',\n                (\n                    SELECT\n                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)\n                    FROM sys.partition_range_values AS r\n                    WHERE r.function_id = pf.function_id\n                )\n            )\n        FROM sys.partition_functions AS pf\n\n        UNION ALL\n\n        SELECT\n            'partition_scheme',\n            N'',\n            ps.name,\n            N'PARTITION SCHEME',\n            NULL,\n            NULL,\n            CONCAT(ps.data_space_id, N':', ps.function_id)\n        FROM sys.partition_schemes AS ps\n\n        UNION ALL\n\n        SELECT\n            'sequence',\n            SCHEMA_NAME(q.schema_id),\n            q.name,\n            q.type,\n            q.object_id,\n            q.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(100), q.start_value), N':', CONVERT(nvarchar(100), q.increment), N':', CONVERT(nvarchar(100), q.minimum_value), N':',\n                CONVERT(nvarchar(100), q.maximum_value), N':', q.is_cycling, N':', q.user_type_id\n            )\n        FROM sys.sequences AS q\n\n        UNION ALL\n\n        SELECT\n            'synonym',\n            SCHEMA_NAME(sy.schema_id),\n            sy.name,\n            sy.type,\n            sy.object_id,\n            sy.create_date,\n            sy.base_object_name\n        FROM sys.synonyms AS sy\n\n        UNION ALL\n\n        SELECT\n            'extended_property',\n            ISNULL(CASE e.class WHEN 1 THEN OBJECT_SCHEMA_NAME(e.major_id) WHEN 3 THEN SCHEMA_NAME(e.major_id) END, N''),\n            CASE e.class\n                WHEN 0 THEN N''\n                WHEN 1 THEN ISNULL(OBJECT_NAME(e.major_id), N'') + CASE WHEN e.minor_id > 0 THEN N'.' + ISNULL(COL_NAME(e.major_id, e.minor_id), N'') ELSE N'' END\n                WHEN 3 THEN N''\n                ELSE CONCAT(e.major_id, N':', e.minor_id)\n            END,\n            e.class_desc,\n            CASE e.class WHEN 1 THEN e.major_id END,\n            NULL,\n            CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))\n        FROM sys.extended_properties AS e\n\n        UNION ALL\n\n        SELECT\n            'database_ddl_trigger',\n            N'',\n            tr.name,\n            tr.type,\n            tr.object_id,\n            tr.create_date,\n            CONCAT(tr.is_disabled, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(max), m.definition)), 2))\n        FROM sys.triggers AS tr\n        LEFT JOIN sys.sql_modules AS m\n          ON m.object_id = tr.object_id\n        WHERE tr.parent_class = 0"
-PLANT_TOTAL = 630
+PLANT_TOTAL = 635
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -7082,7 +7113,8 @@ class LiveTests(unittest.TestCase):
         is_caller_dependent 1) are refused, and so is a user table of tempdb by a three-part name (measured on SQL Server 2025 in #137: it
         gives a row with referenced_database_name tempdb, so the 50006 check must not exempt tempdb). No case reaches two tests of the rule,
         because SQL Server 2025 records no row for them (measured): a four-part name through a loopback linked server, and a system view
-        of tempdb by a three-part name."""
+        of tempdb by a three-part name. The message gives the number of refused rows, comes back whole with a % in a name, and has a mark only when
+        its list is cut (#423)."""
         database = SETTINGS["database"]
         installed = live_with_hash(SETTINGS)["harness_sha256"].upper()
         shapes = (
@@ -7090,6 +7122,8 @@ class LiveTests(unittest.TestCase):
             ("a table of the copy by a three-part name", f"SELECT TOP (0) 1 AS a FROM [{database}].dbo.Posts;", f"[{database}].[dbo].[Posts]"),
             ("a procedure by a one-part name after EXECUTE (#93 N1)", "EXECUTE awl_test_proc;", "[awl_test_proc]"),
             ("a user table of tempdb by a three-part name (#137, field-2 finding 3)", "SELECT TOP (0) 1 AS a FROM tempdb.dbo.awl_test_t;", "[tempdb].[dbo].[awl_test_t]"),
+            ("a name with a % (#423)", "SELECT TOP (0) 1 AS a FROM awl_no_db.dbo.[awl%d];", "[awl_no_db].[dbo].[awl%d]"),
+            ("a list that is cut (#423)", " ".join(f"SELECT TOP (0) 1 AS a FROM awl_no_db.dbo.awl_no_table_{i};" for i in range(40)), None),
         )
         try:
             code, text = live_admin(
@@ -7127,7 +7161,11 @@ class LiveTests(unittest.TestCase):
                     code, text = self.run_install_sql(install_sql)
                     self.assertNotEqual(code, 0, label + ": " + text[:600])
                     self.assertIn("sp_CompareQueryVariants in master names a user object of", text, label)
-                    self.assertIn(f"Refused: {refused}. ", text, label)
+                    if refused:
+                        self.assertIn(f"Refused rows (1): {refused}. ", text, label)
+                    else:
+                        self.assertIn("Refused rows (40): [awl_no_db].[dbo].[awl_no_table_", text, label)
+                        self.assertIn(" ... (the list is cut). ", text, label)
                 finally:
                     code, text = live_admin(USE_MASTER + HARNESS_RESTORE)
                     self.assertEqual(code, 0, "the harness could not be put back: " + text[:900])
@@ -7184,7 +7222,7 @@ class LiveTests(unittest.TestCase):
                 if refused:
                     self.assertNotEqual(code, 0, label + ": " + text[:600])
                     self.assertIn("sp_CompareQueryVariants in master names a user object of", text, label)
-                    self.assertIn(f"Refused: {refused}. ", text, label)
+                    self.assertIn(f"Refused rows (1): {refused}. ", text, label)
                 else:
                     self.assertEqual(code, 0, label + ": " + text[:600])
             finally:
@@ -8021,7 +8059,8 @@ class LiveTests(unittest.TestCase):
 
     def install_sql_stops_for_another_deny(self, install_sql):
         """A DENY that no_other_deny refuses stops the install with error 50019, which names it: one on a table to fix_test, one on a schema to public, one
-        in the database to a role that holds a role of fix_test, one on a user to fix_test (#419), and one to public in the twin only. The step then has no EXECUTE on the harness.
+        in the database to a role that holds a role of fix_test, one on a user to fix_test (#419, with a % in its name, #423), one on a role and one on an application role (#423),
+        and one to public in the twin only. The message writes each as REVOKE takes it. The step then has no EXECUTE on the harness.
         The clean install passes after each is revoked."""
         copy, twin = SETTINGS["database"], twin_name()
         roles = ("CREATE ROLE awl_deny_in;\nCREATE ROLE awl_deny_out;\nALTER ROLE awl_deny_in ADD MEMBER [fix_test];\nALTER ROLE awl_deny_out ADD MEMBER awl_deny_in;\n")
@@ -8029,7 +8068,10 @@ class LiveTests(unittest.TestCase):
         shapes = ((copy, "", "ALTER ON OBJECT::[dbo].[Posts]", "[fix_test]", ""),
                   (copy, "", "VIEW DEFINITION ON SCHEMA::[dbo]", "[public]", ""),
                   (copy, roles, "CREATE TABLE", "[awl_deny_out]", no_roles),
-                  (copy, "CREATE USER awl_deny_user WITHOUT LOGIN;\n", "IMPERSONATE ON USER::[awl_deny_user]", "[fix_test]", "DROP USER awl_deny_user;\n"),
+                  (copy, "CREATE USER [awl_deny%user] WITHOUT LOGIN;\n", "IMPERSONATE ON USER::[awl_deny%user]", "[fix_test]", "DROP USER [awl_deny%user];\n"),
+                  (copy, "CREATE ROLE awl_deny_role;\n", "ALTER ON ROLE::[awl_deny_role]", "[fix_test]", "DROP ROLE awl_deny_role;\n"),
+                  (copy, f"CREATE APPLICATION ROLE awl_deny_app WITH PASSWORD = N'{os.urandom(16).hex()}-Aa!';\n", "ALTER ON APPLICATION ROLE::[awl_deny_app]", "[fix_test]",
+                   "DROP APPLICATION ROLE awl_deny_app;\n"),
                   (twin, "", "ALTER ON OBJECT::[dbo].[Posts]", "[public]", ""))
         for database, make, right, grantee, drop in shapes:
             with self.subTest(database=database, right=right, grantee=grantee):
@@ -8040,7 +8082,7 @@ class LiveTests(unittest.TestCase):
                     code, text = self.run_install_sql(install_sql)
                     self.assertNotEqual(code, 0, "the install passed with a DENY that the step refuses: " + text[:600])
                     self.assertIn("Msg 50019", text, "the install did not stop with error 50019: " + text[:600])
-                    self.assertIn(f"DENY {right.replace('USER::', 'DATABASE_PRINCIPAL ')} TO {grantee}. Each one has to be revoked in {database}.", text)
+                    self.assertIn(f"DENY {right} TO {grantee}. Each one has to be revoked in {database}.", text)
                     code, text = live_admin("USE [master];\nGO\nEXECUTE AS LOGIN = N'fix_test';\nSELECT CONCAT(N'held|', HAS_PERMS_BY_NAME(N'dbo.sp_CompareQueryVariants', N'OBJECT', N'EXECUTE'));\nREVERT;\nGO\n")
                     self.assertIn("held|0", text, "fix_test holds EXECUTE on the harness after a refused install: " + text[:300])
                 finally:
