@@ -72,8 +72,9 @@ def approval_doc(requests, run_key=KEY):
 
 
 def sign_line(folder, key=KEY):
-    """The line the approver copies, built here from the two paths and not by the step: the signer, and the approval file in the folder."""
-    return f'python "{SIGNER.as_posix()}" "{(Path(folder) / (key + ".approval.json")).as_posix()}"'
+    """The line the approver copies, built here from the two paths and not by the step: the signer, the approval file in the folder, and the
+    placeholder for the name of the approver."""
+    return f'python "{SIGNER.as_posix()}" "{(Path(folder) / (key + ".approval.json")).as_posix()}" --approver "<name>"'
 
 
 def shown(r, expires_at, finding_id, sign):
@@ -918,7 +919,7 @@ def _():
 
 
 @case("the-sign-line-names-the-signer-and-the-approval-file-of-the-shipped-config", "the_sign_line_names_the_reports_folder_under_the_repo_root",
-      "the_sign_line_names_the_folder_of_the_config_and_not_the_report_dir")
+      "the_sign_line_names_the_folder_of_the_config_and_not_the_report_dir", "the_sign_line_has_no_approver", "the_name_of_the_approver_is_not_in_double_quotes")
 def _():
     problems = []
     folder = cb.MC / CONFIG["report_dir"]
@@ -1778,6 +1779,8 @@ plant("the_sign_line_names_the_reports_folder_under_the_repo_root", "sign_comman
       lambda: lambda key, config, report_dir=None: f"python components/approval-gate/sign_approval.py reports/{key}.approval.json")
 plant("the_sign_line_names_the_folder_of_the_config_and_not_the_report_dir", "sign_command_of",
       lambda: lambda key, config, report_dir=None: O["sign_command_of"](key, config, None))
+plant("the_sign_line_has_no_approver", "sign_command_of", wrap("sign_command_of", lambda line, *a: line.partition(" --approver")[0]))
+plant("the_name_of_the_approver_is_not_in_double_quotes", "sign_command_of", wrap("sign_command_of", lambda line, *a: line.replace('"<name>"', "<name>")))
 
 
 def _decide_that_did_not_finish_is_trusted(doc, key, folder, *a):
