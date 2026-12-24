@@ -173,7 +173,7 @@ def check_row(**changes):
 
 
 def harness_row(vid, name, match, rows="5", missing="0", extra="0", error="NULL", types="yes", control="yes", counts="0", differences="NULL", order="not checked"):
-    """One row of the 21 columns of sp_CompareQueryVariants, in its order (the cpu and duration cells are decimals, as sqlcmd prints them).
+    """One row of the 31 columns of sp_CompareQueryVariants, in its order (the cpu and duration cells are decimals, as sqlcmd prints them).
     order_matches is `not checked` for every variant, as the procedure gives it with @check_order 0."""
     cells = [str(vid), name, match, types, differences, control, rows, missing, extra, counts, order, "2.00", "2", "2.00", "2", "1.00", ".000", "1.00", "1", ".50", error]
     if match == "original":
@@ -184,7 +184,14 @@ def harness_row(vid, name, match, rows="5", missing="0", extra="0", error="NULL"
         cells[3] = "not checked"
         cells[6:20] = ["NULL"] * 14
         cells[10] = "not checked"
-    return S.join(cells) + "\r\n"
+    difference = ["2 rows missing, 1 extra.", '[{"side":"missing","Id":1}]'] if match == "NO" else ["NULL", "NULL"]
+    more = ["1.00", ".50", "1", "0", "SOS_SCHEDULER_YIELD 1 ms", '<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.599"', "estimated"]
+    return S.join(cells[:6] + ["yes"] + cells[6:10] + difference + cells[10:20] + more + cells[20:]) + "\r\n"
+
+
+def run_row(vid, name, run):
+    """One row of the second result set of sp_CompareQueryVariants: a timed run of a variant."""
+    return S.join([str(vid), name, str(run), "1", "2", ".500", "1.00", ".50", "1", "0", "NULL"]) + "\r\n"
 
 
 def harness_row_set(row, **cells):
@@ -197,6 +204,11 @@ def harness_row_set(row, **cells):
 
 GOOD_RUN = (harness_row(1, "original", "original") + harness_row(2, "rewrite caf?? 'quoted'", "yes")
             + harness_row(3, "rewrite 3", "NO", missing="2", extra="1"))
+RUN_ROWS = "\r\n" + "".join(run_row(vid, name, run) for vid, name in ((1, "original"), (2, "a"), (3, "b")) for run in (1, 2))
+# The keys of a variant in the output of the step
+READ_COLUMNS = ["variant_id", "variant_name", "results_match", "types_match", "type_differences", "control_caught", "result_rows", "missing_rows", "extra_rows",
+                "counts_differ", "order_matches", "cpu_ms_avg", "cpu_ms_min", "cpu_ms_median", "cpu_ms_max", "duration_ms_avg", "duration_ms_min",
+                "duration_ms_median", "duration_ms_max", "duration_vs_original", "error_message"]
 
 
 def b64(data):
@@ -842,7 +854,7 @@ def problems_parse():
     problems = Problems()
     cases = [
         ("a short row", harness_row(1, "original", "original") + S.join(["2", "x", "yes", "5"]) + "\r\n" + harness_row(3, "r", "NO"),
-         ["the harness output could not be read: row 2 has 4 values, not 21"]),
+         ["the harness output could not be read: row 2 has 4 values, not 31"]),
         ("no rows", "", ["the harness output could not be read: the harness returned no rows"]),
         ("an order_matches the harness does not give", harness_row(1, "original", "original") + harness_row(2, "a", "yes", order="maybe") + harness_row(3, "b", "NO"),
          ["the harness output could not be read: row 2 has a order_matches that the harness does not give"]),
@@ -880,6 +892,28 @@ def problems_parse():
                 problems.append(f"{name}: the claim was not kept")
         finally:
             fake.close()
+    return problems
+
+
+def problems_result_sets():
+    """#417: the second result set is skipped, a cell of a new column holds what the data holds, and the output has the columns that the step reads."""
+    problems = Problems()
+    first = harness_row(1, "original", "original") + harness_row(2, "a", "yes")
+    odd_cell = harness_row_set(harness_row(3, "b", "NO", missing="2", extra="1"), difference_sample='[{"side":"missing","s":"a\u2028b\u2029c\x85d"}]')
+    for name, stdout in (("one result set", GOOD_RUN), ("a second result set", GOOD_RUN + RUN_ROWS), ("a cell with U+2028, U+2029 and U+0085", first + odd_cell + RUN_ROWS)):
+        fake, out, doc = run_with(ok_scenario(stdout))
+        try:
+            keys = [list(variant) for variant in out.get("variants") or []]
+            if (out["status"], out.get("matching"), keys) != ("ok", [2], [READ_COLUMNS] * 3):
+                problems.append(f"{name}: gave {out['status']} {out.get('matching')} {out['reasons']} and variants with the keys {keys}")
+        finally:
+            fake.close()
+    fake, out, doc = run_with(ok_scenario(first + run_row(2, "a", 1) + harness_row(3, "b", "NO") + RUN_ROWS))
+    try:
+        if (out["status"], out["reasons"]) != ("error", [f"the harness output could not be read: row 3 has 11 values, not 31. {RETRY}"]):
+            problems.append(f"a run row between the variants gave {out['status']} {out['reasons']}")
+    finally:
+        fake.close()
     return problems
 
 
@@ -929,7 +963,13 @@ def problems_harness_errors():
     capture = ("Couldn't build the capture tables from the result columns. Check @result_columns: it has to be a column list for a table definition, "
                "e.g. N'user_id integer NULL, display_name nvarchar(40) NULL'.")
     not_null = "Column user_id in @result_columns is NOT NULL. Every column has to allow NULL, because the check on the comparison sets a value to NULL."
-    for label, refusal_text in (("the capture tables", capture), ("a NOT NULL column", not_null)):
+    # #417: the refusals that DarlingData aa356027 added
+    not_integer = "Every variant_id in #variants has to be an integer, and at least one is not, or is too big for one."
+    too_wide = ("Couldn't build the capture tables: the original's rows are too wide, or have too many columns, for a table. A table holds up to 1,023 of the "
+                "original's columns, and about 8,060 bytes in a row. Return fewer or narrower columns.")
+    unusable = "Column body in @result_columns is ntext, which can't be captured and compared. Use nvarchar(max) for it instead."
+    for label, refusal_text in (("the capture tables", capture), ("a NOT NULL column", not_null), ("a variant_id that is no integer", not_integer),
+                                ("rows that are too wide", too_wide), ("a column that cannot be captured", unusable)):
         fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}50000{S}11{S}{refusal_text}\r\n"))
         try:
             want = [f"master.dbo.sp_CompareQueryVariants refused its input: {refusal_text}"]
@@ -939,6 +979,7 @@ def problems_harness_errors():
             fake.close()
     for label, other in (("a text that goes on after the NOT NULL refusal", not_null + " And more."),
                          ("a text that starts before the NOT NULL refusal", "The original says: " + not_null),
+                         ("a text that goes on after the refusal of a column that cannot be captured", unusable + " And more."),
                          ("a NOT NULL refusal with no column name", "Column in @result_columns is NOT NULL. Every column has to allow NULL, because the check on the comparison sets a value to NULL.")):
         fake, out, doc = run_with(ok_scenario(f"FIXTEST_ERROR{S}50000{S}11{S}{other}\r\n"))
         try:
@@ -3856,7 +3897,7 @@ def run_sqlcmd_without_cap(command, env, timeout):
 
 CHECKS = [problems_ok_run_and_batch, problems_no_match, problems_row_counts, problems_error_message_cap, problems_result_columns,
           problems_nulls, problems_target, problems_hash, problems_rights, problems_claim,
-          problems_parse, problems_harness_errors, problems_unnamed_reads, problems_variant_reads_390, problems_wrapped_394, problems_control_395, problems_statuses, problems_password_is_not_printed, problems_input,
+          problems_parse, problems_result_sets, problems_harness_errors, problems_unnamed_reads, problems_variant_reads_390, problems_wrapped_394, problems_control_395, problems_statuses, problems_password_is_not_printed, problems_input,
           problems_approval, problems_input_keys, problems_result_dir, problems_stored_result, problems_settings_file,
           problems_check_text, problems_gate_text, problems_catalog_compare, problems_time_limits, problems_output_over_the_cap, problems_output_cap_is_exact, problems_reader_wait_is_limited, problems_time_limit_keeps_the_partial_output,
           problems_openssl_that_cannot_run, problems_object_text,
@@ -4569,6 +4610,16 @@ DEFECTS = [
     ("F2-2 the refusal of a NOT NULL column is the original failing", "HARNESS_REFUSAL_PATTERNS", (), "problems_harness_errors"),
     ("F2-3 the refusal of a NOT NULL column is matched by its start", "HARNESS_REFUSAL_PATTERNS",
      (re.compile(r"Column .+ in @result_columns is NOT NULL.*"),), "problems_harness_errors"),
+    # #417: the result sets and the refusals of the new version of the procedure
+    ("V417-1 the rows of the timed runs are read as variants", "RUN_COLUMNS", (), "problems_result_sets"),
+    ("V417-2 the new columns go into the output", "UNREAD_COLUMNS", (), "problems_result_sets"),
+    ("V417-3 a line separator in a cell ends the row", "lines_of", lambda stdout: [line for line in stdout.splitlines() if line.strip()], "problems_result_sets"),
+    ("V417-4 the refusal of a variant_id that is no integer is the original failing", "HARNESS_REFUSALS",
+     tuple(t for t in fix_test.HARNESS_REFUSALS if not t.startswith("Every variant_id")), "problems_harness_errors"),
+    ("V417-5 the refusal of rows that are too wide is the original failing", "HARNESS_REFUSALS",
+     tuple(t for t in fix_test.HARNESS_REFUSALS if "too wide" not in t), "problems_harness_errors"),
+    ("V417-6 the refusal of a column that cannot be captured is the original failing", "HARNESS_REFUSAL_PATTERNS",
+     fix_test.HARNESS_REFUSAL_PATTERNS[:1], "problems_harness_errors"),
     ("F2-4 the refusal of a NOT NULL column is matched anywhere in the text", "HARNESS_REFUSAL_PATTERNS",
      (re.compile(r".*Column .+ in @result_columns is NOT NULL.*"),), "problems_harness_errors"),
     ("N5-1 the synonym check reads the name of the synonym, not its base object", "CHECKS",
@@ -4813,6 +4864,8 @@ INSTALL_PLANTS = [
      "@trigger = ISNULL(HAS_PERMS_BY_NAME(NULL, N'DATABASE', N'ALTER ANY DATABASE DDL TRIGGER'), 1)", "@trigger = 0", "proofsynonym"),
     ("the proof of the owners does not stop the install when the agents' principal or a role of it owns a schema or an object (#391)",
      "THROW 50013, @message, 1;", "PRINT @message;", "owners"),
+    ("install.sql does not stop for a DENY in the copy that no_other_deny refuses, so it shows only after a signed approval", "IF @denies IS NOT NULL\n", "IF 1 = 0\n", "otherdeny"),
+    ("install.sql does not stop for a DENY in the twin that no_other_deny refuses", "IF @twin_denies IS NOT NULL\n", "IF 1 = 0\n", "otherdeny"),
     ("install.sql makes no trigger that refuses a SWITCH, so the agents' login rewrites a twin of a table of dbo by DDL and switches it back (#391 round 2)",
      "EXECUTE [$(copy_db)].sys.sp_executesql @no_switch;", "PRINT @no_switch;", "noswitch"),
     ("the trigger that refuses a SWITCH looks for another word, so it never fires (#391 round 2)", "N''switch'',", "N''switchx'',", "noswitch"),
@@ -4820,7 +4873,8 @@ INSTALL_PLANTS = [
      "THROW 50015, @message, 1;", "PRINT @message;", "stray"),
     ("install.sql lets any text pass under the name fix_test_no_switch, since the hash of the definition is not compared (#391 round 2, the owner's High)",
      "    OR ISNULL(HASHBYTES('SHA2_256', sm.definition), 0x00) <> HASHBYTES('SHA2_256', @no_switch)\n", "    OR 1 = 0\n", "strayhash"),
-    ("install.sql does not refuse a three-part name", "        OR d.referenced_database_name IS NOT NULL\n", "", "names"),
+    ("install.sql does not refuse a three-part name", "            d.referenced_database_name IS NOT NULL\n", "            1 = 0\n", "names"),
+    ("install.sql takes a call in a database that exists for an XML method", "                OR DB_ID(d.referenced_database_name) IS NOT NULL\n", "", "xmlmethod"),
     ("install.sql does not refuse a one-part name of a user object (EXECUTE awl_test_proc;)",
      "        OR\n        (\n            d.referenced_database_name IS NULL\n            AND d.referenced_id IS NULL\n            AND EXISTS\n"
      "                (\n                    SELECT\n                        1/0\n                    FROM [$(copy_db)].sys.objects AS u\n"
@@ -6061,9 +6115,9 @@ USER_BATCH = cut_out(INSTALL_TEXT, "IF USER_ID(N'fix_test') IS NULL\nBEGIN\n    
 # Planted defects of the offline cases above, each (description, name of the text that it changes in this file, old, new, case, reason). The text
 # is install.sql (INSTALL_TEXT) or a part of the restore of the harness.
 OFFLINE_INSTALL_PLANTS = [
-    ("t1: a plant text that is not in install.sql", "INSTALL_TEXT", "        OR d.referenced_database_name IS NOT NULL\n", "", "problems_install_plants_match_the_text", "is in install.sql 0 times"),
-    ("t1: a plant text that is in install.sql twice", "INSTALL_TEXT", "        OR d.referenced_database_name IS NOT NULL\n",
-     "        OR d.referenced_database_name IS NOT NULL\n        OR d.referenced_database_name IS NOT NULL\n", "problems_install_plants_match_the_text", "is in install.sql 2 times"),
+    ("t1: a plant text that is not in install.sql", "INSTALL_TEXT", "            d.referenced_database_name IS NOT NULL\n", "", "problems_install_plants_match_the_text", "is in install.sql 0 times"),
+    ("t1: a plant text that is in install.sql twice", "INSTALL_TEXT", "            d.referenced_database_name IS NOT NULL\n",
+     "            d.referenced_database_name IS NOT NULL\n            d.referenced_database_name IS NOT NULL\n", "problems_install_plants_match_the_text", "is in install.sql 2 times"),
     ("t2: the hidden check does not ask EXECUTE", "INSTALL_TEXT", "(\n    HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n",
      "(\n    1 = 0\n", "problems_install_hidden_check_rights", "does not have the whole WHERE text of the check of the hidden objects once"),
     ("t2: the hidden check leaves the harness out of EXECUTE (#384 D3)", "INSTALL_TEXT", "(\n    HAS_PERMS_BY_NAME(a.full_name, N'OBJECT', N'EXECUTE') = 1\n",
@@ -6402,7 +6456,7 @@ LIVE_LEVEL_BOTH_FAIL_PLANTS = [
 # The catalog SELECT of the step as it was before the ordered lists were built with FOR XML PATH (issue 399): STRING_AGG ... WITHIN GROUP. The live case that
 # compares it with fix_test.CATALOG_SELECT keeps it as text, so the identical output of the two is proven and not assumed.
 OLD_CATALOG_SELECT = "        SELECT\n            kind = 'object',\n            schema_name = SCHEMA_NAME(o.schema_id),\n            object_name = o.name,\n            object_type = o.type,\n            object_id = o.object_id,\n            create_date = o.create_date,\n            value = CONVERT(nvarchar(max), NULL)\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'columns',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            (\n                SELECT\n                    STRING_AGG\n                    (\n                        CONVERT\n                        (\n                            nvarchar(max),\n                            CONCAT\n                            (\n                                c.column_id, N':', c.name, N':', c.user_type_id, N':', c.max_length, N':', c.precision, N':', c.scale, N':',\n                                c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',\n                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)\n                            )\n                        ),\n                        N','\n                    )\n                    WITHIN GROUP (ORDER BY c.column_id)\n                FROM sys.columns AS c\n                LEFT JOIN sys.computed_columns AS cc\n                  ON  cc.object_id = c.object_id\n                  AND cc.column_id = c.column_id\n                WHERE c.object_id = o.object_id\n            )\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n\n        UNION ALL\n\n        SELECT\n            'module',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)\n        FROM sys.sql_modules AS m\n        JOIN sys.objects AS o\n          ON o.object_id = m.object_id\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'row_count',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(30), SUM(p.rows)),\n                N':' +\n                STRING_AGG\n                (\n                    CASE\n                        WHEN o.type = 'U'\n                        THEN CONVERT(nvarchar(max), p.hobt_id)\n                    END,\n                    N','\n                )\n                WITHIN GROUP (ORDER BY p.partition_number)\n            )\n        FROM sys.objects AS o\n        JOIN sys.partitions AS p\n          ON  p.object_id = o.object_id\n          AND p.index_id IN (0, 1)\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n        GROUP BY\n            o.schema_id,\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date\n\n        UNION ALL\n\n        SELECT\n            'schema',\n            sc.name,\n            N'',\n            N'SCHEMA',\n            NULL,\n            NULL,\n            USER_NAME(sc.principal_id)\n        FROM sys.schemas AS sc\n        WHERE sc.schema_id < 16384\n        AND   sc.name NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest')\n\n        UNION ALL\n\n        SELECT\n            'type',\n            SCHEMA_NAME(t.schema_id),\n            t.name,\n            N'TYPE',\n            NULL,\n            NULL,\n            CONCAT(t.user_type_id, N':', t.system_type_id, N':', t.max_length, N':', t.precision, N':', t.scale, N':', t.is_nullable, N':', t.is_table_type)\n        FROM sys.types AS t\n        WHERE t.is_user_defined = 1\n\n        UNION ALL\n\n        SELECT\n            'xml_schema_collection',\n            SCHEMA_NAME(x.schema_id),\n            x.name,\n            N'XML SCHEMA COLLECTION',\n            NULL,\n            x.create_date,\n            CONVERT(nvarchar(20), x.xml_collection_id)\n        FROM sys.xml_schema_collections AS x\n        WHERE x.schema_id <> SCHEMA_ID(N'sys')\n\n        UNION ALL\n\n        SELECT\n            'partition_function',\n            N'',\n            pf.name,\n            N'PARTITION FUNCTION',\n            NULL,\n            pf.create_date,\n            CONCAT\n            (\n                pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',\n                (\n                    SELECT\n                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)\n                    FROM sys.partition_range_values AS r\n                    WHERE r.function_id = pf.function_id\n                )\n            )\n        FROM sys.partition_functions AS pf\n\n        UNION ALL\n\n        SELECT\n            'partition_scheme',\n            N'',\n            ps.name,\n            N'PARTITION SCHEME',\n            NULL,\n            NULL,\n            CONCAT(ps.data_space_id, N':', ps.function_id)\n        FROM sys.partition_schemes AS ps\n\n        UNION ALL\n\n        SELECT\n            'sequence',\n            SCHEMA_NAME(q.schema_id),\n            q.name,\n            q.type,\n            q.object_id,\n            q.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(100), q.start_value), N':', CONVERT(nvarchar(100), q.increment), N':', CONVERT(nvarchar(100), q.minimum_value), N':',\n                CONVERT(nvarchar(100), q.maximum_value), N':', q.is_cycling, N':', q.user_type_id\n            )\n        FROM sys.sequences AS q\n\n        UNION ALL\n\n        SELECT\n            'synonym',\n            SCHEMA_NAME(sy.schema_id),\n            sy.name,\n            sy.type,\n            sy.object_id,\n            sy.create_date,\n            sy.base_object_name\n        FROM sys.synonyms AS sy\n\n        UNION ALL\n\n        SELECT\n            'extended_property',\n            ISNULL(CASE e.class WHEN 1 THEN OBJECT_SCHEMA_NAME(e.major_id) WHEN 3 THEN SCHEMA_NAME(e.major_id) END, N''),\n            CASE e.class\n                WHEN 0 THEN N''\n                WHEN 1 THEN ISNULL(OBJECT_NAME(e.major_id), N'') + CASE WHEN e.minor_id > 0 THEN N'.' + ISNULL(COL_NAME(e.major_id, e.minor_id), N'') ELSE N'' END\n                WHEN 3 THEN N''\n                ELSE CONCAT(e.major_id, N':', e.minor_id)\n            END,\n            e.class_desc,\n            CASE e.class WHEN 1 THEN e.major_id END,\n            NULL,\n            CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))\n        FROM sys.extended_properties AS e\n\n        UNION ALL\n\n        SELECT\n            'database_ddl_trigger',\n            N'',\n            tr.name,\n            tr.type,\n            tr.object_id,\n            tr.create_date,\n            CONCAT(tr.is_disabled, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(max), m.definition)), 2))\n        FROM sys.triggers AS tr\n        LEFT JOIN sys.sql_modules AS m\n          ON m.object_id = tr.object_id\n        WHERE tr.parent_class = 0"
-PLANT_TOTAL = 619
+PLANT_TOTAL = 628
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -7095,6 +7149,40 @@ class LiveTests(unittest.TestCase):
         code, text = self.run_install_sql()
         self.assertEqual(code, 0, text[:600])
 
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so the harness cannot be changed")
+    def test_install_sql_refuses_a_call_in_another_database_and_passes_an_xml_method(self):
+        require_harness_options(self)
+        self.install_sql_tells_a_call_in_another_database_from_an_xml_method(INSTALL_SQL)
+
+    def install_sql_tells_a_call_in_another_database_from_an_xml_method(self, install_sql):
+        """#417: SQL Server records <alias>.query_plan.value(...) as a three-part name with is_ambiguous 1, and a function call in another
+        database gives the same row when its statement reads a temp table. Each refused shape misses one condition of the exemption: the
+        database exists, the schema has another name, or the row is not ambiguous. The XML method passes."""
+        installed = live_with_hash(SETTINGS)["harness_sha256"].upper()
+        shapes = (
+            ("a function in a database that exists", "SELECT TOP (0) tempdb.query_plan.value(''a'', ''b'') AS a FROM #awl_x AS x;", True),
+            ("a function in another schema", "SELECT TOP (0) awl_no_db.dbo.value(''a'', ''b'') AS a FROM #awl_x AS x;", True),
+            ("a function in a statement with no FROM", "SELECT awl_no_db.query_plan.value(''a'', ''b'') AS a;", True),
+            ("an XML method", "SELECT TOP (0) awl_x.query_plan.value(''(/a)[1]'', ''integer'') AS a FROM #awl_x AS awl_x;", False),
+        )
+        for label, appended, refused in shapes:
+            try:
+                code, text = live_admin(USE_MASTER + HARNESS_SAVE + HARNESS_AS_ALTER
+                                        + f"SET @t += NCHAR(10) + N'CREATE TABLE #awl_x (query_plan xml NULL); {appended}';\nEXECUTE sys.sp_executesql\n    @t;\nGO\n")
+                self.assertEqual(code, 0, label + ": " + text[:300])
+                code, text = self.run_install_sql(install_sql)
+                if refused:
+                    self.assertNotEqual(code, 0, label + ": " + text[:600])
+                    self.assertIn("sp_CompareQueryVariants in master names a user object of", text, label)
+                else:
+                    self.assertEqual(code, 0, label + ": " + text[:600])
+            finally:
+                code, text = live_admin(USE_MASTER + HARNESS_RESTORE)
+                self.assertEqual(code, 0, "the harness could not be put back: " + text[:900])
+        self.assertEqual(live_read_hash(SETTINGS).upper(), installed, "the harness is not the one that was installed")
+        code, text = self.run_install_sql()
+        self.assertEqual(code, 0, text[:600])
+
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no right can be granted")
     def test_install_sql_refuses_a_table_that_a_deny_of_view_definition_hides_from_fix_test(self):
         self.install_sql_refuses_a_hidden_object_with_a_right(INSTALL_SQL)
@@ -7102,7 +7190,7 @@ class LiveTests(unittest.TestCase):
     def install_sql_refuses_a_hidden_object_with_a_right(self, install_sql):
         """field-2 L3, measured: with DENY VIEW DEFINITION on dbo.Posts to public and GRANT UPDATE (Score) on it, the step's rights check does
         not see the table (sys.objects and sys.columns hide it from fix_test) and a variant that updates the score runs. So install.sql
-        looks at the objects as fix_test. A hidden object with no right on it is no risk and passes. Two shapes (#93 N3): a column grant
+        looks at the objects as fix_test. A hidden object with no right on it is not refused by that check: the DENY that hides it stops the install with 50019. Two shapes (#93 N3): a column grant
         of UPDATE and a grant of UPDATE on the table. A grant of EXECUTE has no shape, because the database-level DENY EXECUTE of fix_test keeps its effective right at 0. A refused install leaves the step refusing
         (#93 N2, #111): EXECUTE on the harness is denied to fix_test before the check and granted in the last batch, so the next run is
         refused by check 11, until a clean install gives the right. Every right is removed at the end, also when the case fails, and the clean install runs again."""
@@ -7120,7 +7208,8 @@ class LiveTests(unittest.TestCase):
                 code, text = live_admin(use + make + f"DENY VIEW DEFINITION ON {hidden} TO public;\nGO\n")
                 self.assertEqual(code, 0, label + ": " + text[:300])
                 code, text = self.run_install_sql(install_sql)
-                self.assertEqual(code, 0, label + ": a hidden object with no right on it is no risk, and install.sql refused it: " + text[:600])
+                self.assertNotEqual(code, 0, label + ": " + text[:600])
+                self.assertIn("Msg 50019", text, label + ": a hidden object with no right on it is not for the check of the hidden objects: " + text[:600])
                 code, text = live_admin(use + grant + "\nGO\n")
                 self.assertEqual(code, 0, label + ": " + text[:300])
                 code, text = self.run_install_sql(install_sql)
@@ -7908,6 +7997,39 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(code, 0, "the teardown failed: " + text[:300])
             code, text = self.run_install_sql()
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+
+    @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no DENY can be made")
+    def test_install_sql_stops_for_a_deny_that_the_step_refuses(self):
+        self.install_sql_stops_for_another_deny(INSTALL_SQL)
+
+    def install_sql_stops_for_another_deny(self, install_sql):
+        """A DENY that no_other_deny refuses stops the install with error 50019, which names it: one on a table to fix_test, one on a schema to public, one
+        in the database to a role that holds a role of fix_test, and one to public in the twin only. The step then has no EXECUTE on the harness.
+        The clean install passes after each is revoked."""
+        copy, twin = SETTINGS["database"], twin_name()
+        roles = ("CREATE ROLE awl_deny_in;\nCREATE ROLE awl_deny_out;\nALTER ROLE awl_deny_in ADD MEMBER [fix_test];\nALTER ROLE awl_deny_out ADD MEMBER awl_deny_in;\n")
+        no_roles = ("ALTER ROLE awl_deny_out DROP MEMBER awl_deny_in;\nALTER ROLE awl_deny_in DROP MEMBER [fix_test];\nDROP ROLE awl_deny_out;\nDROP ROLE awl_deny_in;\n")
+        shapes = ((copy, "", "ALTER ON OBJECT::[dbo].[Posts]", "[fix_test]", ""),
+                  (copy, "", "VIEW DEFINITION ON SCHEMA::[dbo]", "[public]", ""),
+                  (copy, roles, "CREATE TABLE", "[awl_deny_out]", no_roles),
+                  (twin, "", "ALTER ON OBJECT::[dbo].[Posts]", "[public]", ""))
+        for database, make, right, grantee, drop in shapes:
+            with self.subTest(database=database, right=right, grantee=grantee):
+                use = f"USE [{database}];\nGO\n"
+                try:
+                    code, text = live_admin(use + make + f"DENY {right} TO {grantee};\nGO\n")
+                    self.assertEqual(code, 0, text[:300])
+                    code, text = self.run_install_sql(install_sql)
+                    self.assertNotEqual(code, 0, "the install passed with a DENY that the step refuses: " + text[:600])
+                    self.assertIn("Msg 50019", text, "the install did not stop with error 50019: " + text[:600])
+                    self.assertIn(f"DENY {right} TO {grantee}. Each one has to be revoked in {database}.", text)
+                    code, text = live_admin("USE [master];\nGO\nEXECUTE AS LOGIN = N'fix_test';\nSELECT CONCAT(N'held|', HAS_PERMS_BY_NAME(N'dbo.sp_CompareQueryVariants', N'OBJECT', N'EXECUTE'));\nREVERT;\nGO\n")
+                    self.assertIn("held|0", text, "fix_test holds EXECUTE on the harness after a refused install: " + text[:300])
+                finally:
+                    code, text = live_admin(use + f"REVOKE {right} FROM {grantee};\n" + drop + "GO\n")
+                    self.assertEqual(code, 0, "the teardown failed: " + text[:300])
+                    code, text = self.run_install_sql()
+                    self.assertEqual(code, 0, "the clean install failed: " + text[:600])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
     def test_install_sql_stops_for_a_database_ddl_trigger_that_is_in_the_copy_before_it_runs(self):
@@ -9373,8 +9495,10 @@ class LivePlantedDefectTests(unittest.TestCase):
                  "stray": ("install_sql_stops_for_a_stray_trigger", "test_install_sql_stops_for_a_database_ddl_trigger_that_is_in_the_copy_before_it_runs"),
                  "strayhash": ("install_sql_stops_for_other_text_under_the_name", "test_install_sql_stops_for_the_trigger_name_with_other_text_and_a_rerun_over_its_own_passes"),
                  "owners": ("install_sql_proof_stops_for_an_owned_schema_and_object", "test_install_sql_stops_when_the_agents_user_or_a_role_of_it_owns_a_schema_or_an_object"),
+                 "otherdeny": ("install_sql_stops_for_another_deny", "test_install_sql_stops_for_a_deny_that_the_step_refuses"),
                  "proofsynonym": ("install_sql_proof_stops_for_create_synonym", "test_install_sql_stops_when_the_agents_login_holds_create_synonym_in_the_copy"),
                  "names": ("install_sql_refuses_a_harness_that_names", "test_install_sql_refuses_a_harness_that_calls_a_user_object"),
+                 "xmlmethod": ("install_sql_tells_a_call_in_another_database_from_an_xml_method", "test_install_sql_refuses_a_call_in_another_database_and_passes_an_xml_method"),
                  "denies": ("install_sql_leaves_the_step_refused", "test_a_refused_or_failed_install_leaves_the_step_refused"),
                  "first": ("install_sql_leaves_a_first_install_refused", "test_a_first_install_that_stops_leaves_the_step_refused"),
                  "hidden": ("install_sql_refuses_a_hidden_object_with_a_right", "test_install_sql_refuses_a_table_that_a_deny_of_view_definition_hides_from_fix_test"),
@@ -9540,7 +9664,8 @@ class HarnessOptionsOffTests(unittest.TestCase):
     """#221: with one setting off, each harness case fails at once with the one reason, and runs no admin script and no step."""
 
     HARNESS_CASES = [(LiveTests, name) for name in (
-        "test_install_sql_refuses_a_harness_that_calls_a_user_object", "test_a_harness_changed_after_install_is_refused",
+        "test_install_sql_refuses_a_harness_that_calls_a_user_object", "test_install_sql_refuses_a_call_in_another_database_and_passes_an_xml_method",
+        "test_a_harness_changed_after_install_is_refused",
         "test_a_harness_with_execute_as_owner_is_refused", "test_the_agents_user_cannot_alter_the_harness",
         "test_the_check_of_the_harness_options_names_the_setting_that_is_off", "test_the_check_of_the_harness_names_the_tables_of_an_earlier_run",
         "test_a_restore_of_the_harness_gives_back_the_denies_of_every_user")] + [

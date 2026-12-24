@@ -22,12 +22,12 @@ What it does:
     1. Refuses to run unless the copy has the extended property agent_workflows_copy, with the
        value <this instance>/<the copy> that the README gives, and agents_principal exists in
        the copy, and master.dbo.sp_CompareQueryVariants is installed with QUOTED_IDENTIFIER and ANSI_NULLS on, and it
-       names no server, no database (any database name) and no user object (by a
+       names no server, no database (any database name, except the row of an XML method call, see the check below) and no user object (by a
        one-part or a two-part name) in sys.sql_expression_dependencies. The hash of the procedure
        covers only its own text, so an object that it calls could be changed and
-       would run through the ownership chain. The procedure has two rows there, for the aliases r and t, with no object behind them. The
-       fourth case of the check below matches such a name against the user objects of the copy, so a copy that holds a user object named r or t
-       is refused.
+       would run through the ownership chain. The procedure has rows there for aliases of its UPDATE and DELETE statements, with no object
+       behind them. The fourth case of the check below matches such a name against the user objects of the copy, so a copy that holds a user
+       object with the name of such an alias is refused, and the message names the object.
        Deny first, grant last (#111): when the copy has the user fix_test, a database-level DENY EXECUTE to it in the copy and a DENY
        EXECUTE on the procedure to its user in master come before anything else is changed, and also in the refusal of step 1 for
        a procedure that names an object, and again at the end of the batch that makes the user (a user
@@ -75,7 +75,9 @@ What it does:
        changes something on an object that a DENY VIEW DEFINITION hides from it, because the step
        finds objects through sys.objects, which shows the login only what it can see. Before it
        refuses, EXECUTE on the procedure stays denied to fix_test, so the step's own check refuses
-       every run until an install that finishes grants it.
+       every run until an install that finishes grants it. In the same way it then stops with error 50019 when the copy has a DENY for fix_test,
+       for public or for a role of fix_test, other than the database-level DENY EXECUTE of step 1, because the step refuses every run on such a
+       copy (check 16, no_other_deny). The message names each DENY: revoke it and run this again. Step 12 reads the twin in the same way.
     7. Prints the SHA-256 of the procedure, read from master.sys.sql_modules. Put it in config.harness_sha256: the step refuses a
        procedure whose text has changed since this run. Next to it, prints whether the procedure was
        made with QUOTED_IDENTIFIER and ANSI_NULLS on (yes or no): the live cases need both on, and
@@ -283,14 +285,22 @@ procedure calls is not in it, and the agents' principal holds db_ddladmin, so it
 the change would run with the procedure. The contract is that it calls no object of the copy and none of master.
 A row of sys.sql_expression_dependencies is refused in four cases (#93 N1):
   1. it names a server (a four-part name),
-  2. it names a database (a three-part name), whatever the database,
+  2. it names a database (a three-part name), whatever the database, unless it is the row of <alias>.query_plan.value(...) (below),
   3. it has no database name and its referenced_id is a user object (a two-part name of an object that exists),
   4. it has no database name and no referenced_id, and its referenced_entity_name is the name of a user object of
      the copy. A one-part name after EXECUTE (EXECUTE awl_helper;) is this row, with is_caller_dependent 1: at run
      time the call finds dbo.awl_helper through the ownership chain, and the agents' principal can change it.
 The fourth case matches the name alone, in any schema, so it can refuse a procedure that has a row for a name that
-only looks like an object of the copy. sp_CompareQueryVariants has two rows, for the aliases r and t of its DELETE statements, which are
-no object, so a copy that holds a user object named r or t is refused (rename it). The third case reads the objects of master.
+only looks like an object of the copy. sp_CompareQueryVariants has such rows for aliases of its UPDATE and DELETE statements, which are
+no object, so a copy that holds a user object with the name of one is refused, and the message names the object (rename it). The third
+case reads the objects of master.
+The second case lets one row pass: the XML method call <alias>.query_plan.value(...), which SQL Server records as database <alias>, schema
+query_plan, entity value, with no referenced_id and is_ambiguous 1. A call of a scalar function in another database gives the same row when
+its statement also reads a temp table, so is_ambiguous alone is no proof. The row passes only when the schema and the entity are exactly
+these two names and no database has the name of the alias, the twin that this script makes later included. A procedure that uses another
+XML method or another column is refused until its name is added here. What can still pass is a call of <database>.query_plan.value() for a
+database that does not exist: it fails when it runs (Msg 4121), and when the database is made later, check 9 of the step refuses a login
+that can open it.
 Not seen, because they have no row there: dynamic SQL in the procedure (the variants run through sys.sp_executesql with the caller's
 rights) and a procedure name in a variable
 (EXECUTE @name;, measured on the SQL Server 2025 that the live cases ran on: no row, #111), which run with the
@@ -299,6 +309,10 @@ a four-part name through a linked server (no row on the
 SQL Server 2025 that the live cases ran on, and check 10 of the step refuses an instance with a linked server),
 and a two-part name of an object that is made after this runs.
 */
+DECLARE
+    @objects nvarchar(max),
+    @message nvarchar(2048);
+
 IF EXISTS
 (
     SELECT
@@ -310,7 +324,19 @@ IF EXISTS
     AND
     (
         d.referenced_server_name IS NOT NULL
-        OR d.referenced_database_name IS NOT NULL
+        OR
+        (
+            d.referenced_database_name IS NOT NULL
+            AND
+            (
+                d.is_ambiguous = 0
+                OR d.referenced_id IS NOT NULL
+                OR ISNULL(d.referenced_schema_name, N'') COLLATE Latin1_General_100_BIN2 <> N'query_plan'
+                OR d.referenced_entity_name COLLATE Latin1_General_100_BIN2 <> N'value'
+                OR DB_ID(d.referenced_database_name) IS NOT NULL
+                OR d.referenced_database_name = N'$(control_db)'
+            )
+        )
         OR
         (
             d.referenced_database_name IS NULL
@@ -360,7 +386,30 @@ BEGIN
             N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';
     END;
 
-    THROW 50006, N'sp_CompareQueryVariants in master names a user object of $(copy_db), or an object in another database or on another server, in sys.sql_expression_dependencies. A change to that object would run with the procedure, and the hash covers only the procedure. A user object of the copy named r or t has the name of an alias of the procedure and is refused too: rename it and run this again.', 1;
+    SELECT
+        @objects = STRING_AGG(CONVERT(nvarchar(max), QUOTENAME(s.name) + N'.' + QUOTENAME(u.name)), N', ')
+    FROM [$(copy_db)].sys.objects AS u
+    JOIN [$(copy_db)].sys.schemas AS s
+      ON s.schema_id = u.schema_id
+    WHERE u.is_ms_shipped = 0
+    AND   EXISTS
+          (
+              SELECT
+                  1/0
+              FROM [master].sys.sql_expression_dependencies AS e
+              WHERE e.referencing_id = OBJECT_ID(N'master.dbo.sp_CompareQueryVariants', N'P')
+              AND   e.referenced_database_name IS NULL
+              AND   e.referenced_id IS NULL
+              AND   e.referenced_entity_name = u.name
+          );
+
+    SELECT
+        @message = N'sp_CompareQueryVariants in master names a user object of $(copy_db), or an object in another database or on another server, in sys.sql_expression_dependencies. A change to that object would run with the procedure, and the hash covers only the procedure. '
+                 + N'A user object of the copy with the name of an alias of the procedure is refused too, and so is a database with the name of an alias in <alias>.query_plan.value(...). '
+                 + ISNULL(N'User objects of $(copy_db) that the procedure names, or that have the name of an alias: ' + LEFT(@objects, 1000) + N'. If the name is only an alias, rename the object and run this again.',
+                          N'No user object of $(copy_db) has a name that the procedure uses in one part.');
+
+    THROW 50006, @message, 1;
 END;
 GO
 
@@ -1031,7 +1080,8 @@ GO
 A DENY VIEW DEFINITION hides an object from sys.objects and sys.columns for fix_test, while a grant of UPDATE or EXECUTE on it
 still works, and the step finds the objects that it counts in sys.objects. So an object that holds a right that changes
 something and that fix_test cannot see would not be counted. The objects are listed here as the login that runs this
-script, and then looked at as fix_test. An object that fix_test cannot see and has no such right on is no risk, and is not refused.
+script, and then looked at as fix_test. An object that fix_test cannot see and has no such right on is not refused here: the next batch names
+the DENY that hides it.
 The step does not see a DENY that is made after this runs: run this again after a change of rights in the copy.
 */
 CREATE TABLE
@@ -1130,6 +1180,108 @@ BEGIN
             + N'. A DENY VIEW DEFINITION hides an object from the step''s check, and the right on it still works. Remove the DENY or the right and run this again.';
 
     THROW 50007, @message, 1;
+END;
+GO
+
+/*
+The step refuses every run while the copy has a DENY for fix_test, for public or for a role of fix_test, other than the database-level DENY
+EXECUTE that this script makes (check 16, no_other_deny), and it reads the twin with the same check. So the install stops here with error 50019 and
+names each one. The condition is the one of the step. The step also refuses a DENY to a principal that fix_test cannot name: only another DENY to
+fix_test or to public can hide a principal from it, since it holds VIEW DEFINITION on the database, and that one is found here.
+This comes after the check of the hidden objects, which names the right that makes such a DENY a danger. EXECUTE on the procedure is still denied,
+as at every other stop. The text of the read is kept in the temp table #fix_test_denies, and the batch after the users of the twin runs it there.
+*/
+DECLARE
+    @denies nvarchar(max),
+    @message nvarchar(2048),
+    @read_denies nvarchar(max) = N'
+WITH
+    grantees
+(
+    principal_id
+)
+AS
+(
+    SELECT
+        dp.principal_id
+    FROM sys.database_principals AS dp
+    WHERE dp.principal_id IN (DATABASE_PRINCIPAL_ID(N''fix_test''), DATABASE_PRINCIPAL_ID(N''public''))
+
+    UNION ALL
+
+    SELECT
+        drm.role_principal_id
+    FROM grantees AS g
+    JOIN sys.database_role_members AS drm
+      ON drm.member_principal_id = g.principal_id
+)
+SELECT
+    @denies =
+        STRING_AGG
+        (
+            CONVERT
+            (
+                nvarchar(max),
+                N''DENY '' + pe.permission_name COLLATE DATABASE_DEFAULT
+                + CASE
+                      WHEN pe.class = 0
+                      THEN N''''
+                      WHEN pe.class = 1
+                      AND  OBJECT_NAME(pe.major_id) IS NOT NULL
+                      THEN N'' ON OBJECT::'' + QUOTENAME(OBJECT_SCHEMA_NAME(pe.major_id)) + N''.'' + QUOTENAME(OBJECT_NAME(pe.major_id))
+                           + ISNULL(N'' ('' + QUOTENAME(COL_NAME(pe.major_id, NULLIF(pe.minor_id, 0))) + N'')'', N'''')
+                      WHEN pe.class = 3
+                      THEN N'' ON SCHEMA::'' + QUOTENAME(SCHEMA_NAME(pe.major_id))
+                      ELSE N'' ON '' + pe.class_desc COLLATE DATABASE_DEFAULT + N'' '' + CONVERT(nvarchar(11), pe.major_id)
+                  END
+                + N'' TO '' + QUOTENAME(USER_NAME(pe.grantee_principal_id))
+            ),
+            N'', ''
+        )
+FROM sys.database_permissions AS pe
+WHERE pe.state = ''D''
+AND   NOT
+      (
+          pe.class = 0
+          AND pe.permission_name = N''EXECUTE''
+          AND pe.grantee_principal_id = DATABASE_PRINCIPAL_ID(N''fix_test'')
+      )
+AND   EXISTS
+      (
+          SELECT
+              1/0
+          FROM grantees AS g
+          WHERE g.principal_id = pe.grantee_principal_id
+      );';
+
+CREATE TABLE
+    #fix_test_denies
+(
+    read_denies nvarchar(max) NOT NULL
+);
+
+INSERT INTO
+    #fix_test_denies
+(
+    read_denies
+)
+VALUES
+(
+    @read_denies
+);
+
+EXECUTE [$(copy_db)].sys.sp_executesql
+    @read_denies,
+    N'@denies nvarchar(max) OUTPUT',
+    @denies = @denies OUTPUT;
+
+IF @denies IS NOT NULL
+BEGIN
+    SELECT
+        @message = N'$(copy_db) has a DENY for fix_test, for public or for a role of fix_test that this script did not make, and the step refuses every run while it is there (no_other_deny): '
+                 + LEFT(@denies, 1400) + N'. Each one has to be revoked in $(copy_db). Then run this again.';
+
+    THROW 50019, @message, 1;
 END;
 GO
 
@@ -2044,6 +2196,30 @@ END;
     FROM #ctl_state AS s;
 
     PRINT N'Twin build: ' + N'removal of the agents' + N' ' + CONVERT(nvarchar(20), @ms) + N' ms';
+END;
+GO
+
+/*
+The same read in the twin, which the step holds to the same check. A twin that is made in this run comes from a copy that passed. A twin of an
+earlier install (retake_snapshot 0) can still hold a DENY to public that the copy had then.
+*/
+DECLARE
+    @twin_denies nvarchar(max),
+    @message nvarchar(2048),
+    @read_denies nvarchar(max) = (SELECT d.read_denies FROM #fix_test_denies AS d);
+
+EXECUTE [$(control_db)].sys.sp_executesql
+    @read_denies,
+    N'@denies nvarchar(max) OUTPUT',
+    @denies = @twin_denies OUTPUT;
+
+IF @twin_denies IS NOT NULL
+BEGIN
+    SELECT
+        @message = N'$(control_db), the twin of $(copy_db), has a DENY for fix_test, for public or for a role of fix_test that this script did not make, and the step refuses its control on the twin while it is there (no_other_deny): '
+                 + LEFT(@twin_denies, 1400) + N'. Each one has to be revoked in $(control_db). Then run this again.';
+
+    THROW 50019, @message, 1;
 END;
 GO
 

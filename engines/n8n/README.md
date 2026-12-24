@@ -52,7 +52,7 @@ Then open `http://localhost:5678` in a browser and fill in the form to make the 
 
 ### Upgrade n8n
 
-Versions of n8n 2 before 2.50.19 have known security problems, which the [n8n advisories](https://github.com/n8n-io/n8n/security/advisories) list. If you installed the lab with an older version, upgrade it. The new version changes the n8n database, and the old version may not run on the changed database, so copy the volume first. Run these commands one at a time:
+Versions of n8n 2 before 2.50.19 have known security problems, which the [n8n advisories](https://github.com/n8n-io/n8n/security/advisories) list. If you installed the lab with an older version, upgrade it. The new version changes the n8n database, and the old version may not run on the changed database, so copy the volume first. If you have an `n8n_lab_data_backup` from an earlier upgrade, remove it with `docker volume rm n8n_lab_data_backup` before you make a new copy. If you do not, old files can stay in the backup. In Git Bash, put `MSYS_NO_PATHCONV=1` in front of the copy command, which is the `docker run` line below. Without it, Git Bash changes the paths in the command. Run these commands one at a time:
 
 ```
 docker pull docker.n8n.io/n8nio/n8n:2.50.19
@@ -62,7 +62,7 @@ docker run --rm -u root -v n8n_lab_data:/from:ro -v n8n_lab_data_backup:/to --en
 docker rm n8n-lab
 ```
 
-Then run the `docker run` line for your system again (see "Install"). The workflows, the credentials and the past runs are in the volume, so they are still there. The backup holds your n8n credentials and their encryption key, so do not share it. To go back, remove the container, and run the `docker run` line with the old version and with `n8n_lab_data_backup` in place of `n8n_lab_data`.
+Then run the `docker run` line for your system again (see "Install"). The workflows, the credentials and the past runs are in the volume, so they are still there. The backup holds your n8n credentials and their encryption key, so do not share it. To go back, stop the container with `docker stop n8n-lab` and remove it with `docker rm n8n-lab`. Then run the `docker run` line with the old version and with `n8n_lab_data_backup` in place of `n8n_lab_data`.
 
 ## Why the relay exists
 

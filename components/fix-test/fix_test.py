@@ -94,10 +94,19 @@ OPENSSL_TIMEOUT_SECONDS = 30
 # The margin of the same entry limit for start-up, the claim and the result file. The step-runner limit of the fix-test entry is the sqlcmd
 # limit (DEFAULT_TIMEOUT_SECONDS), OPENSSL_TIMEOUT_SECONDS and this, so the three parts are named in one place (issue 175).
 START_UP_MARGIN_SECONDS = 15
-# The columns of the one result set of sp_CompareQueryVariants, in its order.
-COLUMNS = ["variant_id", "variant_name", "results_match", "types_match", "type_differences", "control_caught", "result_rows",
-           "missing_rows", "extra_rows", "counts_differ", "order_matches", "cpu_ms_avg", "cpu_ms_min", "cpu_ms_median", "cpu_ms_max", "duration_ms_avg",
-           "duration_ms_min", "duration_ms_median", "duration_ms_max", "duration_vs_original", "error_message"]
+# The columns of the first result set of sp_CompareQueryVariants, in its order: one row for each variant. With #parameters it has three more, and the
+# step makes no such table.
+COLUMNS = ["variant_id", "variant_name", "results_match", "types_match", "type_differences", "control_caught", "original_repeats", "result_rows",
+           "missing_rows", "extra_rows", "counts_differ", "difference_summary", "difference_sample", "order_matches", "cpu_ms_avg", "cpu_ms_min",
+           "cpu_ms_median", "cpu_ms_max", "duration_ms_avg", "duration_ms_min", "duration_ms_median", "duration_ms_max", "duration_vs_original",
+           "memory_granted_mb", "memory_used_mb", "dop", "threads", "top_waits", "query_plan", "plan_type", "error_message"]
+# The columns that the step does not read: none of them decides a match. difference_sample holds rows of the copy and query_plan holds the text of a
+# variant, so they stay out of the output, the claim file and the next model step.
+UNREAD_COLUMNS = ("original_repeats", "difference_summary", "difference_sample", "memory_granted_mb", "memory_used_mb", "dop", "threads", "top_waits",
+                  "query_plan", "plan_type")
+# The columns of the second result set, one row for each timed run. The step skips it: the first one has the times of each variant.
+RUN_COLUMNS = ("variant_id", "variant_name", "run", "run_order", "cpu_ms", "duration_ms", "memory_granted_mb", "memory_used_mb", "dop", "threads",
+               "top_waits")
 INTEGER_COLUMNS = ("result_rows", "missing_rows", "extra_rows", "counts_differ")
 # The cpu and duration columns are decimals (sqlcmd prints .50, .000 and 4.057), and so is duration_vs_original.
 DECIMAL_COLUMNS = ("cpu_ms_avg", "cpu_ms_min", "cpu_ms_median", "cpu_ms_max", "duration_ms_avg", "duration_ms_min", "duration_ms_median",
@@ -117,15 +126,20 @@ HARNESS_REFUSALS = (
     "#variants needs the columns variant_id integer, variant_name nvarchar(100), and variant_sql nvarchar(max).",
     "@runs has to be between 1 and 20.",
     "Every row in #variants needs a variant_id, and at least one is NULL.",
+    "Every variant_id in #variants has to be an integer, and at least one is not, or is too big for one.",
     "variant_id has to be different in every row of #variants. The lowest one is the original, and two rows with it would both run as the original.",
     "#variants is empty, or the original has no SQL in it.",
     "The original returns no columns. Pass the columns in @result_columns instead.",
     "Couldn't build the capture tables from the result columns. Check @result_columns: it has to be a column list for a table definition, "
     "e.g. N'user_id integer NULL, display_name nvarchar(40) NULL'.",
+    "Couldn't build the capture tables: the original's rows are too wide, or have too many columns, for a table. A table holds up to 1,023 of the "
+    "original's columns, and about 8,060 bytes in a row. Return fewer or narrower columns.",
 )
-# The refusal that has the name of a column in its text (RAISERROR with %s), matched whole.
+# The refusals that have the name of a column in their text (RAISERROR with %s), matched whole.
 HARNESS_REFUSAL_PATTERNS = (
     re.compile(r"Column .+ in @result_columns is NOT NULL\. Every column has to allow NULL, because the check on the comparison sets a value to NULL\."),
+    re.compile(r"Column .+ in @result_columns is (?:text|ntext|image|rowversion), which can't be captured and compared\. "
+               r"Use (?:varchar\(max\)|nvarchar\(max\)|varbinary\(max\)|binary\(8\)) for it instead\."),
 )
 # sqlcmd's own line when the login did not finish in -l seconds: the run never logged in, so nothing ran. Only the whole line counts, as
 # for QUERY_TIMEOUT. A network error alone is not this line: with -l 5 a client that is still running at the step's limit got past the
@@ -1809,8 +1823,14 @@ def failed_before_the_checks(code, out, err):
     return code > 0 and SERVER_ERROR.search(err) is not None and not stopped_at_time_limit(out, err)
 
 
+def lines_of(stdout):
+    """The lines of the output that are not blank. Only a line feed ends one: sqlcmd can leave U+0085, U+2028 and U+2029 in a cell, and
+    splitlines() would cut a row there."""
+    return [line.rstrip("\r") for line in stdout.split("\n") if line.strip()]
+
+
 def rows_of(stdout):
-    return [line.split(SEPARATOR) for line in stdout.splitlines() if line.strip()]
+    return [line.split(SEPARATOR) for line in lines_of(stdout)]
 
 
 def flag_check(column, reason, when=None):
@@ -1908,10 +1928,11 @@ RIGHTS_CHECKS = (
 
 def split_check(stdout):
     """(cells, rest). The first row of the output is the check row, and the rest is the harness's. A ValueError when there is no check row."""
-    lines = [line for line in stdout.splitlines() if line.strip()]
+    lines = lines_of(stdout)
     if not lines:
         raise ValueError("the batch returned no check row")
-    row = lines[0].split(SEPARATOR)
+    # the check row holds no data of the tables, so any line separator ends it, and a refusal text before one is never read as a check row
+    row = [piece for piece in lines[0].splitlines() if piece.strip()][0].split(SEPARATOR)
     if len(row) != len(CHECK_COLUMNS):
         raise ValueError(f"the check row has {len(row)} values, not {len(CHECK_COLUMNS)}")
     return dict(zip(CHECK_COLUMNS, row)), "\n".join(lines[1:])
@@ -2570,13 +2591,15 @@ def parse_variants(stdout, names):
         if len(rows[0]) != 4:
             raise ValueError("the harness error row is short")
         return None, (rows[0][1], rows[0][2], rows[0][3])
+    while rows and len(rows[-1]) == len(RUN_COLUMNS):  # the second result set comes last
+        rows.pop()
     if not rows:
         raise ValueError("the harness returned no rows")
     expected_ids = list(names)
     variants = []
     for number, row in enumerate(rows, 1):
         check_row_width(number, row)
-        cells = {name: (None if value == "NULL" else value) for name, value in zip(COLUMNS, row)}
+        cells = {name: (None if value == "NULL" else value) for name, value in zip(COLUMNS, row) if name not in UNREAD_COLUMNS}
         if cells["variant_id"] is None or not re.fullmatch(r"-?\d+", cells["variant_id"]):
             raise ValueError(f"row {number} has no whole-number variant_id")
         for name, allowed in (("results_match", RESULTS_MATCH), ("types_match", TYPES_MATCH), ("order_matches", ORDER_MATCHES), ("control_caught", CONTROL_CAUGHT)):
