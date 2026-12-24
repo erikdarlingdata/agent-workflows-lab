@@ -336,7 +336,7 @@ class ChoiceInsideTheLimit(unittest.TestCase):
             [("s1", (D, B)), ("s2", (D, B)), ("s3", (B, R))], 5,
             ["deadlock-s1", "blocking-s1", "deadlock-s2", "blocking-s2", "cpu_regression-s3"], ["blocking-s3"]),
         "five blocking findings before one regression": (
-            [(f"s{i}", (B,)) for i in range(1, 6)] + [("s6", (R,))], 5,
+            [("s1", (B,)), ("s2", (B,)), ("s3", (B,)), ("s4", (B,)), ("s5", (B,)), ("s6", (R,))], 5,
             ["blocking-s1", "blocking-s2", "blocking-s3", "blocking-s4", "cpu_regression-s6"], ["blocking-s5"]),
         "limit 1": (
             [("s1", (D, B)), ("s2", (R,))], 1, ["cpu_regression-s2"], ["deadlock-s1", "blocking-s1"]),
