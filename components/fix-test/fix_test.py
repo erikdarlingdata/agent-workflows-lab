@@ -138,7 +138,7 @@ HARNESS_REFUSALS = (
 # The refusals that have the name of a column in their text (RAISERROR with %s), matched whole.
 HARNESS_REFUSAL_PATTERNS = (
     re.compile(r"Column .+ in @result_columns is NOT NULL\. Every column has to allow NULL, because the check on the comparison sets a value to NULL\."),
-    re.compile(r"Column .+ in @result_columns is (?:text|ntext|image|rowversion), which can't be captured and compared\. "
+    re.compile(r"Column .+ in @result_columns is (?i:text|ntext|image|rowversion), which can't be captured and compared\. "
                r"Use (?:varchar\(max\)|nvarchar\(max\)|varbinary\(max\)|binary\(8\)) for it instead\."),
 )
 # sqlcmd's own line when the login did not finish in -l seconds: the run never logged in, so nothing ran. Only the whole line counts, as
@@ -1931,7 +1931,8 @@ def split_check(stdout):
     lines = lines_of(stdout)
     if not lines:
         raise ValueError("the batch returned no check row")
-    # the check row holds no data of the tables, so any line separator ends it, and a refusal text before one is never read as a check row
+    # the check row holds no data of the tables, so any line separator ends it, and a refusal text before one is never read as a check row.
+    # What follows the separator on the first line is dropped: sqlcmd ends the check row with a line end, so that text is no row of the harness.
     row = [piece for piece in lines[0].splitlines() if piece.strip()][0].split(SEPARATOR)
     if len(row) != len(CHECK_COLUMNS):
         raise ValueError(f"the check row has {len(row)} values, not {len(CHECK_COLUMNS)}")

@@ -293,7 +293,7 @@ A row of sys.sql_expression_dependencies is refused in four cases (#93 N1):
 The fourth case matches the name alone, in any schema, so it can refuse a procedure that has a row for a name that
 only looks like an object of the copy. sp_CompareQueryVariants has such rows for aliases of its UPDATE and DELETE statements, which are
 no object, so a copy that holds a user object with the name of one is refused, and the message names the object (rename it). The third
-case reads the objects of master.
+case reads the objects of master. The message names the refused rows of all four cases.
 The second case lets one row pass: the XML method call <alias>.query_plan.value(...), which SQL Server records as database <alias>, schema
 query_plan, entity value, with no referenced_id and is_ambiguous 1. A call of a scalar function in another database gives the same row when
 its statement also reads a temp table, so is_ambiguous alone is no proof. The row passes only when the schema and the entity are exactly
@@ -310,13 +310,30 @@ SQL Server 2025 that the live cases ran on, and check 10 of the step refuses an 
 and a two-part name of an object that is made after this runs.
 */
 DECLARE
+    @refused_rows bigint,
+    @refused nvarchar(max),
     @objects nvarchar(max),
     @message nvarchar(2048);
 
-IF EXISTS
+SELECT
+    @refused_rows = COUNT_BIG(*),
+    @refused = STRING_AGG(CONVERT(nvarchar(max), r.refused_name), N', ')
+FROM
 (
     SELECT
-        1/0
+        refused_name =
+            CONCAT
+            (
+                QUOTENAME(d.referenced_server_name) + N'.',
+                QUOTENAME(d.referenced_database_name) + N'.',
+                CASE
+                    WHEN d.referenced_schema_name <> N''
+                    THEN QUOTENAME(d.referenced_schema_name) + N'.'
+                    WHEN d.referenced_database_name IS NOT NULL
+                    THEN N'.'
+                END,
+                QUOTENAME(d.referenced_entity_name)
+            )
     FROM [master].sys.sql_expression_dependencies AS d
     LEFT JOIN [master].sys.objects AS o
       ON o.object_id = d.referenced_id
@@ -356,7 +373,9 @@ IF EXISTS
                 )
         )
     )
-)
+) AS r;
+
+IF @refused_rows > 0
 BEGIN
     /*
     A rerun that is refused here must not leave the EXECUTE of an earlier install with fix_test (#111). The DENY wins over a grant
@@ -405,8 +424,9 @@ BEGIN
 
     SELECT
         @message = N'sp_CompareQueryVariants in master names a user object of $(copy_db), or an object in another database or on another server, in sys.sql_expression_dependencies. A change to that object would run with the procedure, and the hash covers only the procedure. '
+                 + N'Refused: ' + LEFT(@refused, 450) + N'. '
                  + N'A user object of the copy with the name of an alias of the procedure is refused too, and so is a database with the name of an alias in <alias>.query_plan.value(...). '
-                 + ISNULL(N'User objects of $(copy_db) that the procedure names, or that have the name of an alias: ' + LEFT(@objects, 1000) + N'. If the name is only an alias, rename the object and run this again.',
+                 + ISNULL(N'User objects of $(copy_db) that the procedure names, or that have the name of an alias: ' + LEFT(@objects, 550) + N'. If the name is only an alias, rename the object and run this again.',
                           N'No user object of $(copy_db) has a name that the procedure uses in one part.');
 
     THROW 50006, @message, 1;
@@ -1232,6 +1252,9 @@ SELECT
                            + ISNULL(N'' ('' + QUOTENAME(COL_NAME(pe.major_id, NULLIF(pe.minor_id, 0))) + N'')'', N'''')
                       WHEN pe.class = 3
                       THEN N'' ON SCHEMA::'' + QUOTENAME(SCHEMA_NAME(pe.major_id))
+                      WHEN pe.class = 4
+                      AND  USER_NAME(pe.major_id) IS NOT NULL
+                      THEN N'' ON DATABASE_PRINCIPAL '' + QUOTENAME(USER_NAME(pe.major_id))
                       ELSE N'' ON '' + pe.class_desc COLLATE DATABASE_DEFAULT + N'' '' + CONVERT(nvarchar(11), pe.major_id)
                   END
                 + N'' TO '' + QUOTENAME(USER_NAME(pe.grantee_principal_id))

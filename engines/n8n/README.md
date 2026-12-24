@@ -62,7 +62,7 @@ docker run --rm -u root -v n8n_lab_data:/from:ro -v n8n_lab_data_backup:/to --en
 docker rm n8n-lab
 ```
 
-Then run the `docker run` line for your system again (see "Install"). The workflows, the credentials and the past runs are in the volume, so they are still there. The backup holds your n8n credentials and their encryption key, so do not share it. To go back, stop the container with `docker stop n8n-lab` and remove it with `docker rm n8n-lab`. Then run the `docker run` line with the old version and with `n8n_lab_data_backup` in place of `n8n_lab_data`.
+Then run the `docker run` line for your system again (see "Install"). The workflows, the credentials and the past runs are in the volume, so they are still there. The backup holds your n8n credentials and their encryption key, so do not share it. To go back, stop the container with `docker stop n8n-lab` and remove it with `docker rm n8n-lab`. Then run the `docker run` line with the old version and with `n8n_lab_data_backup` in place of `n8n_lab_data`. From then on, n8n runs on the backup volume, so do not remove it: it holds your workflows, your credentials and their encryption key. That includes the `docker volume rm n8n_lab_data_backup` above: before you upgrade again, copy to a volume with another name.
 
 ## Why the relay exists
 

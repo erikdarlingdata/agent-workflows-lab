@@ -270,10 +270,11 @@ def read_approval_file(key, folder):
 
 def sign_command_of(key, config, report_dir=None):
     """The line that the approver copies: the signer and the approval file, both as absolute paths with forward slashes in double quotes, so it
-    runs from any folder and pastes the same in Git Bash and in PowerShell. The file is the one build_approvals writes, so the line is never about another file than the one the section read."""
+    runs from any folder and pastes the same in Git Bash and in PowerShell. It ends with --approver "<name>", a placeholder for the owner of the key:
+    the signer needs the option, and the double quotes keep < and > from being a redirect in a shell. The file is the one build_approvals writes, so the line is never about another file than the one the section read."""
     import build_approvals  # here, because build_approvals imports this module
     path = build_approvals.approval_path({"run_key": key}, config, report_dir)
-    return f'python "{SIGNER.as_posix()}" "{Path(path).as_posix()}"'
+    return f'python "{SIGNER.as_posix()}" "{Path(path).as_posix()}" --approver "<name>"'
 
 
 def approvals_of(value, key, folder, sign_command):
