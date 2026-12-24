@@ -1,5 +1,5 @@
 {
- "description": "Eight findings with the default cap of 5. The first five in server order (deadlocks before blocking) are findings, the other three are listed with their count and the reason, never dropped.",
+ "description": "Eight findings with the default cap of 5. On this date the fourth server has the first turn, so its two findings, the two of the first server and the deadlock of the second are findings, in server order. The other three are listed with their count and the reason, never dropped.",
  "input": {
   "servers": [
    {
@@ -657,26 +657,26 @@
     "id": "deadlock-test-server-2"
    },
    {
-    "id": "blocking-test-server-2"
+    "id": "deadlock-test-server-4"
    },
    {
-    "id": "deadlock-test-server-3"
+    "id": "blocking-test-server-4"
    }
   ],
   "not_investigated": [
    {
-    "id": "blocking-test-server-3",
+    "id": "blocking-test-server-2",
     "count": 1,
     "coverage_complete": true,
     "coverage_reasons": []
    },
    {
-    "id": "deadlock-test-server-4",
+    "id": "deadlock-test-server-3",
     "coverage_complete": true,
     "coverage_reasons": []
    },
    {
-    "id": "blocking-test-server-4",
+    "id": "blocking-test-server-3",
     "coverage_complete": true,
     "coverage_reasons": []
    }
