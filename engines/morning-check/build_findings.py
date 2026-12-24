@@ -41,8 +41,8 @@ Output: status, continue, window, findings, nothing_found, could_not_check, not_
                       error, or the server did not pass the gate, or the read was empty and no collector of its source
                       ran under the gate (`not_collected`), or the read was empty and the control did not prove coverage
                       (the status word of the check, and `reasons`, its exact list). Never "nothing found".
-    not_investigated  findings past max_findings of config.json. Each is listed with its count and slice_truncated,
-                      never dropped. chosen_of says which findings are inside the limit (#420).
+    not_investigated  the findings that were not chosen, when there are more than max_findings of config.json. Each is listed
+                      with its count and slice_truncated, never dropped. chosen_of says which are chosen (#420, #424).
     status            the word of the worst could_not_check entry (precondition, error, unavailable, not_collected),
                       else `ok` with findings, else `empty`. `empty` means every category was checked and held nothing.
     continue          true when there is at least one finding to investigate. It says what was found, not whether the
@@ -175,14 +175,15 @@ def message_name(server):
     return mc.name_text(server)
 
 
-def chosen_of(kinds, limit):
+def chosen_of(kinds, limit, day):
     """The positions of the findings to investigate, at most `limit` of them. `kinds` is the kind of each finding, in the order of
     the output. Each round takes the next finding of each kind, in CHOICE_ORDER, so one kind cannot use the whole limit
-    while another kind has a finding (#420)."""
-    seen, turns = dict.fromkeys(CHOICE_ORDER, 0), []
-    for i, kind in enumerate(kinds):
-        turns.append((seen[kind], CHOICE_ORDER.index(kind), i))
-        seen[kind] += 1
+    while another kind has a finding (#420). Within a kind, the first turn moves by one finding for each `day` (a day number)
+    and wraps round, so the limit does not leave out the same servers every night (#424)."""
+    turns = []
+    for rank, kind in enumerate(CHOICE_ORDER):
+        positions = [i for i, k in enumerate(kinds) if k == kind]
+        turns.extend(((n - day) % len(positions), rank, i) for n, i in enumerate(positions))
     return {i for _, _, i in sorted(turns)[:limit]}
 
 
@@ -202,6 +203,9 @@ def run(doc, config, token_reader=None):
         return {"status": "precondition", "continue": False,
                 "messages": ["a display name is the server name or the display name of another server"]}
     max_findings = config["max_findings"]
+    if isinstance(max_findings, bool) or not isinstance(max_findings, int) or max_findings < 0:
+        return {"status": "precondition", "continue": False,
+                "messages": ["max_findings of config.json must be a whole number, 0 or more"]}
     # The window is required. A gate output names no window of the reads, and an empty read carries none, so with no
     # window to compare, a gate that judged one hour would turn six hours of empty reads into "nothing found" and no
     # later step could catch it.
@@ -271,7 +275,8 @@ def run(doc, config, token_reader=None):
 
     ids = set()
     findings, not_investigated = [], []
-    chosen = chosen_of([f["kind"] for f in found], max_findings)
+    # The day is the UTC date of the window end, never the clock, so a rerun of a night makes the same choice (#424).
+    chosen = chosen_of([f["kind"] for f in found], max_findings, given[1].toordinal())
     for i, f in enumerate(found):
         fid = f["investigate"]["finding"]["id"]
         n = 1

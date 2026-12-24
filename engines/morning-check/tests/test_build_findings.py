@@ -326,10 +326,14 @@ class Rules(unittest.TestCase):
 
 
 class ChoiceInsideTheLimit(unittest.TestCase):
-    """#420: past max_findings, the step takes the next finding of each kind in turn (CPU regression, deadlock, blocking), so five
-    blocking and deadlock findings cannot push out a CPU regression. The output keeps its order, and the ids are given before
-    the choice. Each planted defect fails the cases that it names."""
+    """#420: with more findings than max_findings, the step takes the next finding of each kind in turn (CPU regression, deadlock,
+    blocking), so five blocking and deadlock findings cannot push out a CPU regression. The output keeps its order, and the ids
+    are given before the choice. Within a kind, the first turn moves by one server for each day of the window end (#424). Each
+    planted defect fails the cases that it names."""
     D, B, R = "deadlock", "blocking", "cpu_regression"
+    # The day number of this date is a multiple of 60, so with up to 6 findings of a kind the first server has the first turn.
+    # The CASES run on it, so they show the rounds alone. NIGHTS shows the moving start.
+    FIRST_SERVER_FIRST = "2026-01-04T06:00:00Z"
     # name: (the kinds with rows of each server, the limit, the ids of findings, the ids of not_investigated)
     CASES = {
         "five findings before one regression": (
@@ -356,17 +360,32 @@ class ChoiceInsideTheLimit(unittest.TestCase):
             ["deadlock-s1", "blocking-s1", "deadlock-s2", "blocking-s2", "cpu_regression-s2"], []),
     }
 
+    # Blocking on four servers and one regression, with a limit of 4: the regression and three of the four blocking findings.
+    NIGHT_SERVERS = [("s1", (B,)), ("s2", (B, R)), ("s3", (B,)), ("s4", (B,))]
+    # (the window end, the ids of not_investigated), for nights in a row
+    NIGHTS = [
+        ("2026-01-04T06:00:00Z", ["blocking-s4"]),
+        ("2026-01-05T06:00:00Z", ["blocking-s1"]),
+        ("2026-01-06T06:00:00Z", ["blocking-s2"]),
+        ("2026-01-07T06:00:00Z", ["blocking-s3"]),
+        ("2026-01-08T06:00:00Z", ["blocking-s4"]),
+    ]
+
     @staticmethod
-    def take_the_first(kinds, limit):
+    def take_the_first(kinds, limit, day):
         return set(range(min(limit, len(kinds))))
 
     @staticmethod
-    def rounds_in_the_output_order(kinds, limit):
+    def rounds_in_the_output_order(kinds, limit, day):
         with mock.patch.object(build_findings, "CHOICE_ORDER", ("deadlock", "blocking", "cpu_regression")):
-            return CHOSEN_OF(kinds, limit)
+            return CHOSEN_OF(kinds, limit, day)
 
     @staticmethod
-    def every_finding_of_a_kind_first(kinds, limit):
+    def no_moving_start(kinds, limit, day):
+        return CHOSEN_OF(kinds, limit, 0)
+
+    @staticmethod
+    def every_finding_of_a_kind_first(kinds, limit, day):
         return set(sorted(range(len(kinds)), key=lambda i: (build_findings.CHOICE_ORDER.index(kinds[i]), i))[:limit])
 
     PLANTS = [
@@ -380,16 +399,25 @@ class ChoiceInsideTheLimit(unittest.TestCase):
 
     @staticmethod
     def output(name):
-        servers, limit = ChoiceInsideTheLimit.CASES[name][:2]
+        return ChoiceInsideTheLimit.night(*ChoiceInsideTheLimit.CASES[name][:2], ChoiceInsideTheLimit.FIRST_SERVER_FIRST)
+
+    @staticmethod
+    def night(servers, limit, window_end):
+        window = {"window_end": window_end, "window_hours": 6}
+        start, end = mc_common.window_of(window)[:2]
         base = cb.load(cb.MC / "cases" / "build_findings" / "one-finding-per-server-per-category-with-its-own-slice.json")["input"]["servers"]
         pages = {"deadlock": ("deadlocks", base[1]["deadlocks"]), "blocking": ("blocking", base[0]["blocking"]),
                  "cpu_regression": ("query_store", {"server": "x", "hours_back": 6, "truncated": False, "regressions": [{"query_id": 1}]})}
         entries = []
         for server, kinds in servers:
-            entry = {"server": server, "gate": base[0]["gate"]}
+            entry = {"server": server, "gate": {**base[0]["gate"], "window_start": mc_common.iso_z(start),
+                                                "window_end": mc_common.iso_z(end)}}
             entry.update({key: page if kind in kinds else {"status": "empty", "message": ""} for kind, (key, page) in pages.items()})
             entries.append(entry)
-        return build_findings.run(copy.deepcopy({"servers": entries, **WINDOW}), {**CONFIG, "max_findings": limit})
+        return build_findings.run(copy.deepcopy({"servers": entries, **window}), {**CONFIG, "max_findings": limit})
+
+    def left_out(self, window_end):
+        return [f["id"] for f in self.night(self.NIGHT_SERVERS, 4, window_end)["not_investigated"]]
 
     def problems(self, name):
         _, limit, findings, rest = self.CASES[name]
@@ -422,6 +450,50 @@ class ChoiceInsideTheLimit(unittest.TestCase):
                 with self.subTest(defect=description, case=name), \
                         mock.patch.object(build_findings, "chosen_of", getattr(self, replacement)):
                     self.assertNotEqual(self.problems(name), [], f"the planted defect {description!r} passed the case {name!r}")
+
+    def test_a_different_server_is_left_out_on_each_night_and_the_start_wraps_round(self):
+        self.assertEqual([(end, self.left_out(end)) for end, _ in self.NIGHTS], self.NIGHTS)
+
+    def test_a_start_that_does_not_move_leaves_out_the_same_servers_every_night(self):
+        with mock.patch.object(build_findings, "chosen_of", self.no_moving_start):
+            got = [(end, self.left_out(end)) for end, _ in self.NIGHTS]
+        self.assertNotEqual(got, self.NIGHTS, "the planted defect passed the nights")
+        self.assertEqual(len({tuple(ids) for _, ids in got}), 1)
+
+    def test_a_rerun_of_a_night_gives_the_same_output_whatever_the_clock_says(self):
+        end = self.NIGHTS[1][0]
+        out = self.night(self.NIGHT_SERVERS, 4, end)
+        with mock.patch.object(controls, "now", lambda: NIGHTLY_RUN + timedelta(days=1)):
+            self.assertEqual(self.night(self.NIGHT_SERVERS, 4, end), out)
+
+    def test_the_day_is_the_utc_date_of_the_window_end(self):
+        for same_time in ("2026-01-05T00:30:00+02:00", "2026-01-04T22:30:00Z"):
+            with self.subTest(window_end=same_time):
+                self.assertEqual(self.left_out(same_time), self.NIGHTS[0][1])
+
+
+class MaxFindingsIsChecked(unittest.TestCase):
+    """#424: a negative limit took all but the last findings, and 5.0 stopped the step with a TypeError."""
+    def setUp(self):
+        self.doc = cb.load(cb.MC / "cases" / "build_findings" / "one-finding-per-server-per-category-with-its-own-slice.json")["input"]
+
+    def test_a_value_that_is_not_a_whole_number_of_0_or_more_is_a_precondition_that_names_the_setting(self):
+        for value in (True, False, 5.0, 2.5, float("nan"), "5", "", None, -1, [5], {}):
+            with self.subTest(value=value):
+                self.assertEqual(build_findings.run(copy.deepcopy(self.doc), {**CONFIG, "max_findings": value}), {
+                    "status": "precondition", "continue": False,
+                    "messages": ["max_findings of config.json must be a whole number, 0 or more"]})
+
+    def test_0_chooses_no_finding_and_lists_every_one(self):
+        every = build_findings.run(copy.deepcopy(self.doc), CONFIG)["findings"]
+        out = build_findings.run(copy.deepcopy(self.doc), {**CONFIG, "max_findings": 0})
+        self.assertTrue(every)
+        self.assertEqual((out["findings"], out["continue"]), ([], False))
+        self.assertEqual([f["id"] for f in out["not_investigated"]], [f["id"] for f in every])
+
+    def test_a_missing_key_still_raises(self):
+        with self.assertRaises(KeyError):
+            build_findings.run(copy.deepcopy(self.doc), {k: v for k, v in CONFIG.items() if k != "max_findings"})
 
 
 CHOSEN_OF = build_findings.chosen_of
