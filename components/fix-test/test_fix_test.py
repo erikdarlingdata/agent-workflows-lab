@@ -4903,6 +4903,9 @@ INSTALL_PLANTS = [
     ("the trigger that refuses a SWITCH looks for another word, so it never fires (#391 round 2)", "N''switch'',", "N''switchx'',", "noswitch"),
     ("install.sql does not stop for a database DDL trigger that is in the copy before it runs, so the trigger fires on the DENY, GRANT and CREATE TRIGGER of the install as the admin (#391 round 2, the owner's High)",
      "THROW 50015, @message, 1;", "PRINT @message;", "stray"),
+    ("the stop of 50015 does not deny EXECUTE to fix_test in master, so a stopped rerun leaves the right of the earlier install (#427)",
+     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n\n    /*\n    THROW reads",
+     "            N'SET NOCOUNT ON;';\n    END;\n\n    /*\n    THROW reads", "stray"),
     ("install.sql lets any text pass under the name fix_test_no_switch, since the hash of the definition is not compared (#391 round 2, the owner's High)",
      "    OR ISNULL(HASHBYTES('SHA2_256', sm.definition), 0x00) <> HASHBYTES('SHA2_256', @no_switch)\n", "    OR 1 = 0\n", "strayhash"),
     ("install.sql does not refuse a three-part name", "            d.referenced_database_name IS NOT NULL\n", "            1 = 0\n", "names"),
@@ -4932,19 +4935,19 @@ INSTALL_PLANTS = [
     ("the start of the changes does not deny EXECUTE to fix_test (#111)",
      "        N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n", "        N'SET NOCOUNT ON;';\nEND;\nGO\n", "denies"),
     ("the refusal of 50006 does not deny EXECUTE to fix_test",
-     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n", "            N'SET NOCOUNT ON;';\n    END;\n", "denies"),
+     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n\n    SELECT\n        @objects", "            N'SET NOCOUNT ON;';\n    END;\n\n    SELECT\n        @objects", "denies"),
     ("the DENY of the start of the changes has no CASCADE, so a grant WITH GRANT OPTION stops it",
      "        N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n",
      "        N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';\nEND;\nGO\n", "denies"),
     ("the DENY of the refusal of 50006 has no CASCADE",
-     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n",
-     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';\n    END;\n", "denies"),
+     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n\n    SELECT\n        @objects",
+     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';\n    END;\n\n    SELECT\n        @objects", "denies"),
     ("the start of the changes revokes the user's EXECUTE instead of denying it, so a grant to public stays",
      "        N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\nEND;\nGO\n",
      "        N'REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM [fix_test] CASCADE;';\nEND;\nGO\n", "denies"),
     ("the refusal of 50006 revokes the user's EXECUTE instead of denying it",
-     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n",
-     "            N'REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM [fix_test] CASCADE;';\n    END;\n", "denies"),
+     "            N'DENY EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test] CASCADE;';\n    END;\n\n    SELECT\n        @objects",
+     "            N'REVOKE EXECUTE ON dbo.sp_CompareQueryVariants FROM [fix_test] CASCADE;';\n    END;\n\n    SELECT\n        @objects", "denies"),
     ("EXECUTE is granted before the check of the hidden objects, not in the last batch",
      ("GRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "EXECUTE [master].sys.sp_executesql\n    N'GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];';\nGO\n"),
      ("GRANT EXECUTE ON dbo.sp_CompareQueryVariants TO [fix_test];\nGRANT VIEW DEFINITION ON dbo.sp_CompareQueryVariants TO [fix_test];\n", "SET NOCOUNT ON;\nGO\n"), "hidden"),
@@ -6492,7 +6495,7 @@ LIVE_LEVEL_BOTH_FAIL_PLANTS = [
 # The catalog SELECT of the step as it was before the ordered lists were built with FOR XML PATH (issue 399): STRING_AGG ... WITHIN GROUP. The live case that
 # compares it with fix_test.CATALOG_SELECT keeps it as text, so the identical output of the two is proven and not assumed.
 OLD_CATALOG_SELECT = "        SELECT\n            kind = 'object',\n            schema_name = SCHEMA_NAME(o.schema_id),\n            object_name = o.name,\n            object_type = o.type,\n            object_id = o.object_id,\n            create_date = o.create_date,\n            value = CONVERT(nvarchar(max), NULL)\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'columns',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            (\n                SELECT\n                    STRING_AGG\n                    (\n                        CONVERT\n                        (\n                            nvarchar(max),\n                            CONCAT\n                            (\n                                c.column_id, N':', c.name, N':', c.user_type_id, N':', c.max_length, N':', c.precision, N':', c.scale, N':',\n                                c.is_nullable, N':', c.is_computed, N':', c.is_identity, N':', c.collation_name, N':',\n                                CONVERT(varchar(64), HASHBYTES('SHA2_256', cc.definition), 2)\n                            )\n                        ),\n                        N','\n                    )\n                    WITHIN GROUP (ORDER BY c.column_id)\n                FROM sys.columns AS c\n                LEFT JOIN sys.computed_columns AS cc\n                  ON  cc.object_id = c.object_id\n                  AND cc.column_id = c.column_id\n                WHERE c.object_id = o.object_id\n            )\n        FROM sys.objects AS o\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n\n        UNION ALL\n\n        SELECT\n            'module',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONVERT(varchar(64), HASHBYTES('SHA2_256', m.definition), 2)\n        FROM sys.sql_modules AS m\n        JOIN sys.objects AS o\n          ON o.object_id = m.object_id\n        WHERE o.is_ms_shipped = 0\n\n        UNION ALL\n\n        SELECT\n            'row_count',\n            SCHEMA_NAME(o.schema_id),\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(30), SUM(p.rows)),\n                N':' +\n                STRING_AGG\n                (\n                    CASE\n                        WHEN o.type = 'U'\n                        THEN CONVERT(nvarchar(max), p.hobt_id)\n                    END,\n                    N','\n                )\n                WITHIN GROUP (ORDER BY p.partition_number)\n            )\n        FROM sys.objects AS o\n        JOIN sys.partitions AS p\n          ON  p.object_id = o.object_id\n          AND p.index_id IN (0, 1)\n        WHERE o.is_ms_shipped = 0\n        AND   o.type IN ('U', 'V')\n        GROUP BY\n            o.schema_id,\n            o.name,\n            o.type,\n            o.object_id,\n            o.create_date\n\n        UNION ALL\n\n        SELECT\n            'schema',\n            sc.name,\n            N'',\n            N'SCHEMA',\n            NULL,\n            NULL,\n            USER_NAME(sc.principal_id)\n        FROM sys.schemas AS sc\n        WHERE sc.schema_id < 16384\n        AND   sc.name NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest')\n\n        UNION ALL\n\n        SELECT\n            'type',\n            SCHEMA_NAME(t.schema_id),\n            t.name,\n            N'TYPE',\n            NULL,\n            NULL,\n            CONCAT(t.user_type_id, N':', t.system_type_id, N':', t.max_length, N':', t.precision, N':', t.scale, N':', t.is_nullable, N':', t.is_table_type)\n        FROM sys.types AS t\n        WHERE t.is_user_defined = 1\n\n        UNION ALL\n\n        SELECT\n            'xml_schema_collection',\n            SCHEMA_NAME(x.schema_id),\n            x.name,\n            N'XML SCHEMA COLLECTION',\n            NULL,\n            x.create_date,\n            CONVERT(nvarchar(20), x.xml_collection_id)\n        FROM sys.xml_schema_collections AS x\n        WHERE x.schema_id <> SCHEMA_ID(N'sys')\n\n        UNION ALL\n\n        SELECT\n            'partition_function',\n            N'',\n            pf.name,\n            N'PARTITION FUNCTION',\n            NULL,\n            pf.create_date,\n            CONCAT\n            (\n                pf.function_id, N':', pf.fanout, N':', pf.boundary_value_on_right, N':',\n                (\n                    SELECT\n                        STRING_AGG(CONVERT(nvarchar(max), CONVERT(nvarchar(4000), r.value)), N',') WITHIN GROUP (ORDER BY r.boundary_id)\n                    FROM sys.partition_range_values AS r\n                    WHERE r.function_id = pf.function_id\n                )\n            )\n        FROM sys.partition_functions AS pf\n\n        UNION ALL\n\n        SELECT\n            'partition_scheme',\n            N'',\n            ps.name,\n            N'PARTITION SCHEME',\n            NULL,\n            NULL,\n            CONCAT(ps.data_space_id, N':', ps.function_id)\n        FROM sys.partition_schemes AS ps\n\n        UNION ALL\n\n        SELECT\n            'sequence',\n            SCHEMA_NAME(q.schema_id),\n            q.name,\n            q.type,\n            q.object_id,\n            q.create_date,\n            CONCAT\n            (\n                CONVERT(nvarchar(100), q.start_value), N':', CONVERT(nvarchar(100), q.increment), N':', CONVERT(nvarchar(100), q.minimum_value), N':',\n                CONVERT(nvarchar(100), q.maximum_value), N':', q.is_cycling, N':', q.user_type_id\n            )\n        FROM sys.sequences AS q\n\n        UNION ALL\n\n        SELECT\n            'synonym',\n            SCHEMA_NAME(sy.schema_id),\n            sy.name,\n            sy.type,\n            sy.object_id,\n            sy.create_date,\n            sy.base_object_name\n        FROM sys.synonyms AS sy\n\n        UNION ALL\n\n        SELECT\n            'extended_property',\n            ISNULL(CASE e.class WHEN 1 THEN OBJECT_SCHEMA_NAME(e.major_id) WHEN 3 THEN SCHEMA_NAME(e.major_id) END, N''),\n            CASE e.class\n                WHEN 0 THEN N''\n                WHEN 1 THEN ISNULL(OBJECT_NAME(e.major_id), N'') + CASE WHEN e.minor_id > 0 THEN N'.' + ISNULL(COL_NAME(e.major_id, e.minor_id), N'') ELSE N'' END\n                WHEN 3 THEN N''\n                ELSE CONCAT(e.major_id, N':', e.minor_id)\n            END,\n            e.class_desc,\n            CASE e.class WHEN 1 THEN e.major_id END,\n            NULL,\n            CONCAT(e.name, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(4000), e.value)), 2))\n        FROM sys.extended_properties AS e\n\n        UNION ALL\n\n        SELECT\n            'database_ddl_trigger',\n            N'',\n            tr.name,\n            tr.type,\n            tr.object_id,\n            tr.create_date,\n            CONCAT(tr.is_disabled, N'|', CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(nvarchar(max), m.definition)), 2))\n        FROM sys.triggers AS tr\n        LEFT JOIN sys.sql_modules AS m\n          ON m.object_id = tr.object_id\n        WHERE tr.parent_class = 0"
-PLANT_TOTAL = 635
+PLANT_TOTAL = 636
 DDLADMIN_REASONS = [
     "the login is a member of db_ddladmin (IS_MEMBER gave 1)",
     "the login has database permissions that are not on the allow list: ALTER ANY ASSEMBLY, ALTER ANY ASYMMETRIC KEY, ALTER ANY CERTIFICATE, ALTER ANY CONTRACT, ALTER ANY DATABASE DDL TRIGGER, ALTER ANY DATABASE EVENT NOTIFICATION, ALTER ANY DATASPACE, ALTER ANY EXTERNAL DATA SOURCE, ALTER ANY EXTERNAL FILE FORMAT, ALTER ANY E",
@@ -8100,16 +8103,21 @@ class LiveTests(unittest.TestCase):
         and CREATE TRIGGER as the admin. The admin makes one FOR DDL_DATABASE_LEVEL_EVENTS (standing in for the agents before the deny) that writes
         SUSER_SNAME() and the event data to a log table that the admin made. The install stops with error 50015 naming the trigger, and the log table is still
         empty, which proves that the stop came before any statement of the install fired it. A disabled trigger stops it too. The trigger and the table are
-        dropped, and the clean install passes."""
+        dropped, and the clean install passes. fix_test holds EXECUTE on the harness after a clean install, not after the stopped rerun, and again after the next clean install (#427)."""
         use = f"USE [{SETTINGS['database']}];\nGO\n"
         count = use + "SET NOCOUNT ON;\nSELECT CONCAT(N'log|', COUNT_BIG(*)) FROM dbo.awl_stray_log AS l;\nGO\n"
         drop = use + "DROP TRIGGER IF EXISTS awl_stray_trg ON DATABASE;\nGO\nDROP TABLE IF EXISTS dbo.awl_stray_log;\nGO\n"
         make = (use + "CREATE TABLE dbo.awl_stray_log (login_name sysname NULL, event_data nvarchar(max) NULL);\nGO\n"
                 "CREATE TRIGGER awl_stray_trg ON DATABASE FOR DDL_DATABASE_LEVEL_EVENTS AS\nBEGIN\n"
                 "    INSERT dbo.awl_stray_log (login_name, event_data) VALUES (SUSER_SNAME(), LEFT(CONVERT(nvarchar(max), EVENTDATA()), 4000));\nEND;\nGO\n")
+        held = ("USE [master];\nGO\nEXECUTE AS LOGIN = N'fix_test';\nSELECT CONCAT(N'held|', HAS_PERMS_BY_NAME(N'dbo.sp_CompareQueryVariants', N'OBJECT', N'EXECUTE'));\nREVERT;\nGO\n")
         try:
             code, text = live_admin(drop)
             self.assertEqual(code, 0, text[:300])
+            code, text = self.run_install_sql()
+            self.assertEqual(code, 0, "the first clean install failed: " + text[:600])
+            code, text = live_admin(held)
+            self.assertIn("held|1", text, "fix_test does not hold EXECUTE on the harness after a clean install: " + text[:300])
             code, text = live_admin(make)
             self.assertEqual(code, 0, text[:300])
             code, text = live_admin(count)
@@ -8118,6 +8126,8 @@ class LiveTests(unittest.TestCase):
             self.assertNotEqual(code, 0, "the install passed with a database DDL trigger in the copy: " + text[:600])
             self.assertIn("Msg 50015", text, "the install did not stop with error 50015: " + text[:600])
             self.assertIn("awl_stray_trg (enabled)", text)
+            code, text = live_admin(held)
+            self.assertIn("held|0", text, "fix_test holds EXECUTE on the harness after the stopped rerun: " + text[:300])
             code, text = live_admin(count)
             self.assertIn("log|0", text, "the stray trigger fired on a statement of the install, so the stop came after it: " + text[:300])
             code, text = live_admin(use + "DISABLE TRIGGER awl_stray_trg ON DATABASE;\nGO\n")
@@ -8131,6 +8141,8 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(code, 0, "the teardown failed: " + text[:300])
             code, text = self.run_install_sql()
             self.assertEqual(code, 0, "the clean install failed: " + text[:600])
+        code, text = live_admin(held)
+        self.assertIn("held|1", text, "the next clean install does not give EXECUTE on the harness back: " + text[:300])
 
     @unittest.skipIf(not os.environ.get("FIX_TEST_ADMIN_SQLCMD"), "FIX_TEST_ADMIN_SQLCMD is not set, so no object can be made")
     def test_install_sql_stops_for_the_trigger_name_with_other_text_and_a_rerun_over_its_own_passes(self):
